@@ -228,6 +228,33 @@ function ContextPanel({
             : seriesBinding.ownership.reason === 'recovery_unverified'
               ? '恢复记录缺少当前执行的归属证明，本场结果与同步待确认。'
               : '新地图执行的比赛归属待确认。'}{' '}
+          {seriesBinding.ownership.reason === 'previous_execution' ||
+          seriesBinding.ownership.reason === 'recovery_unverified' ? (
+            <Button
+              variant="primary"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent('mizar:request-finish-production'))
+              }
+            >
+              结束本次制作
+            </Button>
+          ) : seriesBinding.ownership.reason === 'new_execution_unverified' &&
+            seriesBinding.canBind ? (
+            <Button
+              variant="primary"
+              onClick={() => {
+                setIssueError(null);
+                void openPreparation('/matches#series-binding').catch((error: unknown) =>
+                  setIssueError({
+                    key: issueKey,
+                    message: error instanceof Error ? error.message : '处理页面无法打开，请重试。',
+                  }),
+                );
+              }}
+            >
+              确认当前图
+            </Button>
+          ) : null}{' '}
           <Button
             onClick={() => {
               setIssueError(null);
@@ -502,7 +529,28 @@ function WorkspaceDockContent() {
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const preparation = usePreparationStatus();
-  const entryNotice = preparation?.message ?? '';
+  const captureOnlyNotice = Boolean(
+    preparation &&
+    !preparation.running &&
+    !preparation.cancelled &&
+    preparation.message &&
+    !preparation.steps.capture &&
+    preparation.steps.obs &&
+    preparation.steps.gameConfiguration &&
+    preparation.steps.game &&
+    preparation.steps.camera,
+  );
+  const confidence = useLocalRead<{ preview: { scene: string; image: string } | null }>(
+    captureOnlyNotice ? '/local/v1/obs/confidence' : null,
+    3000,
+  );
+  const captureRecovered = Boolean(
+    captureOnlyNotice &&
+    obs?.connection === 'connected' &&
+    obs.captureDiagnostic?.state !== 'needs_attention' &&
+    confidence?.preview,
+  );
+  const entryNotice = captureRecovered ? '' : (preparation?.message ?? '');
   const obsPreparation = useObsPreparation();
   const preparingObs = preparation?.running || obsPreparation.phase === 'running';
   const audioMissing = obs?.readiness?.warnings?.[0]?.code === 'audio_missing';
@@ -538,8 +586,13 @@ function WorkspaceDockContent() {
         )
         .catch(() => setErrorMessage('工作区已隐藏，制作状态暂未同步。'));
     };
+    const requestFinish = () => setFinishOpen(true);
     window.addEventListener('mizar-hide', hide);
-    return () => window.removeEventListener('mizar-hide', hide);
+    window.addEventListener('mizar:request-finish-production', requestFinish);
+    return () => {
+      window.removeEventListener('mizar-hide', hide);
+      window.removeEventListener('mizar:request-finish-production', requestFinish);
+    };
   }, []);
   async function action(run: () => Promise<unknown>, reportsExit = false) {
     if (busy) return;

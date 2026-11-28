@@ -1,8 +1,14 @@
 import { RivalHubMatchLibrary, type WebsiteSchedule } from './RivalHubMatchLibrary';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { switchToRivalhubBp, useBpWorkspace } from '../bp/client';
-import { Button, Panel, StatusBanner, StatusPill } from '../ui/primitives';
-import { openRivalHubAuthorization } from '../preparation/client';
+import { Button, Dialog, Panel, StatusBanner, StatusPill } from '../ui/primitives';
+import {
+  openRivalHubAuthorization,
+  productionAction,
+  type Production,
+} from '../preparation/client';
+import { desktopInvoke } from '../workspace/client';
+import { obsStreamLabel, type ObsStatus } from '../workspace/obs-client';
 import { RivalHubSyncControls } from './RivalHubSyncControls';
 import { broadcastStatsProgramSchema } from '@mizar/protocol/broadcast-stats-presentation';
 
@@ -35,6 +41,14 @@ export function RivalHubPreparationPanel({
   const [selecting, setSelecting] = useState(false);
   const selectingRef = useRef(false);
   const [confirming, setConfirming] = useState(false);
+  const [pendingSwitch, setPendingSwitch] = useState<{
+    matchId: string;
+    production: Production;
+    obs: ObsStatus | null;
+    cs2Running: boolean;
+  } | null>(null);
+  const [finishingOld, setFinishingOld] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [statsSummary, setStatsSummary] = useState<{
@@ -193,6 +207,36 @@ export function RivalHubPreparationPanel({
     }
   }
 
+  async function performSelectMatch(matchId: string) {
+    const response = await fetch('/operator/rivalhub/select', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ matchId, activate: true }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) {
+      const data = (await response.json().catch(() => null)) as { message?: string } | null;
+      throw new Error(data?.message ?? '比赛选择未完成。');
+    }
+    const result = (await response.json()) as { loaded?: boolean; matchId?: string };
+    if (result.loaded !== true || result.matchId !== matchId)
+      throw new Error('比赛尚未确认载入，请刷新当前本场后重试。');
+    setMessage('本场已载入。');
+    onLoaded();
+  }
+
+  async function readCurrentProduction(): Promise<Production | null> {
+    try {
+      const response = await fetch('/local/v1/production', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      });
+      return response.ok ? ((await response.json()) as Production) : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function handleSelectMatch(matchId: string) {
     if (!matchId || selectingRef.current) return;
     selectingRef.current = true;
@@ -200,26 +244,82 @@ export function RivalHubPreparationPanel({
     setError(null);
     setMessage(null);
     try {
-      const response = await fetch('/operator/rivalhub/select', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ matchId, activate: true }),
-        signal: AbortSignal.timeout(30_000),
-      });
-      if (!response.ok) {
-        const data = (await response.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(data?.message ?? '比赛选择未完成。');
+      const [production, obs, cs2] = await Promise.all([
+        readCurrentProduction(),
+        fetch('/local/v1/obs', {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(5000),
+        })
+          .then(async (response) => (response.ok ? ((await response.json()) as ObsStatus) : null))
+          .catch(() => null),
+        window.__TAURI_INTERNALS__
+          ? desktopInvoke('cs2_config_status').catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      const cs2Running = Boolean(cs2 && !cs2.busy && cs2.running);
+      if (production && (production.mode === 'live' || production.mode === 'hidden')) {
+        setSwitchError(null);
+        setPendingSwitch({ matchId, production, obs, cs2Running });
+        return;
       }
-      const result = (await response.json()) as { loaded?: boolean; matchId?: string };
-      if (result.loaded !== true || result.matchId !== matchId)
-        throw new Error('比赛尚未确认载入，请刷新当前本场后重试。');
-      setMessage('本场已载入。');
-      onLoaded();
+      await performSelectMatch(matchId);
     } catch (err) {
       setError(err instanceof Error ? err.message : '选择比赛失败。');
     } finally {
       selectingRef.current = false;
       setSelecting(false);
+    }
+  }
+
+  async function handleSwitchDataOnly() {
+    if (!pendingSwitch || selectingRef.current) return;
+    selectingRef.current = true;
+    setSelecting(true);
+    setSwitchError(null);
+    setError(null);
+    try {
+      await performSelectMatch(pendingSwitch.matchId);
+      setPendingSwitch(null);
+    } catch (err) {
+      setSwitchError(err instanceof Error ? err.message : '选择比赛失败。');
+    } finally {
+      selectingRef.current = false;
+      setSelecting(false);
+    }
+  }
+
+  async function handleFinishAndSwitch() {
+    if (!pendingSwitch || selectingRef.current) return;
+    selectingRef.current = true;
+    setSelecting(true);
+    setFinishingOld(true);
+    setSwitchError(null);
+    setError(null);
+    try {
+      const result = await productionAction(
+        'finish',
+        pendingSwitch.production,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        false,
+      );
+      if (result !== 'confirmed') {
+        throw new Error('旧制作尚未确认完全退出，已保留原场次。请先完成收尾后再载入新场次。');
+      }
+      const nextProduction = await readCurrentProduction();
+      if (nextProduction && nextProduction.mode !== 'preparation') {
+        throw new Error('旧制作仍在进行中，已保留原场次。请先完成收尾后再载入新场次。');
+      }
+      await performSelectMatch(pendingSwitch.matchId);
+      setPendingSwitch(null);
+    } catch (err) {
+      setSwitchError(err instanceof Error ? err.message : '结束旧制作未完成，已保留原场次。');
+    } finally {
+      selectingRef.current = false;
+      setSelecting(false);
+      setFinishingOld(false);
     }
   }
 
@@ -443,6 +543,72 @@ export function RivalHubPreparationPanel({
         <StatusBanner tone="danger">{error}</StatusBanner>
       ) : null}
       {message ? <StatusBanner tone="info">{message}</StatusBanner> : null}
+      <Dialog
+        open={Boolean(pendingSwitch)}
+        title="当前有正在进行的制作"
+        onClose={() => {
+          if (!selecting && !finishingOld) {
+            setPendingSwitch(null);
+            setSwitchError(null);
+          }
+        }}
+        actions={
+          <>
+            <Button
+              disabled={selecting || finishingOld}
+              onClick={() => {
+                setPendingSwitch(null);
+                setSwitchError(null);
+              }}
+            >
+              取消
+            </Button>
+            <Button
+              disabled={selecting || finishingOld}
+              loading={selecting && !finishingOld}
+              onClick={() => void handleSwitchDataOnly()}
+            >
+              仅载入比赛资料
+            </Button>
+            <Button
+              variant="primary"
+              disabled={selecting || finishingOld}
+              loading={finishingOld}
+              onClick={() => void handleFinishAndSwitch()}
+            >
+              结束旧制作并载入新场次
+            </Button>
+          </>
+        }
+      >
+        {pendingSwitch ? (
+          <>
+            <p>
+              当前制作处于
+              {pendingSwitch.production.mode === 'live' ? '工作台制作中' : '工作区已隐藏'}
+              状态{pendingSwitch.cs2Running ? '，且受管 CS2 正在运行' : ''}。请选择切换方式：
+            </p>
+            <p>
+              OBS 状态：
+              {pendingSwitch.obs?.connection === 'connected'
+                ? `推流${obsStreamLabel(pendingSwitch.obs)} · ${pendingSwitch.obs.recording ? '正在录像' : '未录像'}`
+                : '未连接'}
+              。OBS 的直播与录像会继续保留，由操作者在 OBS 中控制。
+            </p>
+            <ul>
+              <li>
+                <strong>仅载入比赛资料</strong>：保持当前 CS2 与 OBS
+                原样运行，旧游戏执行的归属保持不变，不会自动改绑到新场次。
+              </li>
+              <li>
+                <strong>结束旧制作并载入新场次</strong>
+                ：按顺序结束旧制作并退役旧来源，确认退出完成后再载入新场次并进入新场准备。
+              </li>
+            </ul>
+            {switchError ? <StatusBanner tone="danger">{switchError}</StatusBanner> : null}
+          </>
+        ) : null}
+      </Dialog>
     </Container>
   );
 }

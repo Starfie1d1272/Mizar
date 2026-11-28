@@ -295,6 +295,7 @@ export async function productionAction(
   parentTask?: ControlTask,
   external?: ExternalGameIdentity,
   confirmation?: { confirmSteamCancelled: boolean },
+  navigate = true,
 ) {
   const task = new ControlTask(
     `production_${action}`,
@@ -336,7 +337,7 @@ export async function productionAction(
       await command('/operator/production', { action, expectedRevision: state.revision }, task);
       if (window.__TAURI_INTERNALS__)
         await desktopInvoke('present_production', { live: action === 'enter' }, task);
-      else window.location.assign(action === 'enter' ? '/workspace' : '/');
+      else if (navigate) window.location.assign(action === 'enter' ? '/workspace' : '/');
     }
     task.finish('confirmed', {
       confirmation:
