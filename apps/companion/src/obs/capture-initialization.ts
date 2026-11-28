@@ -33,8 +33,10 @@ export async function readCaptureInitialization(
     state: CaptureInitialization['state'],
     reason: CaptureInitializationReason | null,
   ) => ({ state, reason, captureDiagnostic: diagnostic }) as const;
-  if (diagnostic.state === 'needs_attention' && diagnostic.reason !== 'hook_pending')
-    return result('failed', 'hook_failed');
+  const failOr = (state: CaptureInitialization['state'], reason: CaptureInitializationReason) =>
+    diagnostic.state === 'needs_attention' && diagnostic.reason !== 'hook_pending'
+      ? result('failed', 'hook_failed')
+      : result(state, reason);
   if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
     return result('unknown', 'source_unavailable');
   const input = objects((await obs.call('GetInputList')).inputs).filter(
@@ -56,7 +58,7 @@ export async function readCaptureInitialization(
   ).filter((item) => item.itemEnabled !== false && cs2Window(item.itemValue));
   if (windows.length > 1) return result('failed', 'target_ambiguous');
   if (windows.length !== 1 || windows[0]?.itemValue !== settings.window)
-    return result('waiting', 'target_unavailable');
+    return failOr('waiting', 'target_unavailable');
   const sceneName = obsSceneName('gameplay');
   const items = objects((await obs.call('GetSceneItemList', { sceneName })).sceneItems).filter(
     (item) => item.sourceName === OBS_CAPTURE_INPUT && item.sceneItemEnabled === true,
@@ -65,7 +67,7 @@ export async function readCaptureInitialization(
     return result('unknown', 'source_unavailable');
   const activity = await obs.call('GetSourceActive', { sourceName: OBS_CAPTURE_INPUT });
   if (activity.videoShowing !== true)
-    return result(activity.videoShowing === false ? 'waiting' : 'unknown', 'source_inactive');
+    return failOr(activity.videoShowing === false ? 'waiting' : 'unknown', 'source_inactive');
   const transform = (
     await obs.call('GetSceneItemTransform', {
       sceneName,
@@ -78,10 +80,9 @@ export async function readCaptureInitialization(
     typeof transform.sourceHeight !== 'number' ||
     !Number.isFinite(transform.sourceHeight)
   )
-    return result('unknown', 'evidence_unknown');
+    return failOr('unknown', 'evidence_unknown');
   if (transform.sourceWidth <= 0 || transform.sourceHeight <= 0)
-    return result('waiting', 'zero_size');
-  if (diagnostic.state === 'needs_attention') return result('waiting', 'hook_pending');
+    return failOr('waiting', 'zero_size');
   // Recheck identity and collection after all observations to reject mid-read changes.
   const current = objects((await obs.call('GetInputList')).inputs).find(
     (item) => item.inputName === OBS_CAPTURE_INPUT,
@@ -120,6 +121,6 @@ export async function readCaptureInitialization(
     finalTransform.sourceHeight <= 0 ||
     (await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION
   )
-    return result('unknown', 'evidence_unknown');
+    return failOr('unknown', 'evidence_unknown');
   return result('initialized', null);
 }

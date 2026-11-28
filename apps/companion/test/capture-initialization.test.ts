@@ -1,0 +1,73 @@
+import { expect, it } from 'vitest';
+import { readCaptureInitialization } from '../src/obs/capture-initialization.js';
+import { OBS_CAPTURE_INPUT, OBS_COLLECTION } from '../src/obs/desired-state.js';
+import type { ObsRpc } from '../src/obs/reconcile.js';
+
+function healthyObsRpc(): ObsRpc {
+  const windowValue = 'Counter-Strike 2:SDL_app:cs2.exe';
+  return {
+    async call(requestType: string) {
+      switch (requestType) {
+        case 'GetSceneCollectionList':
+          return { currentSceneCollectionName: OBS_COLLECTION } as never;
+        case 'GetInputList':
+          return {
+            inputs: [
+              { inputName: OBS_CAPTURE_INPUT, inputKind: 'game_capture', inputUuid: 'uuid-1' },
+            ],
+          } as never;
+        case 'GetInputSettings':
+          return {
+            inputSettings: { capture_mode: 'window', window: windowValue },
+          } as never;
+        case 'GetInputPropertiesListPropertyItems':
+          return {
+            propertyItems: [{ itemEnabled: true, itemValue: windowValue }],
+          } as never;
+        case 'GetSceneItemList':
+          return {
+            sceneItems: [{ sourceName: OBS_CAPTURE_INPUT, sceneItemEnabled: true, sceneItemId: 7 }],
+          } as never;
+        case 'GetSourceActive':
+          return { videoShowing: true } as never;
+        case 'GetSceneItemTransform':
+          return {
+            sceneItemTransform: { sourceWidth: 1920, sourceHeight: 1080 },
+          } as never;
+        default:
+          throw new Error(`Unexpected RPC: ${requestType}`);
+      }
+    },
+  };
+}
+
+it('converges to initialized when live OBS RPC confirms valid output despite stale hook diagnostic', async () => {
+  const result = await readCaptureInitialization(healthyObsRpc(), {
+    state: 'needs_attention',
+    reason: 'process_open_failed',
+    code: 5,
+    lastFailure: null,
+    owner: 'unknown',
+  });
+  expect(result.state).toBe('initialized');
+  expect(result.reason).toBeNull();
+});
+
+it('reports hook_failed when live OBS RPC still shows no video and diagnostic needs attention', async () => {
+  const base = healthyObsRpc();
+  const inactiveRpc: ObsRpc = {
+    async call(requestType: string, data?: unknown) {
+      if (requestType === 'GetSourceActive') return { videoShowing: false } as never;
+      return base.call(requestType as never, data as never);
+    },
+  };
+  const result = await readCaptureInitialization(inactiveRpc, {
+    state: 'needs_attention',
+    reason: 'access_denied',
+    code: 5,
+    lastFailure: null,
+    owner: 'unknown',
+  });
+  expect(result.state).toBe('failed');
+  expect(result.reason).toBe('hook_failed');
+});
