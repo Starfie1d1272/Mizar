@@ -1,14 +1,15 @@
 import { ControlTask } from '../debug/control-task';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { parseObserverConnection } from '@mizar/protocol/assist';
+import { useLocalChannelClient } from '../realtime';
 import { Button, Field, Select, StatusBanner } from '../ui';
 import { command, useLocalRead, useLocalReadWithTime } from './client';
 import { desktopInvoke } from '../workspace/client';
 import { ToolShell } from '../patterns';
 import { usePreparationStatus } from './AutomaticPreparation';
 import {
+  deriveObserverAssistStatus,
   observerFailureReason,
-  observerNeedsRecovery,
   requireConnectionRevision,
   resumeObserverReceiver,
   type ObserverRuntimeView,
@@ -65,17 +66,29 @@ export function MatchConnectionDialog() {
         : registerCurrent
           ? 'register-current'
           : 'connect');
-  const enabled = view?.settings.enabled === true;
-  const paused = enabled && Boolean(view?.receiverPaused);
-  const failed =
-    enabled && !paused && !runtime?.pending && Boolean(runtime && observerNeedsRecovery(runtime));
-  const ended = Boolean(
-    runtime && !runtime.pending && !failed && ['ended', 'stopped'].includes(runtime.health.state),
+  const assistClient = useLocalChannelClient('assist');
+  const assistState = useSyncExternalStore(
+    assistClient.subscribe,
+    assistClient.getSnapshot,
+    assistClient.getSnapshot,
   );
+  const observer = assistState.state === 'live' ? assistState.current?.payload.observer : undefined;
+  const assistStatus = deriveObserverAssistStatus(view, runtime, observer);
+  const enabled = view?.settings.enabled === true;
+  const paused = assistStatus === 'paused';
+  const failed = assistStatus === 'failed';
+  const stoppedNewProduction = assistStatus === 'stopped_new_production';
+  const ended =
+    assistStatus === 'map_ended' ||
+    Boolean(runtime && !runtime.pending && !failed && runtime.health.state === 'ended');
   const canReturn = Boolean(
     !busy &&
     submitted &&
-    (!enabled || (!paused && !failed && (runtime?.health.state === 'live' || ended))),
+    (assistStatus === 'disabled' ||
+      assistStatus === 'active' ||
+      assistStatus === 'waiting_event' ||
+      assistStatus === 'buffering' ||
+      assistStatus === 'map_ended'),
   );
   const manualCommand =
     submitted && manual?.revision === view?.revision && !runtime?.programCommandQueued
@@ -297,15 +310,17 @@ export function MatchConnectionDialog() {
                 ? '提前提示接收已暂停，游戏连接与本图地址保留。'
                 : failed
                   ? observerFailureReason(runtime!)
-                  : ended
-                    ? '本次观战连接已结束。'
-                    : runtime?.pending
-                      ? '正在准备提前提示…'
-                      : runtime?.health.state === 'live'
-                        ? '正在接收比赛数据，提前提示会在数据就绪后显示。'
-                        : preparation?.running
-                          ? '连接已保存，游戏就绪后会继续。'
-                          : '连接已保存，正在等待比赛数据。'}
+                  : stoppedNewProduction
+                    ? '当前接收器尚未在本次制作中启动，可直接开启提前提示接收。'
+                    : ended
+                      ? '本图提前提示已结束，等待下一图。'
+                      : runtime?.pending
+                        ? '正在准备提前提示…'
+                        : runtime?.health.state === 'live'
+                          ? '正在接收比赛数据，提前提示会在数据就绪后显示。'
+                          : preparation?.running
+                            ? '连接已保存，游戏就绪后会继续。'
+                            : '连接已保存，正在等待比赛数据。'}
           </p>
         ) : null}
         {replaced ? (
@@ -391,9 +406,11 @@ export function MatchConnectionDialog() {
               : saved
                 ? paused
                   ? '恢复提前提示接收'
-                  : failed
-                    ? '重试提前提示接收'
-                    : '复查提示接收'
+                  : stoppedNewProduction
+                    ? '开启提前提示接收'
+                    : failed
+                      ? '重试提前提示接收'
+                      : '复查提示接收'
                 : currentMode === 'register-current'
                   ? '开启提前提示'
                   : '提交 GoTV'}

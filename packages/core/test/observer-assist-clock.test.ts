@@ -228,4 +228,56 @@ it('hides hints when disabled or when program match is paused', () => {
     availability: 'unavailable',
   });
   expect(timeline.getDiagnostics().pending).toBe(0);
+  expect(timeline.getDiagnostics().evictions.contextReset).toBe(1);
+});
+
+it('reports source-ended when queue is empty and source state is ended', () => {
+  const timeline = new ObserverHintTimeline();
+  timeline.project(program(0), settings, 0, early);
+  timeline.consume(death(1, 1, 1000));
+
+  // Queued hints continue counting down even after source ends
+  const whileQueued = timeline.project(program(116500), settings, 116500, {
+    connected: false,
+    fresh: false,
+    sameMap: true,
+    generation: 1,
+    state: 'ended',
+  });
+  expect(whileQueued.availability).toBe('available');
+  expect(whileQueued.observer?.hints).toHaveLength(1);
+
+  // Once expired, empty queue + ended source emits source-ended (distinct from source-disconnected/stale)
+  const afterExpired = timeline.project(program(122000), settings, 122000, {
+    connected: false,
+    fresh: false,
+    sameMap: true,
+    generation: 1,
+    state: 'ended',
+  });
+  expect(afterExpired.availability).toBe('unavailable');
+  expect(afterExpired.observer?.waitingReason).toBe('source-ended');
+  expect(timeline.getDiagnostics().evictions.expired).toBe(1);
+});
+
+it('tracks low-cardinality eviction reasons and lastEarlyEviction without leaking player names', () => {
+  const timeline = new ObserverHintTimeline();
+  timeline.project(program(0, { roundNumber: 6 }), settings, 0, early);
+  timeline.consume(death(1, 1, 1000, { roundsCompleted: 6 }));
+  timeline.consume(death(1, 2, 1500, { mapName: 'de_other', roundsCompleted: 6 }));
+
+  // Round advanced to 7 before due time -> roundPassed + lastEarlyEviction
+  timeline.project(program(5000, { roundNumber: 7 }), settings, 5000, early);
+  const diag = timeline.getDiagnostics();
+  expect(diag.evictions).toMatchObject({
+    mapMismatch: 1,
+    roundPassed: 1,
+    victimDead: 0,
+  });
+  expect(diag.lastEarlyEviction).toEqual({
+    reason: 'roundPassed',
+    dueRemainingMs: 116000,
+    roundDelta: 1,
+  });
+  expect(JSON.stringify(diag)).not.toContain('Player');
 });
