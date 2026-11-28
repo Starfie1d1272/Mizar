@@ -12,58 +12,71 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Starfie1d1272/Mizar/releases/latest">下载 Windows 安装包</a> ·
-  <a href="docs/guide/quick-start.md">开始使用</a> ·
-  <a href="docs/screenshots/README.md">画面预览</a> ·
-  <a href="docs/README.md">使用文档</a> ·
-  <a href="CONTRIBUTING.md">参与开发</a>
+  <a href="https://github.com/Starfie1d1272/Mizar/releases/latest"><strong>下载 Windows 安装包</strong></a> ·
+  <a href="docs/guide/quick-start.md">快速开始</a> ·
+  <a href="docs/screenshots/README.md">产品图集</a> ·
+  <a href="docs/guide/product.md">产品介绍</a> ·
+  <a href="docs/README.md">全部文档</a>
 </p>
 
-**[下载 Windows 安装包（GitHub）](https://github.com/Starfie1d1272/Mizar/releases/latest)** · [GitHub 完整下载与发布说明](https://github.com/Starfie1d1272/Mizar/releases)
+Mizar 是一套为校园与社区 CS2 赛事打造的开源现场制播系统。它把比赛资料、自动节目编排、赛事视觉包装、大雷达、提前观察辅助、节目音乐与 OBS 音画管理收进同一块桌面工作台——**即使只有一两名同学兼任导播、OB 与解说，也能稳稳跑完一场结构完整的职业级转播。**
 
-首次使用请选择名称以 `-WebInstaller.exe` 结尾的 Windows x64 轻量安装器，按向导完成安装。便携 ZIP 供解压后运行、自行管理程序目录使用；历史版本和校验文件见 GitHub Releases。安装与升级步骤见[快速开始](docs/guide/quick-start.md)。
+![Mizar 制播工作台](docs/screenshots/workspace-pulse.png)
 
-Mizar 是为校园与社区 CS2 赛事打造的开源制播系统。从赛前介绍到赛后定格，让比赛拥有连贯的节目流程、统一的视觉包装，以及解说和导播随手可用的现场工具。
+_一屏掌控真实 CS2 画面、WebGL 2 大雷达、八场景节目底栏、音乐控制与 OBS 播出缩略图。[浏览完整产品图集](docs/screenshots/README.md)。_
 
-![Mizar Pulse 制播工作台](docs/screenshots/workspace-pulse.png)
+## 下载与更新
 
-_比赛画面、大雷达与制作控制尽在眼前。[查看更多画面](docs/screenshots/README.md)。_
+- **推荐下载**：前往 [GitHub Releases](https://github.com/Starfie1d1272/Mizar/releases/latest) 获取 `-WebInstaller.exe` 轻量安装器（Windows x64），安装后支持**空闲时后台自动准备更新**，侧边栏一键重启切换，始终保留比赛资料与配置。
+- **便携与离线**：同发布页提供完整离线安装包与便携 ZIP（解压即用，数据保存在目录内 `state/`）。
+- **基础环境**：Windows x64、CS2 观战客户端、OBS Studio 32 或 33 稳定版。详细步骤见[快速开始](docs/guide/quick-start.md)。
 
-## 比赛进行到哪里，节目就呈现到哪里
+## 为什么选择 Mizar
 
-赛前等待、BP 展示、对阵开场、局内 HUD、半场数据、赛后结果——Mizar 通过 GSI 读取游戏进展，结合赛事资料自动推进节目、切换 OBS 场景。少一些重复操作，多一些精力留给比赛。
+### 1. 全流程自动制播，而不是孤立的局内 HUD
 
-需要临场调整时，随时手动接管；由你决定何时恢复自动。
+从赛前等待、地图禁选（BP）、对阵开场、局内 HUD、半场数据、单图结果、图间统计到整场结果，Mizar 根据 CS2 实时进展与赛事资料自动推进八个节目场景、联动 OBS 切换，并按比赛阶段自动播放七组内置或自定义节目音乐；配合可选 MulNX 组件，还可按阶段编排地图运镜。
+
+**自动推进，但你永远掌握控制权**：临场需要调整时，点击场景或音乐即可立刻手动接管，由你决定何时恢复自动。
 
 ![地图禁选依次展开](docs/screenshots/program-veto.gif)
 
-_禁用、选择与决胜地图依次呈现，让观众跟上双方的地图安排。[查看静态画面](docs/screenshots/program-veto.png)。_
+_禁用、选择与决胜地图依次呈现，与对阵开场和局内画面无缝衔接。[查看开场与赛果画面](docs/screenshots/README.md#2-自动节目流程)。_
 
-## 看清比赛，也掌握播出
+### 2. 为现场 OB 与解说打造的实战工具
 
-在 Windows 制播工作台里，同时查看真实 CS2 画面、大雷达和比赛资料。解说更容易掌握全局，导播也能通过 OBS 定期画面预览、推流状态和 B 站开播状态确认现场情况。
+- **私有提前观察辅助**：内置独立原生 Rust 无头观战组件（Headless Observer），按节目延迟在工作台左栏提前数秒预告击杀槽位与选手，帮 OB 提前切出关键视角；数据链路与正式播出、OBS 及网站严格隔离，绝不剧透给观众。
+- **局内信息增强**：五套 HUD 均支持 **C4 爆炸伤害估算**（倒计时最后 10 秒提示预计伤害）、主武器弹匣余量高亮与可选 ALL 公共聊天上屏。
+- **解说与观战托管**：由 Mizar 启动 CS2 时自动准备无边框工作台布局、数字键 1–9/0 观战槽位与 H 键切换原生 HUD，结束制作后自动恢复你原有的画质、帧率与键位。
 
-## 从第一张画面到最后一个比分，风格连贯
+![工作台大雷达与私有提前观察提示](docs/screenshots/observer-hint.png)
 
-默认的 **Mizar Pulse** 包装贯穿赛前、局内和赛后，另有四套参考 EWC、IEM、Perfect World、ESL 赛事视觉的 HUD 风格。
+_左栏大雷达下方独立显示提前击杀倒计时，仅制作人员可见，不进入 OBS 正式输出。_
 
-调整组件、布局与外观，预览满意后再用于播出；也可以分享预设，让下一场赛事沿用熟悉的风格。
+### 3. 职业级视觉包装，开播前就能零成本彩排
 
-![从 BP 经对阵开场衔接到局内 HUD](docs/screenshots/program-opening.gif)
+- **五套开箱即用的视觉预设**：默认 **Mizar Pulse** 贯穿赛前到赛后的完整包装，另有参考 EWC、IEM、Perfect World、ESL 视觉语言的四套局内 HUD。支持可视化组件与布局编辑、内置 EPL 实景回放预览，以及导出 `.mizar-hud.json` 分享给队友。
+- **开播前 Demo 试播**：无需创建赛事或等待真实比赛，直接载入任意本地 `.dem` 文件即可在隔离环境中完整检查 HUD、雷达、OBS 音画与运镜，不污染正式比赛库与网站数据。
+- **一体化音频与场景管理**：在专用「Mizar 制播」OBS 场景集合内统一管理四路音源（游戏、其他解说、麦克风、节目音乐）与单曲试听；基于 OBS 32+ 原生同设备回采去重，同时保留你在集合中添加的自定义来源。
 
-_从 BP 到对阵开场，再进入局内 HUD，同一套包装贯穿比赛。[查看静态画面](docs/screenshots/program-opening.png)。_
+![Cache 实机画面叠加 Mizar Pulse HUD](docs/screenshots/hud-live-cache.png)
 
-## 本地就能办赛，连接网站还能做更多
+_真实校园赛事局内实机呈现。[对比全部五套 HUD 风格](docs/screenshots/README.md#五套-hud-风格)。_
 
-直接在本机创建比赛，无需依赖赛事网站。接入 **RivalHub** 后，可以复用队伍、赛程与 BP 资料，并将局内实时状态与雷达提供给网站展示；其他赛事平台也可通过公开接口适配。
+### 4. 本地优先，也能无缝连接赛事生态
 
-从 RivalHub 的赛事运营，到 Mizar 的现场制播，再到 [DAK](https://github.com/Starfie1d1272/cs2-demo-analysis-kit) 的赛后分析，让一场比赛的台前幕后相互连接。
+无需任何外部服务器，在本机即可完成赛事、队伍、名单与 BP 管理。接入 **RivalHub** 后，可直接复用官方赛程、名单与 BP 资料，并将局内实时状态与公共雷达回传给赛事网站；其他赛事平台也可通过[公开协议](docs/reference/protocol.md)适配接入。
 
-## 让现场操作更从容
+从 RivalHub 的赛事运营，到 Mizar 的现场制播，再到 [DAK](https://github.com/Starfie1d1272/cs2-demo-analysis-kit) 的赛后分析，让一场比赛的台前幕后自然贯通。
 
-HUD、雷达与节目使用同一份比赛信息，减少重复录入；编辑与预览独立于正式播出，调整画面时更安心。连接中断后尝试恢复当前状态，缺少数据时明确提示，帮助制作人员判断下一步。
+## 首次使用：四步跑通第一场转播
 
-准备开始？查看[快速开始](docs/guide/quick-start.md)，了解环境要求与第一场比赛的设置。适用范围见[产品说明](docs/guide/product.md)，后续计划见[路线图](docs/roadmap.md)。
+1. **安装并打开准备中心**：运行安装器后打开 Mizar，在「本场」页创建一场本地比赛（只需填写双方队名与赛制），或授权连接 RivalHub 选择已有赛程。
+2. **用 Demo 试播验一遍音画**：点击「Demo 试播」载入本地 `.dem`（或直接在「HUD 与画面」查看内置实景回放），确认 HUD 风格、OBS 画面与四路声音都正常。
+3. **打开工作台并连接 GoTV**：在 OBS 启用 WebSocket 后点击「打开工作台」，Mizar 自动准备游戏窗口、GSI 与 OBS 场景；在「GoTV 连接」填入赛事方提供的地址即可进入观战。
+4. **从容开播、安全收尾**：核对首发与地图后即可推流；赛后点击「结束本次制作」，自动退出受管 CS2 并恢复原有游戏设置与 OBS 场景。
+
+完整操作指引见[快速开始](docs/guide/quick-start.md)，异常排查与恢复见[常见问题与故障恢复](docs/guide/troubleshooting.md)，适用范围见[产品介绍](docs/guide/product.md)。
 
 ## 开源与致谢
 
