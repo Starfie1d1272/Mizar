@@ -26,7 +26,7 @@ it('skips LIVE send without error when other device occupies match, and resumes 
 
   const transport = new RivalHubEventTransport({
     authorization: { request: async () => new Response('{}', { status: 200 }) },
-    fetchImpl: (async (url: RequestInfo | URL) => {
+    fetchImpl: (async (url) => {
       fetchCalls.push(String(url));
       return new Response('{}', { status: 200 });
     }) as typeof fetch,
@@ -57,6 +57,7 @@ it('skips LIVE send without error when other device occupies match, and resumes 
   source = {
     installationId: 'inst-1',
     baseUrl: 'https://rivalhub.example',
+    competitionId: 'comp-1',
     matchId: 'match-1',
     producerInstanceId: 'prod-1',
     liveSessionId: 'sess-1',
