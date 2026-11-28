@@ -83,7 +83,7 @@ export type ObserverRuntimeView = {
 export type ObserverAssistStatus =
   | 'disabled'
   | 'unregistered'
-  | 'stopped_new_production'
+  | 'stopped_inactive'
   | 'paused'
   | 'pending'
   | 'failed'
@@ -104,17 +104,6 @@ export function deriveObserverAssistStatus(
   if (!configuration?.settings.enabled) return 'disabled';
   if (!configuration.mapConnection) return 'unregistered';
   if (configuration.receiverPaused) return 'paused';
-  if (
-    runtime &&
-    !runtime.active &&
-    !runtime.pending &&
-    !runtime.failed &&
-    !runtime.error &&
-    (runtime.stopReason === 'production-ended' ||
-      (runtime.health.state === 'stopped' && !runtime.stopReason))
-  ) {
-    return 'stopped_new_production';
-  }
   if (runtime?.pending) return 'pending';
   if (
     runtime &&
@@ -126,11 +115,18 @@ export function deriveObserverAssistStatus(
   ) {
     return 'failed';
   }
-  if (activeHintsCount > 0) return 'active';
   if (
-    observer?.waitingReason === 'source-ended' ||
-    (runtime?.health.state === 'ended' && runtime.terminal?.reason === 'source-hltv-stop')
+    runtime &&
+    !runtime.active &&
+    (runtime.stopReason === 'production-ended' ||
+      runtime.stopReason === 'connection-changed' ||
+      runtime.stopReason === 'disabled' ||
+      (runtime.health.state === 'stopped' && !runtime.stopReason))
   ) {
+    return 'stopped_inactive';
+  }
+  if (activeHintsCount > 0) return 'active';
+  if (observer?.waitingReason === 'source-ended') {
     return 'map_ended';
   }
   if (observer?.waitingReason === 'source-stale') return 'source_stale';
@@ -142,12 +138,6 @@ export function deriveObserverAssistStatus(
     return 'buffering';
   }
   return 'connecting';
-}
-
-export function observerNeedsRecovery(view: ObserverRuntimeView) {
-  if (view.error || view.failed || view.health.state === 'failed') return true;
-  if (view.stopReason) return ['lease-expired', 'host-invalid'].includes(view.stopReason);
-  return view.health.state === 'stopped';
 }
 export function observerFailureReason(view: ObserverRuntimeView) {
   if (!view.failed && view.stopReason === 'lease-expired')

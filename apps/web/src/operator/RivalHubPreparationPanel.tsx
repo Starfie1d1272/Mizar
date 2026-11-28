@@ -2,11 +2,8 @@ import { RivalHubMatchLibrary, type WebsiteSchedule } from './RivalHubMatchLibra
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { switchToRivalhubBp, useBpWorkspace } from '../bp/client';
 import { Button, Dialog, Panel, StatusBanner, StatusPill } from '../ui/primitives';
-import {
-  openRivalHubAuthorization,
-  productionAction,
-  type Production,
-} from '../preparation/client';
+import { openRivalHubAuthorization, type Production } from '../preparation/client';
+import { finishOldProductionBeforeSwitch, readCurrentProductionStrict } from './rivalhub-switch';
 import { desktopInvoke } from '../workspace/client';
 import { obsStreamLabel, type ObsStatus } from '../workspace/obs-client';
 import { RivalHubSyncControls } from './RivalHubSyncControls';
@@ -225,18 +222,6 @@ export function RivalHubPreparationPanel({
     onLoaded();
   }
 
-  async function readCurrentProduction(): Promise<Production | null> {
-    try {
-      const response = await fetch('/local/v1/production', {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(5000),
-      });
-      return response.ok ? ((await response.json()) as Production) : null;
-    } catch {
-      return null;
-    }
-  }
-
   async function handleSelectMatch(matchId: string) {
     if (!matchId || selectingRef.current) return;
     selectingRef.current = true;
@@ -244,25 +229,29 @@ export function RivalHubPreparationPanel({
     setError(null);
     setMessage(null);
     try {
-      const [production, obs, cs2] = await Promise.all([
-        readCurrentProduction(),
-        fetch('/local/v1/obs', {
-          cache: 'no-store',
-          signal: AbortSignal.timeout(5000),
-        })
-          .then(async (response) => (response.ok ? ((await response.json()) as ObsStatus) : null))
-          .catch(() => null),
-        window.__TAURI_INTERNALS__
-          ? desktopInvoke('cs2_config_status').catch(() => null)
-          : Promise.resolve(null),
-      ]);
-      const cs2Running = Boolean(cs2 && !cs2.busy && cs2.running);
-      if (production && (production.mode === 'live' || production.mode === 'hidden')) {
+      const production = await readCurrentProductionStrict();
+      if (production.mode === 'preparation') {
+        await performSelectMatch(matchId);
+        return;
+      }
+      if (production.mode === 'live' || production.mode === 'hidden') {
+        const [obs, cs2] = await Promise.all([
+          fetch('/local/v1/obs', {
+            cache: 'no-store',
+            signal: AbortSignal.timeout(5000),
+          })
+            .then(async (response) => (response.ok ? ((await response.json()) as ObsStatus) : null))
+            .catch(() => null),
+          window.__TAURI_INTERNALS__
+            ? desktopInvoke('cs2_config_status').catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        const cs2Running = Boolean(cs2 && !cs2.busy && cs2.running);
         setSwitchError(null);
         setPendingSwitch({ matchId, production, obs, cs2Running });
         return;
       }
-      await performSelectMatch(matchId);
+      throw new Error('无法确认当前制作状态，请重试。');
     } catch (err) {
       setError(err instanceof Error ? err.message : '选择比赛失败。');
     } finally {
@@ -296,22 +285,7 @@ export function RivalHubPreparationPanel({
     setSwitchError(null);
     setError(null);
     try {
-      const result = await productionAction(
-        'finish',
-        pendingSwitch.production,
-        false,
-        undefined,
-        undefined,
-        undefined,
-        false,
-      );
-      if (result !== 'confirmed') {
-        throw new Error('旧制作尚未确认完全退出，已保留原场次。请先完成收尾后再载入新场次。');
-      }
-      const nextProduction = await readCurrentProduction();
-      if (nextProduction && nextProduction.mode !== 'preparation') {
-        throw new Error('旧制作仍在进行中，已保留原场次。请先完成收尾后再载入新场次。');
-      }
+      await finishOldProductionBeforeSwitch(pendingSwitch.production);
       await performSelectMatch(pendingSwitch.matchId);
       setPendingSwitch(null);
     } catch (err) {

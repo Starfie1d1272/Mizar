@@ -63,7 +63,7 @@ it('converges to initialized when live OBS RPC confirms valid output and diagnos
   expect(recoveredResult.reason).toBeNull();
 });
 
-it('reports hook_failed when live OBS RPC still shows no video and diagnostic needs attention', async () => {
+it('reports exact RPC reason when inactive and preserves hook_failed for severe log errors', async () => {
   const base = healthyObsRpc();
   const inactiveRpc: ObsRpc = {
     async call(requestType: string, data?: unknown) {
@@ -71,13 +71,23 @@ it('reports hook_failed when live OBS RPC still shows no video and diagnostic ne
       return base.call(requestType as never, data as never);
     },
   };
-  const result = await readCaptureInitialization(inactiveRpc, {
+  const inactiveResult = await readCaptureInitialization(inactiveRpc, {
     state: 'needs_attention',
     reason: 'access_denied',
     code: 5,
     lastFailure: null,
     owner: 'unknown',
   });
-  expect(result.state).toBe('failed');
-  expect(result.reason).toBe('hook_failed');
+  expect(inactiveResult.state).toBe('waiting');
+  expect(inactiveResult.reason).toBe('source_inactive');
+
+  const severeResult = await readCaptureInitialization(base, {
+    state: 'needs_attention',
+    reason: 'access_denied',
+    code: 5,
+    lastFailure: null,
+    owner: 'unknown',
+  });
+  expect(severeResult.state).toBe('failed');
+  expect(severeResult.reason).toBe('hook_failed');
 });

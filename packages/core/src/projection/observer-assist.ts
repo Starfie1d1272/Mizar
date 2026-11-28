@@ -75,6 +75,7 @@ export class ObserverHintTimeline {
     roundPassed: 0,
     victimDead: 0,
     contextReset: 0,
+    capacityOverflow: 0,
   };
   private lastEarlyEviction: {
     reason: 'roundPassed' | 'victimDead';
@@ -127,13 +128,21 @@ export class ObserverHintTimeline {
     }
   }
 
+  private recordUnpublishedEviction(
+    kill: BufferedKill,
+    reason: keyof ObserverHintTimeline['evictions'],
+  ) {
+    if (!kill.published) this.evictions[reason]++;
+  }
+
   private reset(reason: string, now: number) {
     if (this.lastReset.reason !== reason || this.kills.length)
       this.lastReset = { reason, atMonotonicMs: now };
-    if (this.kills.length > 0) this.evictions.contextReset += this.kills.length;
+    for (const kill of this.kills) this.recordUnpublishedEviction(kill, 'contextReset');
     this.kills = [];
     this.nextDueMs = null;
     this.nextWindowMs = null;
+    this.lastEarlyEviction = null;
   }
 
   resetForMap(now: number) {
@@ -157,7 +166,10 @@ export class ObserverHintTimeline {
       published: false,
       shownDueMs: null,
     });
-    if (this.kills.length > 4096) this.kills.shift();
+    if (this.kills.length > 4096) {
+      const overflow = this.kills.shift();
+      if (overflow) this.recordUnpublishedEviction(overflow, 'capacityOverflow');
+    }
   }
 
   project(
@@ -174,7 +186,7 @@ export class ObserverHintTimeline {
       if (now < (kill.shownDueMs ?? kill.sourceMs + Math.min(previousDelayMs, delayMs))) {
         unexpired.push(kill);
       } else {
-        this.evictions.expired++;
+        this.recordUnpublishedEviction(kill, 'expired');
       }
     }
     this.kills = unexpired;
@@ -254,7 +266,7 @@ export class ObserverHintTimeline {
     const hints: ObserverHint[] = [];
     for (const kill of this.kills) {
       if (kill.event.cursor.mapName !== program.map.name) {
-        this.evictions.mapMismatch++;
+        this.recordUnpublishedEviction(kill, 'mapMismatch');
         continue;
       }
       const attacker = players.find(
@@ -272,9 +284,9 @@ export class ObserverHintTimeline {
         continue;
       }
       if (eventRound < programRound) {
-        this.evictions.roundPassed++;
+        this.recordUnpublishedEviction(kill, 'roundPassed');
         const due = kill.shownDueMs ?? kill.sourceMs + delayMs;
-        if (now < due) {
+        if (!kill.published && now < due) {
           this.lastEarlyEviction = {
             reason: 'roundPassed',
             dueRemainingMs: due - now,
@@ -284,9 +296,9 @@ export class ObserverHintTimeline {
         continue;
       }
       if (eventRound === programRound && victim.lifeState === 'dead') {
-        this.evictions.victimDead++;
+        this.recordUnpublishedEviction(kill, 'victimDead');
         const due = kill.shownDueMs ?? kill.sourceMs + delayMs;
-        if (now < due) {
+        if (!kill.published && now < due) {
           this.lastEarlyEviction = {
             reason: 'victimDead',
             dueRemainingMs: due - now,

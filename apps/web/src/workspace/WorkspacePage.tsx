@@ -111,6 +111,12 @@ function ContextPanel({
   );
   const [issueError, setIssueError] = useState<{ key: string; message: string } | null>(null);
   const [matchNavigationError, setMatchNavigationError] = useState('');
+  const [finishOpen, setFinishOpen] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const [finishError, setFinishError] = useState('');
+  const production = useLocalRead<Production>(
+    seriesBinding?.ownership?.status === 'attention' || finishOpen ? '/local/v1/production' : null,
+  );
   const canCaptureRoster = operator?.matchContext.rosterAuthority !== 'rivalhub';
   const captureNeedsAttention =
     !match || Boolean(rosterAlert) || issues.some(({ id }) => id === 'roster' || id === 'steam64');
@@ -232,9 +238,11 @@ function ContextPanel({
           seriesBinding.ownership.reason === 'recovery_unverified' ? (
             <Button
               variant="primary"
-              onClick={() =>
-                window.dispatchEvent(new CustomEvent('mizar:request-finish-production'))
-              }
+              disabled={!production || finishing}
+              onClick={() => {
+                setFinishError('');
+                setFinishOpen(true);
+              }}
             >
               结束本次制作
             </Button>
@@ -271,6 +279,26 @@ function ContextPanel({
           {visibleIssueError ? <span role="alert">{visibleIssueError}</span> : null}
         </StatusBanner>
       ) : null}
+      <FinishProductionDialog
+        open={finishOpen}
+        production={production}
+        busy={finishing}
+        error={finishError}
+        onClose={() => {
+          if (!finishing) setFinishOpen(false);
+        }}
+        onConfirm={() => {
+          if (!production || finishing) return;
+          setFinishing(true);
+          setFinishError('');
+          void productionAction('finish', production)
+            .then(() => setFinishOpen(false))
+            .catch((reason: unknown) =>
+              setFinishError(reason instanceof Error ? reason.message : '结束制作未完成，请重试。'),
+            )
+            .finally(() => setFinishing(false));
+        }}
+      />
       <PreviousScoreReminder operator={operator} program={program} document={document} />
       <LiveRosterAlert
         alert={rosterAlert}
@@ -522,6 +550,54 @@ function WorkspaceLeftContent() {
   );
 }
 
+function FinishProductionDialog({
+  open,
+  production,
+  busy,
+  error,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  production: Production | null;
+  busy: boolean;
+  error?: string;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog
+      open={open}
+      title="结束本次制作？"
+      onClose={onClose}
+      actions={
+        <>
+          <Button disabled={busy} onClick={onClose}>
+            继续制作
+          </Button>
+          <Button
+            className="workspace-exit-confirm"
+            disabled={!production || busy}
+            onClick={onConfirm}
+          >
+            结束本次制作
+          </Button>
+        </>
+      }
+    >
+      <p>
+        {window.__TAURI_INTERNALS__ ? '将关闭本次 CS2 并恢复由 Mizar 修改的设置，' : ''}
+        停止自动编排，并尝试将 OBS 切到等待画面。
+      </p>
+      <p>
+        网站同步将收尾，已接收的比赛记录继续等待确认，之后释放本次数据源。OBS
+        的直播和录制不会自动停止，请在 OBS 中确认。
+      </p>
+      {error ? <StatusBanner tone="danger">{error}</StatusBanner> : null}
+    </Dialog>
+  );
+}
+
 function WorkspaceDockContent() {
   const sceneState = useProgramScenes();
   const { snapshot: bp } = useBpSession();
@@ -529,28 +605,7 @@ function WorkspaceDockContent() {
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const preparation = usePreparationStatus();
-  const captureOnlyNotice = Boolean(
-    preparation &&
-    !preparation.running &&
-    !preparation.cancelled &&
-    preparation.message &&
-    !preparation.steps.capture &&
-    preparation.steps.obs &&
-    preparation.steps.gameConfiguration &&
-    preparation.steps.game &&
-    preparation.steps.camera,
-  );
-  const confidence = useLocalRead<{ preview: { scene: string; image: string } | null }>(
-    captureOnlyNotice ? '/local/v1/obs/confidence' : null,
-    3000,
-  );
-  const captureRecovered = Boolean(
-    captureOnlyNotice &&
-    obs?.connection === 'connected' &&
-    obs.captureDiagnostic?.state !== 'needs_attention' &&
-    confidence?.preview,
-  );
-  const entryNotice = captureRecovered ? '' : (preparation?.message ?? '');
+  const entryNotice = preparation?.message ?? '';
   const obsPreparation = useObsPreparation();
   const preparingObs = preparation?.running || obsPreparation.phase === 'running';
   const audioMissing = obs?.readiness?.warnings?.[0]?.code === 'audio_missing';
@@ -586,13 +641,8 @@ function WorkspaceDockContent() {
         )
         .catch(() => setErrorMessage('工作区已隐藏，制作状态暂未同步。'));
     };
-    const requestFinish = () => setFinishOpen(true);
     window.addEventListener('mizar-hide', hide);
-    window.addEventListener('mizar:request-finish-production', requestFinish);
-    return () => {
-      window.removeEventListener('mizar-hide', hide);
-      window.removeEventListener('mizar:request-finish-production', requestFinish);
-    };
+    return () => window.removeEventListener('mizar-hide', hide);
   }, []);
   async function action(run: () => Promise<unknown>, reportsExit = false) {
     if (busy) return;
@@ -936,42 +986,21 @@ function WorkspaceDockContent() {
           </Button>
         </div>
       </footer>
-      <Dialog
+      <FinishProductionDialog
         open={finishOpen}
-        title="结束本次制作？"
+        production={production}
+        busy={busy}
         onClose={() => {
           if (!busy) setFinishOpen(false);
         }}
-        actions={
-          <>
-            <Button disabled={busy} onClick={() => setFinishOpen(false)}>
-              继续制作
-            </Button>
-            <Button
-              className="workspace-exit-confirm"
-              disabled={!production || busy}
-              onClick={() =>
-                production &&
-                void action(async () => {
-                  await productionAction('finish', production);
-                  setFinishOpen(false);
-                }, true)
-              }
-            >
-              结束本次制作
-            </Button>
-          </>
+        onConfirm={() =>
+          production &&
+          void action(async () => {
+            await productionAction('finish', production);
+            setFinishOpen(false);
+          }, true)
         }
-      >
-        <p>
-          {window.__TAURI_INTERNALS__ ? '将关闭本次 CS2 并恢复由 Mizar 修改的设置，' : ''}
-          停止自动编排，并尝试将 OBS 切到等待画面。
-        </p>
-        <p>
-          网站同步将收尾，已接收的比赛记录继续等待确认，之后释放本次数据源。OBS
-          的直播和录制不会自动停止，请在 OBS 中确认。
-        </p>
-      </Dialog>
+      />
       <Dialog
         open={detailsOpen}
         modal={false}

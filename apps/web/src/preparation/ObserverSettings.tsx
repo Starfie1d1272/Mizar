@@ -10,8 +10,8 @@ import { Button, Checkbox, Field, Panel, StatusBanner } from '../ui';
 import { command, useLocalRead, openTool } from './client';
 import { desktopInvoke } from '../workspace/client';
 import {
+  deriveObserverAssistStatus,
   observerFailureReason,
-  observerNeedsRecovery,
   resumeObserverReceiver,
   type ConnectionPreparationView,
   type ObserverRuntimeView,
@@ -33,13 +33,7 @@ export function ObserverSettingsPanel() {
     [error, setError] = useState(''),
     [saved, setSaved] = useState(false);
   const settings = draft ?? view?.settings ?? DEFAULT_OBSERVER_SETTINGS;
-  const needsRecovery = Boolean(
-    view?.settings.enabled &&
-    !view.receiverPaused &&
-    runtime &&
-    !runtime.pending &&
-    observerNeedsRecovery(runtime),
-  );
+  const needsRecovery = deriveObserverAssistStatus(view, runtime, undefined) === 'failed';
   const edit = (value: Partial<ObserverSettings>) => {
     setDraft({ ...settings, ...value });
     setSaved(false);

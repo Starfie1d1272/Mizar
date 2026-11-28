@@ -77,19 +77,11 @@ export function MatchConnectionDialog() {
   const enabled = view?.settings.enabled === true;
   const paused = assistStatus === 'paused';
   const failed = assistStatus === 'failed';
-  const stoppedNewProduction = assistStatus === 'stopped_new_production';
+  const stoppedInactive = assistStatus === 'stopped_inactive';
   const ended =
     assistStatus === 'map_ended' ||
     Boolean(runtime && !runtime.pending && !failed && runtime.health.state === 'ended');
-  const canReturn = Boolean(
-    !busy &&
-    submitted &&
-    (assistStatus === 'disabled' ||
-      assistStatus === 'active' ||
-      assistStatus === 'waiting_event' ||
-      assistStatus === 'buffering' ||
-      assistStatus === 'map_ended'),
-  );
+  const canReturn = Boolean(!busy && submitted && !paused && !stoppedInactive && !failed);
   const manualCommand =
     submitted && manual?.revision === view?.revision && !runtime?.programCommandQueued
       ? manual?.command
@@ -310,7 +302,7 @@ export function MatchConnectionDialog() {
                 ? '提前提示接收已暂停，游戏连接与本图地址保留。'
                 : failed
                   ? observerFailureReason(runtime!)
-                  : stoppedNewProduction
+                  : stoppedInactive
                     ? '当前接收器尚未在本次制作中启动，可直接开启提前提示接收。'
                     : ended
                       ? '本图提前提示已结束，等待下一图。'
@@ -406,7 +398,7 @@ export function MatchConnectionDialog() {
               : saved
                 ? paused
                   ? '恢复提前提示接收'
-                  : stoppedNewProduction
+                  : stoppedInactive
                     ? '开启提前提示接收'
                     : failed
                       ? '重试提前提示接收'

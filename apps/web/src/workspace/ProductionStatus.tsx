@@ -2,9 +2,39 @@ import type { ProductionGuidance } from '@mizar/protocol/program-scenes';
 import { useLocalRead, type Production } from '../preparation/client';
 import type { DemoTestView } from '../preparation/demo-test';
 import { desktopInvoke } from './client';
-import { useObsStatus } from './obs-client';
+import { useObsStatus, type ObsStatus } from './obs-client';
 import { useState } from 'react';
 import './workspace.css';
+
+export function resolveProductionStreamNotice({
+  broadcastAssigned,
+  isLiveProduction,
+  connected,
+  streamPhase,
+  recording,
+}: {
+  broadcastAssigned: boolean;
+  isLiveProduction: boolean;
+  connected: boolean;
+  streamPhase?: ObsStatus['streamPhase'];
+  recording: boolean;
+}): { text: string | null; isReminder: boolean } {
+  if (!isLiveProduction || !connected || streamPhase !== 'idle') {
+    return { text: null, isReminder: false };
+  }
+  if (broadcastAssigned) {
+    return {
+      text: recording
+        ? '本地录像中 · OBS 未推流，请核对是否需要开播'
+        : '比赛进行中，OBS 未推流，请检查 OBS。',
+      isReminder: true,
+    };
+  }
+  if (recording) {
+    return { text: '本地录像中', isReminder: false };
+  }
+  return { text: null, isReminder: false };
+}
 
 export function ProductionStatus({
   matchId,
@@ -28,19 +58,14 @@ export function ProductionStatus({
   const isLiveProduction =
     (production?.mode === 'live' || production?.mode === 'hidden') && guidance?.phase === 'live';
   const recording = Boolean(connected && obs?.recording);
-  const reminder =
-    Boolean(guidance?.broadcastAssigned) &&
-    isLiveProduction &&
-    connected &&
-    obs?.streamPhase === 'idle';
-  const recordingOnly = !reminder && recording && isLiveProduction;
-  const streamReminderText = reminder
-    ? recording
-      ? '本地录像中 · OBS 未推流，请核对是否需要开播'
-      : '比赛进行中，OBS 未推流，请检查 OBS。'
-    : recordingOnly
-      ? '本地录像中'
-      : null;
+  const { text: streamReminderText, isReminder: reminder } = resolveProductionStreamNotice({
+    broadcastAssigned: Boolean(guidance?.broadcastAssigned),
+    isLiveProduction,
+    connected,
+    streamPhase: obs?.streamPhase,
+    recording,
+  });
+  const recordingOnly = Boolean(streamReminderText && !reminder);
   return (
     <section
       className={`production-status${compact ? ' production-status--compact' : ''}`}

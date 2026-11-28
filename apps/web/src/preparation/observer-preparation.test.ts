@@ -24,7 +24,7 @@ const baseRuntime: ObserverRuntimeView = {
   health: { state: 'live' },
 };
 
-it('derives mutually exclusive observer assist states', () => {
+it('derives mutually exclusive observer assist states and trusts Core source-ended', () => {
   expect(deriveObserverAssistStatus(null, baseRuntime, undefined)).toBe('disabled');
   expect(
     deriveObserverAssistStatus({ ...baseConfig, mapConnection: null }, baseRuntime, undefined),
@@ -40,7 +40,7 @@ it('derives mutually exclusive observer assist states', () => {
       },
       undefined,
     ),
-  ).toBe('stopped_new_production');
+  ).toBe('stopped_inactive');
   expect(
     deriveObserverAssistStatus({ ...baseConfig, receiverPaused: true }, baseRuntime, undefined),
   ).toBe('paused');
@@ -54,6 +54,27 @@ it('derives mutually exclusive observer assist states', () => {
       undefined,
     ),
   ).toBe('failed');
+
+  // Even if runtime health is ended with source-hltv-stop, keep buffering/active while Core still has queued hints
+  expect(
+    deriveObserverAssistStatus(
+      baseConfig,
+      {
+        ...baseRuntime,
+        active: false,
+        health: { state: 'ended' },
+        terminal: { reason: 'source-hltv-stop' },
+      },
+      {
+        state: 'ready',
+        waitingReason: 'buffering',
+        nextWindowSeconds: 12,
+        leadSeconds: 5,
+        hints: [],
+      },
+    ),
+  ).toBe('buffering');
+
   expect(
     deriveObserverAssistStatus(baseConfig, baseRuntime, {
       state: 'unavailable',
@@ -63,22 +84,19 @@ it('derives mutually exclusive observer assist states', () => {
       hints: [],
     }),
   ).toBe('map_ended');
-  expect(
-    deriveObserverAssistStatus(baseConfig, baseRuntime, {
-      state: 'ready',
-      waitingReason: 'waiting-event',
-      nextWindowSeconds: null,
-      leadSeconds: 5,
-      hints: [],
-    }),
-  ).toBe('waiting_event');
-  expect(
-    deriveObserverAssistStatus(baseConfig, baseRuntime, {
-      state: 'ready',
-      waitingReason: 'buffering',
-      nextWindowSeconds: 12,
-      leadSeconds: 5,
-      hints: [],
-    }),
-  ).toBe('buffering');
+
+  // paused_match and connecting do not block returning to game (only paused / stopped_inactive / failed do)
+  const pausedMatch = deriveObserverAssistStatus(baseConfig, baseRuntime, {
+    state: 'paused',
+    waitingReason: 'program-paused',
+    nextWindowSeconds: null,
+    leadSeconds: 5,
+    hints: [],
+  });
+  expect(pausedMatch).toBe('paused_match');
+  expect(['paused', 'stopped_inactive', 'failed'].includes(pausedMatch)).toBe(false);
+
+  const connecting = deriveObserverAssistStatus(baseConfig, baseRuntime, undefined);
+  expect(connecting).toBe('connecting');
+  expect(['paused', 'stopped_inactive', 'failed'].includes(connecting)).toBe(false);
 });

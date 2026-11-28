@@ -280,4 +280,32 @@ it('tracks low-cardinality eviction reasons and lastEarlyEviction without leakin
     roundDelta: 1,
   });
   expect(JSON.stringify(diag)).not.toContain('Player');
+
+  // resetForMap clears lastEarlyEviction
+  timeline.resetForMap(6000);
+  expect(timeline.getDiagnostics().lastEarlyEviction).toBeNull();
+});
+
+it('excludes published hints from unpublished evictions so acceptedDeaths reconciles', () => {
+  const timeline = new ObserverHintTimeline();
+  timeline.project(program(0, { roundNumber: 6 }), settings, 0, early);
+  timeline.consume(death(1, 1, 1000, { roundsCompleted: 6 }));
+
+  const live = timeline.project(program(116500, { roundNumber: 6 }), settings, 116500, early);
+  expect(live.observer?.hints).toHaveLength(1);
+  timeline.recordPublished(live.observer!.hints);
+
+  // Published hint expires naturally after 121s -> must NOT be counted as an unpublished eviction
+  timeline.project(program(122000, { roundNumber: 6 }), settings, 122000, early);
+  const diag = timeline.getDiagnostics();
+  expect(diag.acceptedDeaths).toBe(1);
+  expect(diag.publishedHints).toBe(1);
+  expect(diag.evictions).toEqual({
+    expired: 0,
+    mapMismatch: 0,
+    roundPassed: 0,
+    victimDead: 0,
+    contextReset: 0,
+    capacityOverflow: 0,
+  });
 });
