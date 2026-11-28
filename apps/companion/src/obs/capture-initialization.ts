@@ -122,5 +122,7 @@ export async function readCaptureInitialization(
     (await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION
   )
     return failOr('unknown', 'evidence_unknown');
+  if (diagnostic.state === 'needs_attention' && diagnostic.reason !== 'hook_pending')
+    return result('failed', 'hook_failed');
   return result('initialized', null);
 }

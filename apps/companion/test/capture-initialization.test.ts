@@ -41,16 +41,26 @@ function healthyObsRpc(): ObsRpc {
   };
 }
 
-it('converges to initialized when live OBS RPC confirms valid output despite stale hook diagnostic', async () => {
-  const result = await readCaptureInitialization(healthyObsRpc(), {
+it('converges to initialized when live OBS RPC confirms valid output and diagnostic is hook_pending or recovered', async () => {
+  const pendingResult = await readCaptureInitialization(healthyObsRpc(), {
     state: 'needs_attention',
-    reason: 'process_open_failed',
-    code: 5,
+    reason: 'hook_pending',
+    code: null,
+    lastFailure: { reason: 'process_open_failed', code: 5 },
+    owner: 'unknown',
+  });
+  expect(pendingResult.state).toBe('initialized');
+  expect(pendingResult.reason).toBeNull();
+
+  const recoveredResult = await readCaptureInitialization(healthyObsRpc(), {
+    state: 'reported_success',
+    reason: null,
+    code: null,
     lastFailure: null,
     owner: 'unknown',
   });
-  expect(result.state).toBe('initialized');
-  expect(result.reason).toBeNull();
+  expect(recoveredResult.state).toBe('initialized');
+  expect(recoveredResult.reason).toBeNull();
 });
 
 it('reports hook_failed when live OBS RPC still shows no video and diagnostic needs attention', async () => {
