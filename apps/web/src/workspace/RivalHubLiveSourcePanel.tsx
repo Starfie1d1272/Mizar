@@ -137,6 +137,37 @@ function nextAction(connection: Connection): SyncAction | null {
     : null;
 }
 
+function compactSyncButton(
+  connection: Connection | null,
+  readError: boolean,
+): { label: string; tone?: 'success' | 'warning' } {
+  if (readError) return { label: '比赛同步 · 状态待检查', tone: 'warning' };
+  if (!connection) return { label: '比赛同步' };
+  if (!connection.paired) return { label: '比赛同步 · 未连接' };
+  if (connection.syncHealth?.status === 'healthy' && !connection.sourceBlockedReason) {
+    return { label: '比赛同步 · 接收中', tone: 'success' };
+  }
+  if (connection.activeDeviceName || connection.syncHealth?.status === 'other_device') {
+    return { label: '比赛同步 · 他机占用', tone: 'warning' };
+  }
+  if (connection.sourceBlockedReason || connection.syncHealth?.status === 'attention') {
+    return { label: '比赛同步 · 需要处理', tone: 'warning' };
+  }
+  if (connection.activeMatchId && connection.stoppedMatchId === connection.activeMatchId) {
+    return { label: '比赛同步 · 已停止' };
+  }
+  if (
+    connection.syncHealth?.status === 'waiting' ||
+    (connection.activeMatchId &&
+      connection.activeSourceMatchId !== connection.activeMatchId &&
+      (connection.matchSourceRecovery === 'local_handoff' ||
+        connection.matchSourceRecovery === 'remote_cleanup'))
+  ) {
+    return { label: '比赛同步 · 同步中' };
+  }
+  return { label: '比赛同步 · 未开启' };
+}
+
 function statusText(connection: Connection): string {
   if (
     (connection.sourceBlockedCode === 'output_unavailable' ||
@@ -430,13 +461,16 @@ export function RivalHubLiveSourcePanel({
   if (!compact && !isReviewWindow()) return content;
   return (
     <>
-      {compact ? (
-        <Button onClick={() => setOpen(true)}>
-          {connection?.syncHealth?.status === 'healthy' && !readError
-            ? '比赛同步 · 接收中'
-            : '比赛同步'}
-        </Button>
-      ) : null}
+      {compact
+        ? (() => {
+            const compactState = compactSyncButton(connection, readError);
+            return (
+              <Button data-tone={compactState.tone} onClick={() => setOpen(true)}>
+                {compactState.label}
+              </Button>
+            );
+          })()
+        : null}
       <ReviewDialog
         kind="sync"
         open={open}
