@@ -1,4 +1,4 @@
-// Compact references from docs/screenshots/hud-*.png; never represent the selected live match.
+// Compact references from docs/screenshots/hud-styles/*.png; never represent the selected live match.
 import pulseReference from './hud-reference/pulse.webp';
 import eslReference from './hud-reference/esl.webp';
 import iemReference from './hud-reference/iem.webp';
