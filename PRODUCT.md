@@ -50,7 +50,7 @@ Mizar 运行在 **Windows x64** 现场制播环境（Tauri 桌面宿主 `apps/de
 - **核心使用诉求与硬约束**：
   - **防误触**：编辑草稿、已保存资源与当前正式启用配置严格分离，保存或导入不隐式启用；高影响／危险操作（如停止 OBS 直播或录像、「结束本次制作」、覆盖或放弃草稿）必须显式确认并清晰说明影响范围；「返回设置」只切换视图，不结束制作、不关闭游戏、不停止网站来源；「结束本次制作」不隐式停止 OBS 输出；人工切场或音乐保持立即优先于自动编排，必须显式恢复自动；普通工作台交互不抢占 CS2 焦点。
   - **状态清晰（正常静默、异常聚焦）**：必须保留独立状态维度（制作状态、游戏输入新鲜度、身份／名单匹配、地图执行绑定、编排模式、OBS 连接与输出、网站同步、试播隔离、音乐与更新），禁止合并为模糊的“就绪／异常”；但该独立性作用于异常告警、状态变化与展开核对阶段，常态一切正常时保持界面安静克制，严禁把所有正常状态平铺成满屏徽章抢占视觉重心。正常等待不报错，自动成功不弹窗，低频参数与技术明细下沉到二级入口或 `/debug`，每条异常写清“发生了什么、现在怎么做和一个主要动作”。
-  - **Windows 100% / 125% / 150% 缩放稳定**：准备中心与独立工具共用 1920×1080 逻辑坐标的等比 16:9 桌面画布（以 2560×1440 为视觉评审基准，按容器 CSS 尺寸等比缩放，不重复乘以设备像素比）；现场工作台底栏及各分区**禁止滚动条**，所有常驻控制必须一屏直达、不裁剪不重叠；共享控件保持至少 32px 逻辑点击高度，底栏缩放后实际点击高度不低于 24px；在 1080p 与 1440p 的 100%／125%／150% 缩放下必须验证完整控件边界与无溢出（浏览器检查只证明布局，Windows 原生贴边、阴影、焦点与多显示器需实机验收）。
+  - **Windows 100% / 125% / 150% 缩放稳定**：准备中心与独立工具采用原生视口 / 1:1 CSS 像素布局，工作台左栏采用弹性视口布局，工作台底栏按 1280×240 最小逻辑预算按需缩放，组合工作台预览与 OBS 正式节目使用 1920×1080 等比画布；现场工作台底栏及各分区**禁止滚动条**，所有常驻控制必须一屏直达、不裁剪不重叠；共享控件保持至少 32px 逻辑点击高度，底栏缩放后实际点击高度不低于 24px；在 1080p 与 1440p 的 100%／125%／150% 缩放下必须验证完整控件边界与无溢出（浏览器检查只证明布局，Windows 原生贴边、阴影、焦点与多显示器需实机验收）。
   - **技术诊断子面（`/debug`）**：共享表面 A 的操作基础与状态语义，以更高的键值／表格信息密度展示运行诊断、问题时间标记、原始协议标识符与支持包导出，服务排障但不参与播出数据链路。
 
 ### 表面 B：OBS 16:9 播出层与多套局内 HUD（播出面）
@@ -117,7 +117,7 @@ Mizar 运行在 **Windows x64** 现场制播环境（Tauri 桌面宿主 `apps/de
   - `docs/design/README.md`、`docs/design/brand.md`、`docs/design/ui-system.md`、`docs/design/mizar-pulse.md`、`docs/design/hud-broadcast-presets.md`、`docs/design/program-direction-v1.md`、`docs/design/product-language.md`、`docs/development/terminology.md`、`docs/roadmap.md`
 - **品牌与内置播出素材**：`apps/web/public/brand/`（官方标志、Barlow Condensed 与 ESL 预设字体、EWC/ESL 纹理资产）与 `packages/cs2-assets/`（经 ValveResourceFormat 整理的 CS2 展示素材）。
 - **真实回放与视觉样例**：`apps/web/public/fixtures/`（如 `ancient-round-03`、`ancient-round-11-defuse`、`nuke-demo-round-01`、`epl-inferno-opening`、`epl-inferno-final-round`、`epl-inferno-video` 含同步背景录像）、`apps/web/src/program/fixtures/` 与 `docs/examples/perfectworld.mizar-hud.json`。
-- **界面截图与几何校验记录**：`docs/screenshots/`（含 `workspace-pulse.png`、五套 HUD 截图 `hud-*.png`、`program-veto.gif`、`program-opening.gif`、`desktop-16x9/` 含 `geometry.json` 与 `scaling.json`、`workspace-controls/`、`shared-match-library/`、`preflight-review/` 等）。
+- **界面截图与产品图集**：`docs/screenshots/`（按 `showcase/` 主视觉与现场辅助、`program/` 节目全流程、`hud-styles/` 五套 HUD 风格、`app-ui/` 桌面控制界面四层组织）。
 - **共享组件目录与令牌校验**：`packages/design-tokens/`（DTCG 设计变量源）、`apps/web/src/ui/` 与 `apps/web/src/patterns/` 的 Storybook 样例（`pnpm design:catalog` / `pnpm design:check`）。
 - **明确缺失、严禁后续工作编造的内容**：无真实外部用户证言、无商业客户／合作赛事背书名单、无经过实测的端到端延迟／可用率／性能基准声明、无正式可用性调研数据、无付费定价或托管 SaaS 承诺；不能将浏览器模拟截图当作 Windows／CS2／OBS 实机验收通过证据。
 
