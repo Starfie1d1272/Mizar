@@ -79,19 +79,7 @@ export function registerProgramIngress(
     },
     ...(options.clock === undefined ? {} : { clock: options.clock }),
     onObservation: (observation, sourceId) => {
-      const outputBinding = options.readBinding();
-      if (
-        (sourceId &&
-          !managedSource.sourceMatchesSelection(sourceId) &&
-          (!outputBinding ||
-            !programRuntime.isExplicitSourceOwner(sourceId, outputBinding.context.matchId))) ||
-        (!sourceId && managedSource.unverifiedExternal())
-      )
-        programRuntime.markSourceUnverified();
-      const owner = observation.telemetry.map?.name
-        ? managedSource.ownerForFirstObservation(sourceId)
-        : undefined;
-      if (dispatchObservation(observation, undefined, sourceId, owner) && owner && sourceId)
+      if (dispatchObservation(observation) && observation.telemetry.map?.name && sourceId)
         managedSource.confirmFirstObservation(sourceId);
       options.onObservation?.(observation);
     },

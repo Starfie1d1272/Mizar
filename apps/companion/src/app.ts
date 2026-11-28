@@ -149,7 +149,6 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     logger: app.log,
     journal: businessJournal,
     recordDiagnostic: (code) => recordRuntimeDiagnostic('output-' + code, 'projection', false),
-    runtime: programRuntime,
   });
   if (demoRecovery) quarantineRecoveredTrial(app.log, outputService);
 
@@ -286,7 +285,6 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     runtime: programRuntime,
     beforeMutation: () => outputService.beforeRuntimeMutation(),
     publish: publishRuntimeCommit,
-    sourceMatchesSelection: (sourceId) => managedSource.sourceMatchesSelection(sourceId),
     onIgnored: (observation, disposition) =>
       performanceContext?.trigger('observation_ignored', {
         receive: observation.receive,
@@ -662,9 +660,6 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
         ? {
             contextRevision: matchContextController.getActiveRevision(),
             operator: projectionCoordinator.getCurrent().operator,
-            ownership: programRuntime.getExecutionOwnership(
-              matchContextController.getActiveBinding()!.context.matchId,
-            ),
           }
         : null,
   });

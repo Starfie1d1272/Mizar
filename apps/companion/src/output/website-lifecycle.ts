@@ -77,12 +77,8 @@ export function createWebsiteOutput({
   logger: FastifyBaseLogger;
   journal: BusinessJournal | undefined;
   recordDiagnostic: (code: string) => void;
-  runtime: Pick<
-    ProgramRuntime,
-    'getCurrentState' | 'restoreDeliveryContinuity' | 'isExecutionOwnedBy' | 'getManagedSourceId'
-  >;
 }) {
-  const { runtime, logger, journal } = options;
+  const { logger, journal } = options;
   type RuntimePeers = {
     projections: Pick<ProjectionCoordinator, 'refresh'>;
     context: Pick<
@@ -109,8 +105,6 @@ export function createWebsiteOutput({
         );
   const outputService: OutputService = new OutputService({
     ...(outbox ? { outbox } : {}),
-    isExecutionOwnedBy: (binding) =>
-      runtime.isExecutionOwnedBy(binding.context.matchId, binding.origin),
     isActiveOnlineBinding: (binding) => {
       const context = peers?.context;
       if (

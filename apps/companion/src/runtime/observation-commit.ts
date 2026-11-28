@@ -8,13 +8,11 @@ export function createObservationCommit(input: {
     | 'getCurrentState'
     | 'getSnapshot'
     | 'advanceProgramSourceGeneration'
-    | 'acceptManagedObservation'
     | 'acceptObservation'
     | 'executeOperatorCommand'
   >;
   beforeMutation(): void;
   publish(result: ProgramCommitResult): void;
-  sourceMatchesSelection(sourceId: string): boolean;
   onIgnored(
     observation: TelemetryObservation,
     disposition: Extract<ProgramCommitResult['disposition'], { kind: 'ignored' }>,
@@ -24,13 +22,10 @@ export function createObservationCommit(input: {
   return (
     observation: TelemetryObservation,
     sampleStageBinding?: { mapOrder: number },
-    managedSourceId?: string,
-    managedOwner?: { matchId: string },
   ): boolean => {
     const source = programRuntime.getCurrentState().programSource;
     const lastAccepted = source.lastAccepted;
     if (
-      !managedOwner &&
       lastAccepted !== undefined &&
       observation.receive.receivedMonotonicMs - lastAccepted.receivedMonotonicMs >
         programRuntime.getSnapshot().continuityPolicy.staleAfterMs
@@ -43,17 +38,7 @@ export function createObservationCommit(input: {
       input.publish(changed);
     }
     input.beforeMutation();
-    const accepted =
-      managedOwner && managedSourceId
-        ? programRuntime.acceptManagedObservation(
-            managedOwner.matchId,
-            managedSourceId,
-            observation,
-          )
-        : programRuntime.acceptObservation(
-            observation,
-            Boolean(managedSourceId && !input.sourceMatchesSelection(managedSourceId)),
-          );
+    const accepted = programRuntime.acceptObservation(observation);
     let result = accepted;
     if (result.disposition.kind === 'ignored') input.onIgnored(observation, result.disposition);
     if (sampleStageBinding) {

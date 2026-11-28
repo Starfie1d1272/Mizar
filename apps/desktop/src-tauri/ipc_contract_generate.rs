@@ -139,18 +139,8 @@ pub fn frontend_contract() -> String {
                 writeln!(commands, "  {name}: {{ args: z.undefined(), result: {result} }},").unwrap();
             } else {
                 writeln!(commands, "  {name}: {{").unwrap();
-                if stringify!($mode) == "optional" && fields.len() == 1 {
-                    writeln!(commands, "    args: z.strictObject({{ {} }}).optional(),", fields[0]).unwrap();
-                } else if stringify!($mode) == "optional" {
-                    commands.push_str("    args: z
-      .strictObject({
-");
-                    for field in fields {
-                        writeln!(commands, "        {field},").unwrap();
-                    }
-                    commands.push_str("      })
-      .optional(),
-");
+                if stringify!($mode) == "optional" {
+                    writeln!(commands, "    args: z.strictObject({{ {} }}).optional(),", fields.join(", ")).unwrap();
                 } else if fields.len() == 1 {
                     writeln!(commands, "    args: z.strictObject({{ {} }}),", fields[0]).unwrap();
                 } else {

@@ -135,6 +135,20 @@ export class ObserverHintTimeline {
     if (!kill.published) this.evictions[reason]++;
   }
 
+  private evictBeforeShown(
+    kill: BufferedKill,
+    reason: 'roundPassed' | 'victimDead',
+    roundDelta: number,
+    now: number,
+    delayMs: number,
+  ) {
+    this.recordUnpublishedEviction(kill, reason);
+    const due = kill.shownDueMs ?? kill.sourceMs + delayMs;
+    if (!kill.published && now < due) {
+      this.lastEarlyEviction = { reason, dueRemainingMs: due - now, roundDelta };
+    }
+  }
+
   private reset(reason: string, now: number) {
     if (this.lastReset.reason !== reason || this.kills.length)
       this.lastReset = { reason, atMonotonicMs: now };
@@ -284,27 +298,11 @@ export class ObserverHintTimeline {
         continue;
       }
       if (eventRound < programRound) {
-        this.recordUnpublishedEviction(kill, 'roundPassed');
-        const due = kill.shownDueMs ?? kill.sourceMs + delayMs;
-        if (!kill.published && now < due) {
-          this.lastEarlyEviction = {
-            reason: 'roundPassed',
-            dueRemainingMs: due - now,
-            roundDelta: programRound - eventRound,
-          };
-        }
+        this.evictBeforeShown(kill, 'roundPassed', programRound - eventRound, now, delayMs);
         continue;
       }
       if (eventRound === programRound && victim.lifeState === 'dead') {
-        this.recordUnpublishedEviction(kill, 'victimDead');
-        const due = kill.shownDueMs ?? kill.sourceMs + delayMs;
-        if (!kill.published && now < due) {
-          this.lastEarlyEviction = {
-            reason: 'victimDead',
-            dueRemainingMs: due - now,
-            roundDelta: 0,
-          };
-        }
+        this.evictBeforeShown(kill, 'victimDead', 0, now, delayMs);
         continue;
       }
       kept.push(kill);

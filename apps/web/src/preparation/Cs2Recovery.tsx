@@ -193,8 +193,7 @@ export function Cs2Recovery({
           disabled={busy || Boolean(phase)}
           onClick={() =>
             void run(
-              (task) =>
-                productionAction('enter', production, { preserveSettings: true, parentTask: task }),
+              (task) => productionAction('enter', production, true, task),
               '已保留画质与帧率打开工作台。',
               'workspace',
             )
@@ -299,10 +298,7 @@ export function Cs2Recovery({
             onClick={() =>
               void run(
                 (task) =>
-                  productionAction('enter', production, {
-                    preserveSettings: Boolean(status.preserveSettings),
-                    parentTask: task,
-                  }),
+                  productionAction('enter', production, Boolean(status.preserveSettings), task),
                 '工作台已打开。',
                 'workspace',
               )
@@ -316,7 +312,7 @@ export function Cs2Recovery({
             disabled={busy || Boolean(phase)}
             onClick={() =>
               void run(
-                (task) => productionAction('enter', production, { parentTask: task }),
+                (task) => productionAction('enter', production, false, task),
                 '工作台已打开。',
                 'workspace',
               )
@@ -370,9 +366,8 @@ export function Cs2Recovery({
                   status.running && production
                     ? production.mode === 'preparation'
                       ? desktopInvoke('finish_managed_cs2', undefined, task)
-                      : productionAction('finish', production, {
-                          parentTask: task,
-                          confirmation: { confirmSteamCancelled: uncertain && cancelled },
+                      : productionAction('finish', production, false, task, undefined, {
+                          confirmSteamCancelled: uncertain && cancelled,
                         })
                     : production?.mode === 'preparation'
                       ? desktopInvoke(
@@ -380,9 +375,8 @@ export function Cs2Recovery({
                           { confirmSteamCancelled: cancelled },
                           task,
                         )
-                      : productionAction('finish', production!, {
-                          parentTask: task,
-                          confirmation: { confirmSteamCancelled: uncertain && cancelled },
+                      : productionAction('finish', production!, false, task, undefined, {
+                          confirmSteamCancelled: uncertain && cancelled,
                         }),
                 status.preserveSettings
                   ? '窗口设置恢复检查已完成，画质与帧率及人工修改保持不变。'

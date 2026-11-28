@@ -1,9 +1,7 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { createHash, randomUUID } from 'node:crypto';
-import { link, unlink, writeFile } from 'node:fs/promises';
 
 import {
-  hasSeriesExecutionFacts,
   isSeriesProgressCheckpoint,
   type SeriesProgressCheckpoint,
   type SeriesProgressCheckpointStore,
@@ -100,49 +98,6 @@ export class JsonSeriesProgressCheckpointStore implements SeriesProgressCheckpoi
           !existsSync(this.historyPath(previous.identity))
         )
           await replaceDurableJson(this.historyPath(previous.identity), previous);
-        if (
-          previous &&
-          previous.identity.matchId !== checkpoint.identity.matchId &&
-          (previous.unverifiedProgress ||
-            (!previous.executionOwner && hasSeriesExecutionFacts(previous.progress)))
-        ) {
-          const serialized = JSON.stringify(previous);
-          const identity = createHash('sha256')
-            .update(JSON.stringify([previous.identity.matchId, serialized]))
-            .digest('hex');
-          const archivePath = `${this.filePath}.unverified-${identity}.json`;
-          let archived: string | undefined;
-          try {
-            archived = readFileSync(archivePath, 'utf8');
-          } catch (error) {
-            if (!isNodeError(error) || error.code !== 'ENOENT') throw error;
-          }
-          if (archived === undefined) {
-            const temporary = `${archivePath}.${randomUUID()}.tmp`;
-            try {
-              await writeFile(temporary, `${JSON.stringify(previous, null, 2)}\n`, {
-                encoding: 'utf8',
-                mode: 0o600,
-                flag: 'wx',
-                flush: true,
-              });
-              try {
-                // Unlike rename, link never replaces an existing evidence file.
-                await link(temporary, archivePath);
-              } catch (error) {
-                if (!isNodeError(error) || error.code !== 'EEXIST') throw error;
-                archived = readFileSync(archivePath, 'utf8');
-              }
-            } finally {
-              await unlink(temporary).catch(() => undefined);
-            }
-          }
-          if (
-            archived !== undefined &&
-            JSON.stringify(JSON.parse(archived) as unknown) !== serialized
-          )
-            throw new Error('series_unverified_history_conflict');
-        }
         // Commit historical facts before changing the current-selection checkpoint.
         await replaceDurableJson(historyPath, checkpoint);
         await replaceDurableJson(this.filePath, checkpoint);

@@ -18,7 +18,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { PROGRAM_SCENES } from '@mizar/protocol/program-scenes';
 import type { ContextEnvelope } from '@mizar/core/match-context';
 import type { MatchDocumentV1 } from '@mizar/protocol/context';
-import type { OperatorPayload, SeriesBindingView } from '@mizar/protocol/operator';
+import type { OperatorPayload } from '@mizar/protocol/operator';
 import type { ProgramPayload, ProgramSnapshot } from '@mizar/protocol/program';
 import { getRadarArtwork } from '@mizar-hud/radar-view';
 import { useBpSession } from '../bp/client';
@@ -92,10 +92,6 @@ function ContextPanel({
     operator?.matchContext.rosterAuthority === 'rivalhub' ? '/local/v1/rivalhub-connection' : null,
     3000,
   );
-  const seriesBinding = useLocalRead<{ binding: SeriesBindingView | null }>(
-    match ? '/local/v1/series-binding' : null,
-    3000,
-  )?.binding;
   const rosterAlert = workspaceLiveRosterAlert(
     operator,
     program,
@@ -111,12 +107,6 @@ function ContextPanel({
   );
   const [issueError, setIssueError] = useState<{ key: string; message: string } | null>(null);
   const [matchNavigationError, setMatchNavigationError] = useState('');
-  const [finishOpen, setFinishOpen] = useState(false);
-  const [finishing, setFinishing] = useState(false);
-  const [finishError, setFinishError] = useState('');
-  const production = useLocalRead<Production>(
-    seriesBinding?.ownership?.status === 'attention' || finishOpen ? '/local/v1/production' : null,
-  );
   const canCaptureRoster = operator?.matchContext.rosterAuthority !== 'rivalhub';
   const captureNeedsAttention =
     !match || Boolean(rosterAlert) || issues.some(({ id }) => id === 'roster' || id === 'steam64');
@@ -227,78 +217,6 @@ function ContextPanel({
           </Dialog>
         ) : null}
       </div>
-      {seriesBinding?.ownership?.status === 'attention' ? (
-        <StatusBanner tone="warning">
-          {seriesBinding.ownership.reason === 'previous_execution'
-            ? '当前游戏执行属于上一场，本场结果与同步待确认。'
-            : seriesBinding.ownership.reason === 'recovery_unverified'
-              ? '恢复记录缺少当前执行的归属证明，本场结果与同步待确认。'
-              : '新地图执行的比赛归属待确认。'}{' '}
-          {seriesBinding.ownership.reason === 'previous_execution' ||
-          seriesBinding.ownership.reason === 'recovery_unverified' ? (
-            <Button
-              variant="primary"
-              disabled={!production || finishing}
-              onClick={() => {
-                setFinishError('');
-                setFinishOpen(true);
-              }}
-            >
-              结束本次制作
-            </Button>
-          ) : seriesBinding.ownership.reason === 'new_execution_unverified' &&
-            seriesBinding.canBind ? (
-            <Button
-              variant="primary"
-              onClick={() => {
-                setIssueError(null);
-                void openPreparation('/matches#series-binding').catch((error: unknown) =>
-                  setIssueError({
-                    key: issueKey,
-                    message: error instanceof Error ? error.message : '处理页面无法打开，请重试。',
-                  }),
-                );
-              }}
-            >
-              确认当前图
-            </Button>
-          ) : null}{' '}
-          <Button
-            onClick={() => {
-              setIssueError(null);
-              void openPreparation('/matches#series-binding').catch((error: unknown) =>
-                setIssueError({
-                  key: issueKey,
-                  message: error instanceof Error ? error.message : '处理页面无法打开，请重试。',
-                }),
-              );
-            }}
-          >
-            查看处理方式
-          </Button>
-          {visibleIssueError ? <span role="alert">{visibleIssueError}</span> : null}
-        </StatusBanner>
-      ) : null}
-      <FinishProductionDialog
-        open={finishOpen}
-        production={production}
-        busy={finishing}
-        error={finishError}
-        onClose={() => {
-          if (!finishing) setFinishOpen(false);
-        }}
-        onConfirm={() => {
-          if (!production || finishing) return;
-          setFinishing(true);
-          setFinishError('');
-          void productionAction('finish', production)
-            .then(() => setFinishOpen(false))
-            .catch((reason: unknown) =>
-              setFinishError(reason instanceof Error ? reason.message : '结束制作未完成，请重试。'),
-            )
-            .finally(() => setFinishing(false));
-        }}
-      />
       <PreviousScoreReminder operator={operator} program={program} document={document} />
       <LiveRosterAlert
         alert={rosterAlert}

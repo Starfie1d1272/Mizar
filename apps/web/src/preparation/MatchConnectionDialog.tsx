@@ -78,10 +78,8 @@ export function MatchConnectionDialog() {
   const paused = assistStatus === 'paused';
   const failed = assistStatus === 'failed';
   const stoppedInactive = assistStatus === 'stopped_inactive';
-  const ended =
-    assistStatus === 'map_ended' ||
-    Boolean(runtime && !runtime.pending && !failed && runtime.health.state === 'ended');
-  const canReturn = Boolean(!busy && submitted && !paused && !stoppedInactive && !failed);
+  const ended = assistStatus === 'map_ended';
+  const canReturn = Boolean(submitted && !busy);
   const manualCommand =
     submitted && manual?.revision === view?.revision && !runtime?.programCommandQueued
       ? manual?.command
@@ -377,9 +375,10 @@ export function MatchConnectionDialog() {
           >
             {window.__TAURI_INTERNALS__ ? '返回游戏' : '返回工作台'}
           </Button>
-        ) : (
+        ) : null}
+        {!canReturn || paused || stoppedInactive || failed ? (
           <Button
-            variant="primary"
+            variant={canReturn ? 'secondary' : 'primary'}
             disabled={
               busy ||
               stopping ||
@@ -407,7 +406,7 @@ export function MatchConnectionDialog() {
                   ? '开启提前提示'
                   : '提交 GoTV'}
           </Button>
-        )}
+        ) : null}
         {window.__TAURI_INTERNALS__ &&
         enabled &&
         !paused &&

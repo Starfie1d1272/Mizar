@@ -38,7 +38,6 @@ export interface OutputServiceOptions {
   readonly now?: () => Date;
   readonly exactSource?: () => ExactSource | undefined;
   readonly isActiveOnlineBinding?: (binding: MatchContextBinding) => boolean;
-  readonly isExecutionOwnedBy?: (binding: MatchContextBinding) => boolean;
   readonly onDiagnostic?: (code: string) => void;
   readonly onOutboxLoadError?: (error: unknown) => void;
 }
@@ -242,7 +241,6 @@ export class OutputService {
     )
       return;
     if (this.options.isActiveOnlineBinding && !this.options.isActiveOnlineBinding(binding)) return;
-    if (this.options.isExecutionOwnedBy && !this.options.isExecutionOwnedBy(binding)) return;
 
     const key = this.mapCacheKey(bundle, binding.context.matchId);
     const cached = key ? this.mapRosterCache.get(key) : undefined;
@@ -279,7 +277,6 @@ export class OutputService {
     if (bundle.program.status.identity === 'mismatch') return false;
     if (this.options.isActiveOnlineBinding && !this.options.isActiveOnlineBinding(binding))
       return false;
-    if (this.options.isExecutionOwnedBy && !this.options.isExecutionOwnedBy(binding)) return false;
     return true;
   }
 

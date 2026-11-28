@@ -87,7 +87,6 @@ export function registerManagedSourceRoutes(
   let retirement: Retirement | undefined;
   let completedRetirement: string | undefined;
   const retiredSources = new Set<string>();
-  let everRetired = false;
   const pendingSlot = () => (slot?.phase === 'pending' ? slot : undefined);
   const activeSlot = () => (slot?.phase === 'active' ? slot : undefined);
   const binding = () => options.controller?.getActiveBinding();
@@ -183,12 +182,8 @@ export function registerManagedSourceRoutes(
           .code(409)
           .send({ error: 'managed_source_resume_unavailable', ...conflictContext() });
       // The authenticated Host independently verifies PID, creation time, executable and CFG.
-      // Map continuity qualifies result restoration, not whether fresh input may be received.
-      const execution = options.runtime.resumeManagedSource(body.sourceId, currentMatch);
       slot = makeEntry(body.ticket, body.sourceId, '', 'active', true, identity);
-      everRetired = false;
-      options.onRuntimeCommit(execution.snapshot);
-      return { ok: true, executionRestored: execution.restored };
+      return { ok: true };
     }
     if (body.action === 'rebind') {
       clearDanglingRetirement();
@@ -208,7 +203,7 @@ export function registerManagedSourceRoutes(
           .send({ error: 'managed_source_identity_changed', ...conflictContext() });
       if (pending && pending.sourceId !== body.sourceId)
         return reply.code(409).send({ error: 'managed_source_pending' });
-      const next = makeEntry(
+      slot = makeEntry(
         body.ticket,
         body.sourceId,
         slot?.requestId ?? '',
@@ -216,16 +211,7 @@ export function registerManagedSourceRoutes(
         active?.activated ?? false,
         identity,
       );
-      const reconcilesRuntime =
-        Boolean(active?.activated) &&
-        (active!.matchId !== next.matchId || active!.plan !== next.plan);
-      const execution = reconcilesRuntime
-        ? options.runtime.resumeManagedSource(body.sourceId, next.matchId)
-        : undefined;
-      slot = next;
-      everRetired = false;
-      if (execution) options.onRuntimeCommit(execution.snapshot);
-      return execution ? { ok: true, executionRestored: execution.restored } : { ok: true };
+      return { ok: true };
     }
     if (body.action === 'commit') {
       if (retirement)
@@ -240,7 +226,6 @@ export function registerManagedSourceRoutes(
         return reply.code(409).send({ error: 'managed_source_identity_changed' });
       item.identity = identity;
       item.phase = 'active';
-      everRetired = false;
       return { ok: true };
     }
     if (body.action === 'cancel') {
@@ -328,12 +313,9 @@ export function registerManagedSourceRoutes(
       return reply.code(409).send({ error: 'managed_retirement_changed' });
     const retiredId = active?.sourceId ?? retirement.sourceId;
     if (retiredId) retiredSources.add(retiredId);
-    const committed = options.runtime.retireManagedSource();
     slot = undefined;
     retirement = undefined;
-    everRetired = true;
     completedRetirement = body.ticket;
-    options.onRuntimeCommit(committed);
     return { ok: true };
   });
   return {
@@ -341,24 +323,6 @@ export function registerManagedSourceRoutes(
       const active = activeSlot();
       if (sourceId !== undefined) return active?.sourceId === sourceId ? 'managed' : 'drop';
       return active ? 'drop' : 'external';
-    },
-    ownerForFirstObservation(
-      sourceId: string | undefined,
-    ): { matchId: string; origin: 'fixture' | 'production' } | undefined {
-      const active = activeSlot();
-      if (
-        !active ||
-        active.sourceId !== sourceId ||
-        active.activated ||
-        !sameOwnerPlan(active) ||
-        (active.preparationId && preparationCancelled(active.preparationId)) ||
-        !active.matchId
-      )
-        return undefined;
-      return {
-        matchId: active.matchId,
-        origin: binding()?.origin === 'fixture' ? 'fixture' : 'production',
-      };
     },
     confirmFirstObservation(sourceId: string): void {
       const active = activeSlot();
@@ -373,6 +337,5 @@ export function registerManagedSourceRoutes(
         (active.activated || !active.preparationId || !preparationCancelled(active.preparationId)),
       );
     },
-    unverifiedExternal: () => everRetired || slot?.phase === 'pending',
   };
 }

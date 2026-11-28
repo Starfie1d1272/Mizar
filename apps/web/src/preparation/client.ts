@@ -288,20 +288,14 @@ async function enterDesktopWorkspace(
   }
 }
 
-export interface ProductionActionOptions {
-  preserveSettings?: boolean;
-  parentTask?: ControlTask;
-  external?: ExternalGameIdentity;
-  confirmation?: { confirmSteamCancelled: boolean };
-  navigate?: boolean;
-}
-
 export async function productionAction(
   action: 'enter' | 'hide' | 'finish',
   state: Production,
-  options: ProductionActionOptions = {},
+  preserveSettings = false,
+  parentTask?: ControlTask,
+  external?: ExternalGameIdentity,
+  confirmation?: { confirmSteamCancelled: boolean },
 ) {
-  const { preserveSettings = false, parentTask, external, confirmation, navigate = true } = options;
   const task = new ControlTask(
     `production_${action}`,
     'user',
@@ -313,14 +307,7 @@ export async function productionAction(
   if (entryAbort) pendingEntry = entryAbort;
   try {
     if (window.__TAURI_INTERNALS__ && action === 'finish') {
-      await desktopInvoke(
-        'finish_workspace',
-        {
-          ...(confirmation ?? {}),
-          expectedRevision: state.revision,
-        },
-        task,
-      );
+      await desktopInvoke('finish_workspace', confirmation, task);
       const production = await fetch('/local/v1/production', {
         cache: 'no-store',
         signal: AbortSignal.timeout(5000),
@@ -349,7 +336,7 @@ export async function productionAction(
       await command('/operator/production', { action, expectedRevision: state.revision }, task);
       if (window.__TAURI_INTERNALS__)
         await desktopInvoke('present_production', { live: action === 'enter' }, task);
-      else if (navigate) window.location.assign(action === 'enter' ? '/workspace' : '/');
+      else window.location.assign(action === 'enter' ? '/workspace' : '/');
     }
     task.finish('confirmed', {
       confirmation:

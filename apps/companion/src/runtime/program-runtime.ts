@@ -18,7 +18,6 @@ import {
   type RuntimeTransition,
   type TrustedProgramRoundEvents,
 } from '@mizar/core/runtime';
-import { projectionCursorFromRuntimeState, type ProjectionCursor } from '@mizar/core/projection';
 import type { MatchContext } from '@mizar/core/match-context';
 import {
   createIdentityResolver,
@@ -39,7 +38,6 @@ import {
   type OperatorCommand,
   type SeriesMapObservation,
   type SeriesProgress,
-  type SeriesProgressCheckpoint,
   type SeriesProgressCheckpointStore,
   type SeriesProgressEvent,
   type SeriesSideProof,
@@ -73,22 +71,8 @@ export interface ProgramRuntimeSnapshot {
   readonly recentTransitions: readonly RuntimeTransition[];
 }
 
-export type ExecutionBoundary =
-  | { readonly kind: 'none'; readonly cursor: ProjectionCursor }
-  | {
-      readonly kind: 'owned';
-      readonly matchId: string;
-      readonly fixture: boolean;
-      readonly cursor: ProjectionCursor;
-    }
-  | { readonly kind: 'unknown'; readonly cursor: ProjectionCursor };
-
 export type ProgramCommitResult = RuntimeReduceResult & {
   readonly snapshot: ProgramRuntimeSnapshot;
-  readonly executionBoundary: {
-    readonly before: ExecutionBoundary;
-    readonly after: ExecutionBoundary;
-  };
 };
 
 export interface SeriesOperatorCommandResult {
@@ -122,20 +106,6 @@ export class ProgramRuntime {
   private restorePending = false;
   private deliveryRestoreAwaitingTelemetry = false;
   private fixtureTelemetrySuppressed = false;
-  // An execution remains owned even while its context is temporarily absent.
-  private executionOwner: { matchId: string; fixture: boolean } | undefined;
-  private executionAwaitingObservation = false;
-  private executionOwnerUnknown = false;
-  private managedSourceId: string | undefined;
-  private restoredManagedSourceId: string | undefined;
-  private explicitSourceOwner: { sourceId?: string; matchId: string; mapEpoch: number } | undefined;
-  private executionConflict = false;
-  private unknownNewExecution = false;
-  private suspendedProduction:
-    { owner: { matchId: string; fixture: boolean } | undefined; unknown: boolean } | undefined;
-  private restoredExecutionProof: SeriesProgressCheckpoint['executionOwner'];
-  private restoredExecutionMatchId: string | undefined;
-  private unverifiedSeriesProgress: SeriesProgress | undefined;
 
   constructor(options: ProgramRuntimeOptions | string) {
     const normalizedOptions: ProgramRuntimeOptions =
@@ -216,16 +186,6 @@ export class ProgramRuntime {
   /** Switch the sole runtime to a fresh isolated session; no telemetry survives. */
   resetSession(transient: boolean): ProgramRuntimeSnapshot {
     const previous = this.state;
-    const wasTransient = this.transientSession;
-    const priorOwner = this.executionOwner;
-    const priorConflict = this.executionConflict;
-    const priorUnknown = this.executionOwnerUnknown;
-    if (transient && !wasTransient)
-      this.suspendedProduction = {
-        owner: this.executionOwner,
-        unknown: this.executionOwnerUnknown,
-      };
-    const suspended = !transient && wasTransient ? this.suspendedProduction : undefined;
     this.transientSession = transient;
     this.state = {
       ...createInitialRuntimeState(previous.producerInstanceId, {
@@ -241,29 +201,6 @@ export class ProgramRuntime {
     this.clearFixtureSeriesProgress();
     this.deliveryRestoreAwaitingTelemetry = false;
     this.restorePending = false;
-    this.executionOwner = undefined;
-    this.executionAwaitingObservation = false;
-    this.executionOwnerUnknown = false;
-    this.managedSourceId = undefined;
-    this.restoredManagedSourceId = undefined;
-    this.explicitSourceOwner = undefined;
-    this.executionConflict = false;
-    this.unknownNewExecution = false;
-    if (!transient && wasTransient) {
-      this.executionOwner = suspended?.owner;
-      this.executionConflict = Boolean(suspended?.owner);
-      this.executionOwnerUnknown = Boolean(
-        suspended?.unknown || (!suspended?.owner && previous.programTelemetry),
-      );
-      this.suspendedProduction = undefined;
-    } else if (!transient) {
-      this.executionOwner = priorOwner;
-      this.executionConflict = priorConflict;
-      this.executionOwnerUnknown = priorUnknown;
-    }
-    this.restoredExecutionProof = undefined;
-    this.restoredExecutionMatchId = undefined;
-    this.unverifiedSeriesProgress = undefined;
     this.lastIdentityEvidence = undefined;
     this.commitFacts();
     return this.getSnapshot();
@@ -279,11 +216,6 @@ export class ProgramRuntime {
   }): ProgramRuntimeSnapshot {
     if (this.state.runtimeSeq !== 0) throw new Error('runtime_already_started');
     this.deliveryRestoreAwaitingTelemetry = true;
-    this.executionAwaitingObservation = true;
-    // Legacy continuity records carry no proof of map-execution ownership.
-    this.executionOwnerUnknown = true;
-    this.restoredManagedSourceId = input.managedSourceId;
-    this.unknownNewExecution = false;
     this.state = {
       ...this.state,
       liveSession:
@@ -299,19 +231,13 @@ export class ProgramRuntime {
     return this.getSnapshot();
   }
 
-  acceptObservation(
-    observation: TelemetryObservation,
-    unverifiedNewExecution = false,
-  ): ProgramCommitResult {
+  acceptObservation(observation: TelemetryObservation): ProgramCommitResult {
     this.fixtureTelemetrySuppressed = false;
-    return this.apply(
-      {
-        kind: 'program-telemetry',
-        sourceGeneration: this.state.programSource.generation,
-        observation,
-      },
-      unverifiedNewExecution,
-    );
+    return this.apply({
+      kind: 'program-telemetry',
+      sourceGeneration: this.state.programSource.generation,
+      observation,
+    });
   }
 
   /** Accept only covered program events bound to the current GSI execution. */
@@ -386,12 +312,6 @@ export class ProgramRuntime {
     const matchChanged =
       this.seriesContext !== undefined &&
       (this.seriesContext.matchId !== context.matchId || this.seriesOrigin !== effectiveOrigin);
-    if (
-      this.executionOwner &&
-      (this.executionOwner.matchId !== context.matchId ||
-        this.executionOwner.fixture !== (effectiveOrigin === 'fixture'))
-    )
-      this.executionConflict = true;
     if (matchChanged) {
       this.pendingSeriesEvents.length = 0;
       if (
@@ -412,9 +332,6 @@ export class ProgramRuntime {
     let shouldPersist = false;
     if (this.seriesProgress === undefined || matchChanged) {
       let initial = createSeriesProgress(context);
-      this.unverifiedSeriesProgress = undefined;
-      this.restoredExecutionProof = undefined;
-      this.restoredExecutionMatchId = undefined;
       let checkpoint;
       if (!this.transientSession && effectiveOrigin !== 'fixture') {
         try {
@@ -425,29 +342,9 @@ export class ProgramRuntime {
       }
       if (checkpoint !== undefined) {
         if (isSeriesProgressCheckpointCompatible(checkpoint, context)) {
-          if (checkpoint.executionOwner) {
-            initial = checkpoint.progress;
-            this.restorePending = true;
-            this.unverifiedSeriesProgress = checkpoint.unverifiedProgress;
-            if (!this.executionOwner) this.executionOwnerUnknown = true;
-          } else {
-            const unverified = checkpoint.unverifiedProgress ?? checkpoint.progress;
-            this.unverifiedSeriesProgress = hasSeriesExecutionFacts(unverified)
-              ? unverified
-              : undefined;
-            this.restorePending = false;
-            if (hasSeriesExecutionFacts(checkpoint.progress)) {
-              this.executionOwnerUnknown = true;
-              this.unknownNewExecution = false;
-            }
-          }
-          this.restoredExecutionProof = checkpoint.executionOwner;
-          this.restoredExecutionMatchId = checkpoint.identity.matchId;
+          initial = checkpoint.progress;
+          this.restorePending = true;
         } else {
-          if (checkpoint.executionOwner || hasSeriesExecutionFacts(checkpoint.progress)) {
-            this.executionOwnerUnknown = true;
-            this.unknownNewExecution = false;
-          }
           initial = addSeriesProgressIssue(initial, {
             code: 'checkpoint_incompatible',
             severity: 'warning',
@@ -504,45 +401,7 @@ export class ProgramRuntime {
       }
     }
     this.seriesSideProof = sideProof;
-    const proof = this.restoredExecutionProof;
-    if (
-      this.executionOwnerUnknown &&
-      !this.executionConflict &&
-      !this.executionAwaitingObservation &&
-      proof &&
-      this.restoredExecutionMatchId === context.matchId &&
-      effectiveOrigin !== 'fixture' &&
-      this.state.liveSession.kind === 'bound' &&
-      proof.liveSessionId === this.state.liveSession.liveSessionId &&
-      proof.programSourceGeneration === this.state.programSource.generation &&
-      proof.mapEpoch === this.state.map.epoch &&
-      proof.mapName === this.state.map.name &&
-      proof.mapName === this.state.programTelemetry?.telemetry.map?.name &&
-      proof.managedSourceId !== undefined &&
-      proof.managedSourceId === this.managedSourceId
-    ) {
-      this.executionOwner = { matchId: context.matchId, fixture: false };
-      this.executionOwnerUnknown = false;
-      this.executionConflict = false;
-    }
-    if (
-      this.executionAwaitingObservation ||
-      this.executionOwnerUnknown ||
-      this.fixtureTelemetrySuppressed
-    ) {
-      if (shouldPersist && !this.transientSession && effectiveOrigin !== 'fixture')
-        this.persistSeriesProgress();
-      return this.seriesProgress;
-    }
-    const executionMatches =
-      !this.executionConflict &&
-      this.executionOwner?.matchId === context.matchId &&
-      this.executionOwner.fixture === (effectiveOrigin === 'fixture');
-    if (!this.executionOwner && this.state.programTelemetry?.telemetry.map?.name) {
-      this.executionOwner = { matchId: context.matchId, fixture: effectiveOrigin === 'fixture' };
-      shouldPersist = true;
-    } else if (!executionMatches) {
-      this.pendingSeriesEvents.length = 0;
+    if (this.fixtureTelemetrySuppressed) {
       if (shouldPersist && !this.transientSession && effectiveOrigin !== 'fixture')
         this.persistSeriesProgress();
       return this.seriesProgress;
@@ -569,26 +428,6 @@ export class ProgramRuntime {
 
   canUpdateSeriesPlan(): boolean {
     return !this.seriesProgress || !hasSeriesExecutionFacts(this.seriesProgress);
-  }
-
-  getExecutionOwnership(matchId: string): {
-    status: 'associated' | 'waiting' | 'attention';
-    reason: 'previous_execution' | 'new_execution_unverified' | 'recovery_unverified' | null;
-    canConfirm: boolean;
-  } {
-    if (this.executionOwner && this.executionOwner.matchId !== matchId)
-      return { status: 'attention', reason: 'previous_execution', canConfirm: false };
-    if (this.executionOwnerUnknown)
-      return {
-        status: 'attention',
-        reason: this.unknownNewExecution ? 'new_execution_unverified' : 'recovery_unverified',
-        canConfirm: this.unknownNewExecution && !this.executionAwaitingObservation,
-      };
-    if (this.executionConflict)
-      return { status: 'attention', reason: 'recovery_unverified', canConfirm: false };
-    if (this.executionOwner?.matchId === matchId && !this.executionAwaitingObservation)
-      return { status: 'associated', reason: null, canConfirm: false };
-    return { status: 'waiting', reason: null, canConfirm: false };
   }
 
   async flushSeriesProgressCheckpoint(strict = false): Promise<void> {
@@ -622,16 +461,6 @@ export class ProgramRuntime {
       };
     }
 
-    if (
-      this.executionAwaitingObservation ||
-      (this.executionOwnerUnknown && !this.unknownNewExecution) ||
-      (!this.executionOwnerUnknown &&
-        (this.executionOwner?.matchId !== this.seriesContext.matchId ||
-          this.executionOwner.fixture !== (this.seriesOrigin === 'fixture')))
-    ) {
-      return { ok: false, progress: this.seriesProgress, code: 'operator_bind_rejected' };
-    }
-
     const event: SeriesProgressEvent = {
       kind: 'operator-map-bind',
       sourceGeneration: this.state.programSource.generation,
@@ -652,21 +481,6 @@ export class ProgramRuntime {
       target.executionMapEpoch === this.state.map.epoch &&
       this.seriesProgress.currentMapOrder === command.mapOrder &&
       this.seriesProgress.bindingState === 'bound';
-    if (ok && this.executionOwnerUnknown && this.unknownNewExecution) {
-      this.executionOwner = {
-        matchId: this.seriesContext.matchId,
-        fixture: this.seriesOrigin === 'fixture',
-      };
-      this.executionOwnerUnknown = false;
-      this.unknownNewExecution = false;
-      this.executionConflict = false;
-      this.pendingSeriesEvents.length = 0;
-      this.explicitSourceOwner = {
-        ...(this.managedSourceId ? { sourceId: this.managedSourceId } : {}),
-        matchId: this.seriesContext.matchId,
-        mapEpoch: this.state.map.epoch,
-      };
-    }
     if (reduced.changed && !this.fixtureSeriesProgressActive && this.seriesOrigin !== 'fixture') {
       this.persistSeriesProgress();
     }
@@ -692,11 +506,6 @@ export class ProgramRuntime {
     this.seriesProgress = createSeriesProgress(context);
     this.fixtureTelemetrySuppressed = true;
     this.pendingSeriesEvents.length = 0;
-    // Preserve fixture ownership even if the fixture exits before another frame.
-    this.executionOwner = { matchId: context.matchId, fixture: true };
-    this.executionConflict = false;
-    this.executionAwaitingObservation = true;
-    this.executionOwnerUnknown = false;
     return this.seriesProgress;
   }
 
@@ -721,135 +530,6 @@ export class ProgramRuntime {
     return getProgramSourceFreshness(this.state, nowMonotonicMs, this.continuityPolicy);
   }
 
-  isExecutionOwnedBy(matchId: string, origin: ContextOrigin | undefined): boolean {
-    return (
-      !this.executionAwaitingObservation &&
-      !this.executionOwnerUnknown &&
-      !this.executionConflict &&
-      !this.fixtureTelemetrySuppressed &&
-      this.executionOwner?.matchId === matchId &&
-      this.executionOwner.fixture === (origin === 'fixture')
-    );
-  }
-
-  getManagedSourceId(): string | undefined {
-    return this.managedSourceId;
-  }
-
-  /** Activate and accept the first frame together, preserving the prior execution's owner. */
-  acceptManagedObservation(
-    matchId: string,
-    sourceId: string,
-    observation: TelemetryObservation,
-  ): ProgramCommitResult {
-    const before = this.executionBoundary();
-    const preview = reduceRuntime(
-      this.state,
-      {
-        kind: 'program-telemetry',
-        sourceGeneration: this.state.programSource.generation,
-        observation,
-      },
-      this.continuityPolicy,
-    );
-    if (preview.disposition.kind !== 'accepted') return this.acceptObservation(observation);
-    this.pendingSeriesEvents.length = 0;
-    const boundary =
-      this.state.map.epoch > 0 &&
-      this.state.map.name === observation.telemetry.map?.name &&
-      !preview.transitions.some((transition) => transition.kind === 'map_execution_changed')
-        ? this.apply(
-            {
-              kind: 'reset-map-execution',
-              reason: 'restore',
-              at: {
-                utc: observation.receive.receivedAt,
-                monotonicMs: observation.receive.receivedMonotonicMs,
-              },
-            },
-            false,
-            true,
-          )
-        : undefined;
-    this.executionOwner = { matchId, fixture: false };
-    this.executionConflict = false;
-    this.executionOwnerUnknown = false;
-    this.unknownNewExecution = false;
-    this.executionAwaitingObservation = true;
-    this.explicitSourceOwner = undefined;
-    this.managedSourceId = sourceId;
-    const accepted = this.acceptObservation(observation);
-    return {
-      ...accepted,
-      transitions: [...(boundary?.transitions ?? []), ...accepted.transitions],
-      executionBoundary: { before, after: accepted.executionBoundary.after },
-    };
-  }
-
-  private setSourceUnverified(): void {
-    if (this.executionOwner) this.executionConflict = true;
-    else this.executionOwnerUnknown = true;
-  }
-
-  markSourceUnverified(): ProgramRuntimeSnapshot {
-    this.setSourceUnverified();
-    this.commitFacts();
-    return this.getSnapshot();
-  }
-
-  retireManagedSource(): ProgramRuntimeSnapshot {
-    this.setSourceUnverified();
-    this.managedSourceId = undefined;
-    this.explicitSourceOwner = undefined;
-    this.commitFacts();
-    return this.getSnapshot();
-  }
-
-  isExplicitSourceOwner(sourceId: string, matchId: string): boolean {
-    return (
-      this.explicitSourceOwner?.sourceId === sourceId &&
-      this.explicitSourceOwner.matchId === matchId &&
-      this.explicitSourceOwner.mapEpoch === this.state.map.epoch
-    );
-  }
-
-  private markUnverifiedNewExecution(): void {
-    this.executionOwner = undefined;
-    this.executionOwnerUnknown = true;
-    this.executionConflict = true;
-    this.unknownNewExecution = true;
-  }
-
-  resumeManagedSource(
-    sourceId: string,
-    matchId: string | null,
-  ): { restored: boolean; snapshot: ProgramRuntimeSnapshot } {
-    const proof = this.restoredExecutionProof;
-    if (
-      !this.executionOwnerUnknown ||
-      this.executionConflict ||
-      this.restoredExecutionMatchId !== matchId ||
-      !proof ||
-      proof.managedSourceId !== sourceId ||
-      this.restoredManagedSourceId !== sourceId ||
-      this.state.liveSession.kind !== 'bound' ||
-      proof.liveSessionId !== this.state.liveSession.liveSessionId ||
-      proof.programSourceGeneration !== this.state.programSource.generation ||
-      proof.mapEpoch !== this.state.map.epoch ||
-      proof.mapName !== this.state.map.name
-    ) {
-      // Host has verified the process and installed source independently of map evidence.
-      // Receive its fresh frames, but do not infer which historical execution they complete.
-      this.managedSourceId = sourceId;
-      this.markUnverifiedNewExecution();
-      this.commitFacts();
-      return { restored: false, snapshot: this.getSnapshot() };
-    }
-    this.managedSourceId = sourceId;
-    this.commitFacts();
-    return { restored: true, snapshot: this.getSnapshot() };
-  }
-
   getSnapshot(): ProgramRuntimeSnapshot {
     return {
       producerInstanceId: this.state.producerInstanceId,
@@ -863,47 +543,9 @@ export class ProgramRuntime {
     };
   }
 
-  /** Capture ownership before reduction: a later binding cannot identify an old execution. */
-  private executionBoundary(): ExecutionBoundary {
-    const cursor = projectionCursorFromRuntimeState(this.state);
-    if (this.executionOwner) return { kind: 'owned', ...this.executionOwner, cursor };
-    if (
-      this.executionOwnerUnknown ||
-      this.executionConflict ||
-      this.restorePending ||
-      this.deliveryRestoreAwaitingTelemetry ||
-      this.unverifiedSeriesProgress ||
-      this.state.map.epoch > 0 ||
-      this.state.programTelemetry?.telemetry.map?.name
-    )
-      return { kind: 'unknown', cursor };
-    return { kind: 'none', cursor };
-  }
-
-  private apply(
-    input: Parameters<typeof reduceRuntime>[1],
-    unverifiedNewExecution = false,
-    deferFacts = false,
-  ): ProgramCommitResult {
-    const before = this.executionBoundary();
+  private apply(input: Parameters<typeof reduceRuntime>[1]): ProgramCommitResult {
     const result = reduceRuntime(this.state, input, this.continuityPolicy);
     this.state = result.state;
-    if (result.transitions.some((transition) => transition.kind === 'map_execution_changed')) {
-      if (this.explicitSourceOwner) this.executionConflict = true;
-      this.explicitSourceOwner = undefined;
-      if (this.executionConflict || this.executionOwnerUnknown) {
-        this.executionOwner = undefined;
-        this.executionOwnerUnknown = true;
-        this.unknownNewExecution = true;
-      }
-      this.executionAwaitingObservation = input.kind !== 'program-telemetry';
-    }
-    if (
-      input.kind === 'program-telemetry' &&
-      result.disposition.kind === 'accepted' &&
-      input.observation.telemetry.map?.name
-    )
-      this.executionAwaitingObservation = false;
     if (input.kind === 'program-telemetry' && result.disposition.kind === 'accepted')
       this.deliveryRestoreAwaitingTelemetry = false;
     this.lastDisposition = result.disposition;
@@ -913,16 +555,10 @@ export class ProgramRuntime {
       const overflow = this.recentTransitions.length - PROGRAM_RUNTIME_RECENT_TRANSITIONS_MAX;
       if (overflow > 0) this.recentTransitions.splice(0, overflow);
     }
-    if (
-      unverifiedNewExecution &&
-      result.transitions.some((transition) => transition.kind === 'map_execution_changed')
-    )
-      this.markUnverifiedNewExecution();
-    if (!deferFacts && result.disposition.kind === 'accepted') this.commitFacts();
+    if (result.disposition.kind === 'accepted') this.commitFacts();
     return {
       ...result,
       snapshot: this.getSnapshot(),
-      executionBoundary: { before, after: this.executionBoundary() },
     };
   }
 
@@ -1021,34 +657,9 @@ export class ProgramRuntime {
       return;
     }
     try {
-      const executionOwner =
-        this.executionOwner?.matchId === this.seriesProgress.matchId &&
-        !this.executionOwner.fixture &&
-        !this.executionOwnerUnknown &&
-        !this.executionConflict &&
-        !this.executionAwaitingObservation &&
-        this.state.liveSession.kind === 'bound' &&
-        this.state.map.epoch > 0 &&
-        this.state.map.name
-          ? {
-              liveSessionId: this.state.liveSession.liveSessionId,
-              programSourceGeneration: this.state.programSource.generation,
-              mapEpoch: this.state.map.epoch,
-              mapName: this.state.map.name,
-              ...(this.managedSourceId ? { managedSourceId: this.managedSourceId } : {}),
-            }
-          : this.restoredExecutionMatchId === this.seriesProgress.matchId
-            ? // This proves the saved historical facts, not ownership of the current input.
-              // Current execution restoration still checks all live/source/map identities.
-              this.restoredExecutionProof
-            : undefined;
-      const result = this.seriesProgressCheckpointStore.save({
-        ...makeSeriesProgressCheckpoint(this.seriesProgress),
-        ...(executionOwner ? { executionOwner } : {}),
-        ...(this.unverifiedSeriesProgress
-          ? { unverifiedProgress: this.unverifiedSeriesProgress }
-          : {}),
-      });
+      const result = this.seriesProgressCheckpointStore.save(
+        makeSeriesProgressCheckpoint(this.seriesProgress),
+      );
       if (result instanceof Promise) {
         void result.catch(() => this.reportSeriesDiagnostic('checkpoint_write_failed'));
       }

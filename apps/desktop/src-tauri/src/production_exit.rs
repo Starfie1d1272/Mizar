@@ -526,7 +526,6 @@ pub(crate) async fn finish_workspace(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     confirm_steam_cancelled: Option<bool>,
-    expected_revision: Option<String>,
     diagnostic_operation_id: Option<String>,
     diagnostic_task_id: Option<String>,
     diagnostic_trigger: Option<String>,
@@ -572,17 +571,6 @@ pub(crate) async fn finish_workspace(
         let _operation = observer_workspace::cleanup_operation();
         let managed = host.state::<Mutex<managed_cs2::ManagedCs2>>();
         let mut cs2 = log.step("workspace_exit_lock", || managed.lock().map_err(|error| command_log.preserve_error("finish_workspace", native_operation_id.as_deref(), &error, "CS2 配置状态不可用。")))?;
-        if let Some(expected) = expected_revision.as_deref() {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let (status, state) = request(&log, "GET", "/local/v1/production", "", deadline)?;
-            if status != 200 {
-                return Err("无法读取制作状态，请刷新后重试。".into());
-            }
-            let view = crate::lifecycle_contract::production_view(&state)?;
-            if view.revision != expected {
-                return Err("制作状态已变化，请刷新后重试。".into());
-            }
-        }
         // Freeze automatic work before local cleanup. Demo recovery and production
         // finish share Companion's mutation gate, so they must not run concurrently.
         let _ = log.step("workspace_begin_exit", || crate::production_exit::set_exit_intent(&log, "begin-exit"));
