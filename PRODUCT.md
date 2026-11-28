@@ -117,7 +117,7 @@ Mizar 运行在 **Windows x64** 现场制播环境（Tauri 桌面宿主 `apps/de
   - `docs/design/README.md`、`docs/design/brand.md`、`docs/design/ui-system.md`、`docs/design/mizar-pulse.md`、`docs/design/hud-broadcast-presets.md`、`docs/design/program-direction-v1.md`、`docs/design/product-language.md`、`docs/development/terminology.md`、`docs/roadmap.md`
 - **品牌与内置播出素材**：`apps/web/public/brand/`（官方标志、Barlow Condensed 与 ESL 预设字体、EWC/ESL 纹理资产）与 `packages/cs2-assets/`（经 ValveResourceFormat 整理的 CS2 展示素材）。
 - **真实回放与视觉样例**：`apps/web/public/fixtures/`（如 `ancient-round-03`、`ancient-round-11-defuse`、`nuke-demo-round-01`、`epl-inferno-opening`、`epl-inferno-final-round`、`epl-inferno-video` 含同步背景录像）、`apps/web/src/program/fixtures/` 与 `docs/examples/perfectworld.mizar-hud.json`。
-- **界面截图与几何校验记录**：`docs/screenshots/`（含 `workspace-pulse.png`、五套 HUD 截图 `hud-*.png`、`program-veto.gif`、`program-opening.gif`、`desktop-16x9/` 含 `geometry.json` 与 `scaling.json`、`workspace-controls/`、`shared-match-library/`、`preflight-review/` 等）。
+- **界面截图与产品图集**：`docs/screenshots/`（按 `showcase/` 主视觉与现场辅助、`program/` 节目全流程、`hud-styles/` 五套 HUD 风格、`app-ui/` 桌面控制界面四层组织）。
 - **共享组件目录与令牌校验**：`packages/design-tokens/`（DTCG 设计变量源）、`apps/web/src/ui/` 与 `apps/web/src/patterns/` 的 Storybook 样例（`pnpm design:catalog` / `pnpm design:check`）。
 - **明确缺失、严禁后续工作编造的内容**：无真实外部用户证言、无商业客户／合作赛事背书名单、无经过实测的端到端延迟／可用率／性能基准声明、无正式可用性调研数据、无付费定价或托管 SaaS 承诺；不能将浏览器模拟截图当作 Windows／CS2／OBS 实机验收通过证据。
 

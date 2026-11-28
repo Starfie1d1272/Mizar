@@ -21,7 +21,7 @@
 
 Mizar 是一套为校园与社区 CS2 赛事打造的开源现场制播系统。它把比赛资料、自动节目编排、赛事视觉包装、大雷达、提前观察辅助、节目音乐与 OBS 音画管理收进同一块桌面工作台——**即使只有一两名同学兼任导播、OB 与解说，也能稳稳跑完一场结构完整的职业级转播。**
 
-![Mizar 制播工作台](docs/screenshots/workspace-pulse.png)
+![Mizar 制播工作台](docs/screenshots/showcase/workspace-live.png)
 
 _一屏掌控真实 CS2 画面、WebGL 2 大雷达、八场景节目底栏、音乐控制与 OBS 播出缩略图。[浏览完整产品图集](docs/screenshots/README.md)。_
 
@@ -39,9 +39,9 @@ _一屏掌控真实 CS2 画面、WebGL 2 大雷达、八场景节目底栏、音
 
 **自动推进，但你永远掌握控制权**：临场需要调整时，点击场景或音乐即可立刻手动接管，由你决定何时恢复自动。
 
-![地图禁选依次展开](docs/screenshots/program-veto.gif)
+![地图禁选依次展开](docs/screenshots/showcase/program-veto.gif)
 
-_禁用、选择与决胜地图依次呈现，与对阵开场和局内画面无缝衔接。[查看开场与赛果画面](docs/screenshots/README.md#2-自动节目流程)。_
+_禁用、选择与决胜地图依次呈现，与对阵开场和局内画面无缝衔接。[查看开场与赛果画面](docs/screenshots/README.md#2-节目包装全流程)。_
 
 ### 2. 为现场 OB 与解说打造的实战工具
 
@@ -49,7 +49,7 @@ _禁用、选择与决胜地图依次呈现，与对阵开场和局内画面无�
 - **局内信息增强**：五套 HUD 均支持 **C4 爆炸伤害估算**（倒计时最后 10 秒提示预计伤害）、主武器弹匣余量高亮与可选 ALL 公共聊天上屏。
 - **解说与观战托管**：由 Mizar 启动 CS2 时自动准备无边框工作台布局、数字键 1–9/0 观战槽位与 H 键切换原生 HUD，结束制作后自动恢复你原有的画质、帧率与键位。
 
-![工作台大雷达与私有提前观察提示](docs/screenshots/observer-hint.png)
+![工作台大雷达与私有提前观察提示](docs/screenshots/showcase/observer-hint.png)
 
 _左栏大雷达下方独立显示提前击杀倒计时，仅制作人员可见，不进入 OBS 正式输出。_
 
@@ -59,9 +59,9 @@ _左栏大雷达下方独立显示提前击杀倒计时，仅制作人员可见�
 - **开播前 Demo 试播**：无需创建赛事或等待真实比赛，直接载入任意本地 `.dem` 文件即可在隔离环境中完整检查 HUD、雷达、OBS 音画与运镜，不污染正式比赛库与网站数据。
 - **一体化音频与场景管理**：在专用「Mizar 制播」OBS 场景集合内统一管理四路音源（游戏、其他解说、麦克风、节目音乐）与单曲试听；基于 OBS 32+ 原生同设备回采去重，同时保留你在集合中添加的自定义来源。
 
-![Cache 实机画面叠加 Mizar Pulse HUD](docs/screenshots/hud-live-cache.png)
+![Cache 实机画面叠加 Mizar Pulse HUD](docs/screenshots/program/06-gameplay-hud.png)
 
-_真实校园赛事局内实机呈现。[对比全部五套 HUD 风格](docs/screenshots/README.md#五套-hud-风格)。_
+_真实校园赛事局内实机呈现。[对比全部五套 HUD 风格](docs/screenshots/README.md#3-五套-hud-风格对比)。_
 
 ### 4. 本地优先，也能无缝连接赛事生态
 

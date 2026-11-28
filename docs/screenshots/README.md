@@ -1,98 +1,86 @@
 # Mizar 产品图集
 
-本页展示 Mizar 当前版本的 8 组核心产品画面，覆盖从赛前准备、自动节目编排、五套 HUD 风格到现场观察辅助与音频控制的完整制播链路。
+按真实制播视角整理的当前版本产品图集，分为四个目录：
 
-## 1. 现场制播工作台
+- `showcase/`：核心主视觉与现场辅助（2K 实况制播工作台、BP 禁选动图、对阵开场动图、私有提前观察提示）
+- `program/`：节目包装全流程（赛前等待 → 对阵总览 → 地图顺序 → 阵容对比 → BP → 局内 HUD → 半场 → 单图结果 → 图间统计 → 整场结果）
+- `hud-styles/`：五套内置 HUD 风格对比（Mizar Pulse / EWC / IEM / Perfect World / ESL）
+- `app-ui/`：桌面端控制界面全览（本场准备、比赛库、比赛资料、队伍名单、HUD 目录与编辑器及全部 7 个设置子页）
 
-真实 CS2 画面、WebGL 2 大雷达、比赛摘要、节目音乐控制、八场景底栏与 OBS 画面缩略图集中在同一屏幕，适配不同桌面分辨率与缩放比例。
+## 1. 制播工作台与现场辅助
 
-![Mizar 制播工作台](workspace-pulse.png)
+真实 CS2 游戏画面、WebGL 2 大雷达、比赛摘要、节目音乐控制、八场景底栏与 OBS 播出缩略图集中在同一屏幕。
 
-## 2. 自动节目流程
+![Mizar Pulse 实况制播工作台](showcase/workspace-live.png)
 
-赛前等待、地图禁选（BP）、对阵开场、局内 HUD、半场、单图结果、图间统计与整场结果沿同一视觉语言自动衔接。
-
-![地图禁选动画](program-veto.gif)
-
-_地图禁选依次展开。[查看静态画面](program-veto.png)。_
-
-![对阵开场动画](program-opening.gif)
-
-_对阵开场平滑衔接到局内画面。[查看静态画面](program-opening.png)。_
-
-![单图赛果画面](program-map-result.png)
-
-_单图结束自动切换赛果展示，突出已确认胜方与系列赛比分。_
-
-## 3. 局内实机与五套 HUD 风格
-
-默认 **Mizar Pulse** 提供贯穿全场的节目包装，另有四套参考 EWC、IEM、Perfect World、ESL 赛事视觉语言的局内 HUD 预设，支持可视化编辑与 `.mizar-hud.json` 分享。
-
-### 真实赛场叠加效果（Mizar Pulse）
-
-![Cache 实机画面叠加 Mizar Pulse HUD](hud-live-cache.png)
-
-### 五套 HUD 风格
-
-以下五套预设叠加在同一张标准 Inferno 实机底图上，便于直接对比信息密度与视觉风格：
-
-#### Mizar Pulse
-
-![Mizar Pulse](hud-pulse.png)
-
-#### EWC 风格
-
-![EWC 风格](hud-ewc.png)
-
-#### IEM 风格
-
-![IEM 风格](hud-iem.png)
-
-#### Perfect World 风格
-
-![Perfect World 风格](hud-pw.png)
-
-#### ESL 风格
-
-![ESL 风格](hud-esl.png)
-
-## 4. 私有提前观察辅助
+### 私有提前观察辅助
 
 内置独立原生 Rust 无头观战组件，在大雷达下方按节目延迟提前预告击杀槽位与选手，仅工作台可见，与正式 OBS 输出完全隔离。
 
-![大雷达与私有提前观察提示](observer-hint.png)
+![大雷达与私有提前观察提示](showcase/observer-hint.png)
 
-## 5. 首次准备中心
+### 地图禁选与对阵开场
 
-集中展示当前比赛、赛前资料与 BP 状态、HUD 预览以及「Demo 试播」「打开工作台」等主入口。
+地图禁选依次展开，随后通过对阵动画进入局内画面，形成连贯的节目开场。
 
-![本场准备中心](preparation-home.png)
+![地图禁选动画](showcase/program-veto.gif)
 
-## 6. 比赛库
+_10 步 BO3 地图禁选依次展开。[查看完成态静帧](program/05-veto.png)。_
 
-本地赛事与 RivalHub 赛事共用同一套列表与详情布局，浏览候选比赛不打断当前制作。
+![对阵开场动画](showcase/program-opening.gif)
 
-![比赛库与首发名单](match-library.png)
+_对阵开场平滑衔接到局内画面。[查看对阵开场静帧](showcase/program-opening.png)。_
 
-## 7. HUD 与资源编辑
+## 2. 节目包装全流程
 
-内置 EPL 实景回放供实时预览，编辑草稿与正式播出严格分离，保存并明确启用后才影响在线画面。
+| 阶段        | 画面                                         | 阶段                      | 画面                                               |
+| ----------- | -------------------------------------------- | ------------------------- | -------------------------------------------------- |
+| 01 赛前等待 | [01-waiting.png](program/01-waiting.png)     | 06 局内 HUD（Cache 实机） | [06-gameplay-hud.png](program/06-gameplay-hud.png) |
+| 02 赛前对阵 | [02-matchup.png](program/02-matchup.png)     | 07 半场数据               | [07-halftime.png](program/07-halftime.png)         |
+| 03 地图顺序 | [03-map-order.png](program/03-map-order.png) | 08 单图结果               | [08-map-result.png](program/08-map-result.png)     |
+| 04 阵容对比 | [04-lineups.png](program/04-lineups.png)     | 09 图间统计               | [09-intermap.png](program/09-intermap.png)         |
+| 05 地图禁选 | [05-veto.png](program/05-veto.png)           | 10 整场结果               | [10-match-result.png](program/10-match-result.png) |
 
-![HUD 编辑器选中组件](hud-editor.png)
+## 3. 五套 HUD 风格对比
 
-## 8. 音频与节目音乐控制
+默认 **Mizar Pulse** 提供从赛前到赛后的统一节目包装；其余四套预设提供各具特色的局内 HUD，支持可视化编辑与 `.mizar-hud.json` 分享。操作步骤见[HUD 风格与预设分享](../guide/quick-start.md#hud-风格与预设分享)。
 
-统一管理七组阶段音乐、单曲试听与四路音源控制；配合 OBS 32+ 原生同设备回采去重，减少现场音路配置负担。
+以下五套预设叠加在同一张 Inferno 画面上，便于直接对比信息密度与视觉风格：
 
-![声音与音乐设置](audio-control.png)
+### Mizar Pulse
 
----
+![Mizar Pulse](hud-styles/01-pulse.png)
 
-### 历史评审归档
+### EWC
 
-以下子目录保留历史版本与专项 PR 的验收截图证据，不作为当前产品门面展示：
+![EWC 风格](hud-styles/02-ewc.png)
 
-- [比赛库统一布局对照](shared-match-library/README.md)
-- [PR #413 2K 验收图集](pr413-main-review/README.md)
-- [早期 16:9 桌面界面图集](desktop-16x9/README.md)
-- [图集来源元数据](provenance.json)
+### IEM
+
+![IEM 风格](hud-styles/03-iem.png)
+
+### Perfect World
+
+![Perfect World 风格](hud-styles/04-pw.png)
+
+### ESL
+
+![ESL 风格](hud-styles/05-esl.png)
+
+## 4. 桌面端控制界面全览
+
+| 页面             | 截图                                                | 页面                 | 截图                                                        |
+| ---------------- | --------------------------------------------------- | -------------------- | ----------------------------------------------------------- |
+| 准备中心         | [01-home.png](app-ui/01-home.png)                   | 设置 · 游戏与观战    | [07-settings-gsi.png](app-ui/07-settings-gsi.png)           |
+| 比赛库           | [02-library.png](app-ui/02-library.png)             | 设置 · OBS 连接      | [08-settings-obs.png](app-ui/08-settings-obs.png)           |
+| 比赛资料         | [03-match-details.png](app-ui/03-match-details.png) | 设置 · 导播提前提示  | [09-settings-observer.png](app-ui/09-settings-observer.png) |
+| 队伍名单         | [04-roster.png](app-ui/04-roster.png)               | 设置 · 声音控制      | [10-settings-music.png](app-ui/10-settings-music.png)       |
+| HUD 预设目录     | [05-hud-directory.png](app-ui/05-hud-directory.png) | 设置 · 自动运镜      | [11-settings-camera.png](app-ui/11-settings-camera.png)     |
+| HUD 编辑器       | [06-hud-editor.png](app-ui/06-hud-editor.png)       | 设置 · RivalHub 联动 | [12-settings-rivalhub.png](app-ui/12-settings-rivalhub.png) |
+| 制播工作台（2K） | [workspace-live.png](showcase/workspace-live.png)   | 设置 · 高级设置      | [13-settings-advanced.png](app-ui/13-settings-advanced.png) |
+
+## 5. 图片来源与验证边界
+
+- **真实赛事画面**：`showcase/workspace-live.png`、`showcase/observer-hint.png`、`program/06-gameplay-hud.png` 等取自 2026 NJU Major 校园赛事真实制播环境。
+- **示例与预览画面**：`hud-styles/`、`showcase/program-opening.*` 及部分 `program/` 阶段使用仓库内置 EPL 样例数据与回放底图渲染；`app-ui/` 展示当前构建桌面控制界面（部分设置页为未连接 OBS / 未登录 RivalHub 的常态）。
+- **验证边界**：本图集仅作产品界面与视觉包装展示，浏览器渲染或样例回放截图不作为 Windows / CS2 / OBS 实机联调验收通过证据。
