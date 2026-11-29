@@ -185,17 +185,6 @@ function redactDiagnosticBatch(batch: GsiDiagnosticBatch): GsiDiagnosticBatch {
   return {
     entries: batch.entries.map((entry) => {
       const pathSegments = entry.path.split('.');
-      const rawValueIsSensitive = pathSegments.some((segment, index) => {
-        const previousSegments = pathSegments.slice(0, index);
-        return (
-          isAuthKey(segment) ||
-          isIdentityKey(segment) ||
-          (previousSegments.some(
-            (previous) => isPlayerKey(previous) || isAllPlayersKey(previous),
-          ) &&
-            compactKey(segment) === 'name')
-        );
-      });
       const path = pathSegments
         .map((segment, index) => {
           const previousSegment = pathSegments[index - 1];
@@ -205,17 +194,10 @@ function redactDiagnosticBatch(batch: GsiDiagnosticBatch): GsiDiagnosticBatch {
             : redactIdentityText(segment);
         })
         .join('.');
-      const rawValue =
-        entry.rawValue === undefined
-          ? undefined
-          : rawValueIsSensitive
-            ? REDACTED
-            : redactIdentityText(entry.rawValue);
       return {
         code: entry.code,
         severity: entry.severity,
         path,
-        ...(rawValue === undefined ? {} : { rawValue }),
       };
     }),
     suppressedCount: batch.suppressedCount,

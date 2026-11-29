@@ -1,6 +1,7 @@
-import { timingSafeEqual } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 
+import { sanitizeGsiPayload } from '@cs2-toolkit/gsi';
+import { verifyGsiToken } from '@cs2-toolkit/gsi/node';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { TelemetryObservation } from '@mizar/core/telemetry';
 import {
@@ -78,20 +79,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function hasMatchingToken(value: unknown, expected: string): boolean {
-  if (!isRecord(value) || typeof value.token !== 'string') return false;
-  const actualBytes = Buffer.from(value.token, 'utf8');
-  const expectedBytes = Buffer.from(expected, 'utf8');
-  if (actualBytes.length !== expectedBytes.length) return false;
-  return timingSafeEqual(actualBytes, expectedBytes);
-}
-
-function withoutAuth(payload: Record<string, unknown>): Record<string, unknown> {
-  const sanitized = { ...payload };
-  delete sanitized.auth;
-  return sanitized;
-}
-
 function isSupportedContentType(value: string | string[] | undefined): boolean {
   if (value === undefined) return true;
   const contentType = Array.isArray(value) ? value[0] : value;
@@ -139,7 +126,9 @@ export function registerGsiIngress(app: FastifyInstance, options: GsiIngressOpti
         return;
       }
 
-      if (!hasMatchingToken(root.auth, options.gsiToken)) {
+      const providedToken =
+        isRecord(root.auth) && typeof root.auth.token === 'string' ? root.auth.token : undefined;
+      if (!verifyGsiToken(providedToken, options.gsiToken)) {
         void reply.code(401).send();
         return;
       }
@@ -163,7 +152,7 @@ export function registerGsiIngress(app: FastifyInstance, options: GsiIngressOpti
 
       const receive = clock.now();
       const acceptedSequence = nextSequence();
-      const payload = withoutAuth(root);
+      const payload = sanitizeGsiPayload(root);
       const receiveContext: TelemetryReceiveContext = {
         sequence: acceptedSequence,
         receivedAt: receive.receivedAt,

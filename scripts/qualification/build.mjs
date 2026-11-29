@@ -18,6 +18,8 @@ import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { renderGsiCfg } from '@cs2-toolkit/gsi';
+import productionGsiConfig from '../../packages/telemetry-gsi/src/production-config.json' with { type: 'json' };
 import qualificationContract from '../../apps/companion/src/qualification/contract.json' with { type: 'json' };
 import { QUALIFICATION_NODE_VERSION } from './runtime-config.mjs';
 import { copyNodeRuntime, pruneDevelopmentFiles } from './portable-files.mjs';
@@ -544,9 +546,23 @@ async function assemble({
       join(rootDir, 'apps', 'companion', 'src', 'qualification', 'contract.json'),
       join(resourcesDir, 'scripts', 'qualification-contract.json'),
     );
-    await cp(
-      join(rootDir, 'config', 'gamestate_integration_mizar.cfg.example'),
+    await mkdir(join(resourcesDir, 'config'), { recursive: true });
+    await writeFile(
       join(resourcesDir, 'config', 'gamestate_integration_mizar.cfg.template'),
+      renderGsiCfg({
+        name: 'Mizar',
+        uri: productionGsiConfig.uri,
+        timeout: productionGsiConfig.timeout,
+        buffer: productionGsiConfig.buffer,
+        throttle: productionGsiConfig.throttle,
+        heartbeat: productionGsiConfig.heartbeat,
+        token: 'REPLACE_WITH_GSI_TOKEN',
+        precisionTime: productionGsiConfig.precision_time,
+        precisionPosition: productionGsiConfig.precision_position,
+        precisionVector: productionGsiConfig.precision_vector,
+        components: productionGsiConfig.components,
+      }),
+      'utf8',
     );
     await cp(
       join(rootDir, 'apps', 'companion', 'builtin-music.zip'),

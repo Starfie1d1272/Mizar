@@ -241,6 +241,9 @@ importers:
 
   .:
     devDependencies:
+      '@cs2-toolkit/gsi':
+        specifier: 0.1.0
+        version: 0.1.0
       '@eslint/js':
         specifier: 'catalog:'
         version: 10.0.1(eslint@10.12.0(supports-color@10.2.2))
@@ -283,6 +286,9 @@ importers:
 
   apps/companion:
     dependencies:
+      '@cs2-toolkit/gsi':
+        specifier: 0.1.0
+        version: 0.1.0
       '@fastify/static':
         specifier: 'catalog:'
         version: 10.1.10
@@ -705,6 +711,9 @@ importers:
 
   packages/telemetry-gsi:
     dependencies:
+      '@cs2-toolkit/gsi':
+        specifier: 0.1.0
+        version: 0.1.0
       '@mizar/core':
         specifier: workspace:*
         version: link:../core
@@ -906,6 +915,10 @@ packages:
 
   '@cs2-toolkit/game-data@0.1.1':
     resolution: {integrity: sha512-zlTfpA3VWMLpkM+J3hG7EQAqBllkS3RC54VCkP4lGmg2jP/K7MqPKIsMfAeJv9wa1WpezOoAXMRNn8wrXezOhw==}
+    engines: {node: '>=24.0.0'}
+
+  '@cs2-toolkit/gsi@0.1.0':
+    resolution: {integrity: sha512-IbAMeiwNSieXy3Mub39mS+vB4v0ubsgCmL/JIyrbtsnUvi1ITb4WjUyEc5J3dIHFnPeMrGe9eMgunScS59Quqw==}
     engines: {node: '>=24.0.0'}
 
   '@cs2-toolkit/radar@0.1.0':
@@ -3859,6 +3872,8 @@ snapshots:
       '@cs2-toolkit/game-data': 0.1.1
 
   '@cs2-toolkit/game-data@0.1.1': {}
+
+  '@cs2-toolkit/gsi@0.1.0': {}
 
   '@cs2-toolkit/radar@0.1.0(react@19.3.0)':
     dependencies:
