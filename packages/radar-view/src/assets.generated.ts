@@ -3,7 +3,7 @@ export const radarAssets = {
   maps: {
     de_dust2: {
       mapKey: 'de_dust2',
-      calibrationRevision: 'cs2-overview/2026-09-16',
+      calibrationRevision: '2026-11-23-build-26879581',
       layers: ['single'],
       unitRadius: 0.00022194602272727272,
       artwork: {
@@ -12,7 +12,7 @@ export const radarAssets = {
     },
     de_mirage: {
       mapKey: 'de_mirage',
-      calibrationRevision: 'cs2-overview/2026-09-16',
+      calibrationRevision: '2026-11-23-build-26879581',
       layers: ['single'],
       unitRadius: 0.0001953125,
       artwork: {
@@ -21,7 +21,7 @@ export const radarAssets = {
     },
     de_inferno: {
       mapKey: 'de_inferno',
-      calibrationRevision: 'cs2-overview/2026-09-16',
+      calibrationRevision: '2026-11-23-build-26879581',
       layers: ['single'],
       unitRadius: 0.00019929846938775508,
       artwork: {
@@ -30,7 +30,7 @@ export const radarAssets = {
     },
     de_nuke: {
       mapKey: 'de_nuke',
-      calibrationRevision: 'cs2-overview/2026-09-16',
+      calibrationRevision: '2026-11-23-build-26879581',
       layers: ['upper', 'lower'],
       unitRadius: 0.00013950892857142856,
       artwork: {
@@ -41,7 +41,7 @@ export const radarAssets = {
     },
     de_ancient: {
       mapKey: 'de_ancient',
-      calibrationRevision: 'cs2-overview/2026-09-16',
+      calibrationRevision: '2026-11-23-build-26879581',
       layers: ['single'],
       unitRadius: 0.0001953125,
       artwork: {
@@ -50,7 +50,7 @@ export const radarAssets = {
     },
     de_anubis: {
       mapKey: 'de_anubis',
-      calibrationRevision: 'cs2-overview/2026-09-16',
+      calibrationRevision: '2026-11-23-build-26879581',
       layers: ['single'],
       unitRadius: 0.00018708093869731801,
       artwork: {
@@ -59,7 +59,7 @@ export const radarAssets = {
     },
     de_cache: {
       mapKey: 'de_cache',
-      calibrationRevision: 'cs2-overview/2026-09-16',
+      calibrationRevision: '2026-11-23-build-26879581',
       layers: ['single'],
       unitRadius: 0.0001775568181818182,
       artwork: {
@@ -68,7 +68,7 @@ export const radarAssets = {
     },
     de_overpass: {
       mapKey: 'de_overpass',
-      calibrationRevision: 'cs2-overview/2026-09-16',
+      calibrationRevision: '2026-11-23-build-26879581',
       layers: ['single'],
       unitRadius: 0.00018780048076923075,
       artwork: {
@@ -77,7 +77,7 @@ export const radarAssets = {
     },
     de_train: {
       mapKey: 'de_train',
-      calibrationRevision: 'cs2-overview/2026-09-16',
+      calibrationRevision: '2026-11-23-build-26879581',
       layers: ['upper', 'lower'],
       unitRadius: 0.0002392317685335186,
       artwork: {
@@ -88,7 +88,7 @@ export const radarAssets = {
     },
     de_vertigo: {
       mapKey: 'de_vertigo',
-      calibrationRevision: 'cs2-overview/2026-09-16',
+      calibrationRevision: '2026-11-23-build-26879581',
       layers: ['upper', 'lower'],
       unitRadius: 0.000244140625,
       artwork: {

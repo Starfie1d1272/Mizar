@@ -3,7 +3,7 @@
   "items": [
     {
       "canonicalKey": "ammo.magazine",
-      "gsiWeaponNames": [],
+      "gameDataId": null,
       "sourcePath": "panorama/images/hud/ammo_reserve_magazine.vsvg_c",
       "kind": "equipment",
       "family": "ammunition",
@@ -11,7 +11,6 @@
       "assetId": "ammo.magazine",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -21,7 +20,7 @@
     },
     {
       "canonicalKey": "equipment.armor",
-      "gsiWeaponNames": [],
+      "gameDataId": null,
       "sourcePath": "panorama/images/hud/teamcounter/armor.vsvg_c",
       "kind": "equipment",
       "family": "armor",
@@ -29,7 +28,6 @@
       "assetId": "equipment.armor",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -39,7 +37,7 @@
     },
     {
       "canonicalKey": "equipment.armor-helmet",
-      "gsiWeaponNames": [],
+      "gameDataId": null,
       "sourcePath": "panorama/images/hud/teamcounter/armor_helmet.vsvg_c",
       "kind": "equipment",
       "family": "armor",
@@ -47,7 +45,6 @@
       "assetId": "equipment.armor-helmet",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -57,7 +54,7 @@
     },
     {
       "canonicalKey": "equipment.defuse-kit",
-      "gsiWeaponNames": [],
+      "gameDataId": null,
       "sourcePath": "panorama/images/icons/equipment/defuser.vsvg_c",
       "kind": "equipment",
       "family": "defuse",
@@ -65,7 +62,6 @@
       "assetId": "equipment.defuse-kit",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -75,7 +71,7 @@
     },
     {
       "canonicalKey": "equipment.helmet",
-      "gsiWeaponNames": [],
+      "gameDataId": null,
       "sourcePath": "panorama/images/icons/equipment/helmet.vsvg_c",
       "kind": "equipment",
       "family": "armor",
@@ -83,7 +79,6 @@
       "assetId": "equipment.helmet",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -93,7 +88,7 @@
     },
     {
       "canonicalKey": "objective.c4",
-      "gsiWeaponNames": ["weapon_c4"],
+      "gameDataId": "weapon_c4",
       "sourcePath": "panorama/images/icons/equipment/c4.vsvg_c",
       "kind": "objective",
       "family": "bomb",
@@ -101,7 +96,6 @@
       "assetId": "objective.c4",
       "ammoPresentation": "objective",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -111,7 +105,7 @@
     },
     {
       "canonicalKey": "utility.decoy",
-      "gsiWeaponNames": ["weapon_decoy"],
+      "gameDataId": "weapon_decoy",
       "sourcePath": "panorama/images/icons/equipment/decoy.vsvg_c",
       "kind": "utility",
       "family": "grenade",
@@ -119,7 +113,6 @@
       "assetId": "utility.decoy",
       "ammoPresentation": "utility",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -129,7 +122,7 @@
     },
     {
       "canonicalKey": "utility.flashbang",
-      "gsiWeaponNames": ["weapon_flashbang"],
+      "gameDataId": "weapon_flashbang",
       "sourcePath": "panorama/images/icons/equipment/flashbang.vsvg_c",
       "kind": "utility",
       "family": "grenade",
@@ -137,7 +130,6 @@
       "assetId": "utility.flashbang",
       "ammoPresentation": "utility",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -147,7 +139,7 @@
     },
     {
       "canonicalKey": "utility.healthshot",
-      "gsiWeaponNames": ["weapon_healthshot"],
+      "gameDataId": "weapon_healthshot",
       "sourcePath": "panorama/images/icons/equipment/healthshot.vsvg_c",
       "kind": "utility",
       "family": "medical",
@@ -155,7 +147,6 @@
       "assetId": "utility.healthshot",
       "ammoPresentation": "utility",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -165,7 +156,7 @@
     },
     {
       "canonicalKey": "utility.hegrenade",
-      "gsiWeaponNames": ["weapon_hegrenade"],
+      "gameDataId": "weapon_hegrenade",
       "sourcePath": "panorama/images/icons/equipment/hegrenade.vsvg_c",
       "kind": "utility",
       "family": "grenade",
@@ -173,7 +164,6 @@
       "assetId": "utility.hegrenade",
       "ammoPresentation": "utility",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -183,7 +173,7 @@
     },
     {
       "canonicalKey": "utility.incgrenade",
-      "gsiWeaponNames": ["weapon_incgrenade"],
+      "gameDataId": "weapon_incgrenade",
       "sourcePath": "panorama/images/icons/equipment/incgrenade.vsvg_c",
       "kind": "utility",
       "family": "grenade",
@@ -191,7 +181,6 @@
       "assetId": "utility.incgrenade",
       "ammoPresentation": "utility",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -201,7 +190,7 @@
     },
     {
       "canonicalKey": "utility.molotov",
-      "gsiWeaponNames": ["weapon_molotov"],
+      "gameDataId": "weapon_molotov",
       "sourcePath": "panorama/images/icons/equipment/molotov.vsvg_c",
       "kind": "utility",
       "family": "grenade",
@@ -209,7 +198,6 @@
       "assetId": "utility.molotov",
       "ammoPresentation": "utility",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -219,7 +207,7 @@
     },
     {
       "canonicalKey": "utility.smokegrenade",
-      "gsiWeaponNames": ["weapon_smokegrenade"],
+      "gameDataId": "weapon_smokegrenade",
       "sourcePath": "panorama/images/icons/equipment/smokegrenade.vsvg_c",
       "kind": "utility",
       "family": "grenade",
@@ -227,7 +215,6 @@
       "assetId": "utility.smokegrenade",
       "ammoPresentation": "utility",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -237,7 +224,7 @@
     },
     {
       "canonicalKey": "utility.taser",
-      "gsiWeaponNames": ["weapon_taser"],
+      "gameDataId": "weapon_taser",
       "sourcePath": "panorama/images/icons/equipment/taser.vsvg_c",
       "kind": "utility",
       "family": "taser",
@@ -245,7 +232,6 @@
       "assetId": "utility.taser",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -255,7 +241,7 @@
     },
     {
       "canonicalKey": "weapon.ak47",
-      "gsiWeaponNames": ["weapon_ak47"],
+      "gameDataId": "weapon_ak47",
       "sourcePath": "panorama/images/icons/equipment/ak47.vsvg_c",
       "kind": "firearm",
       "family": "rifle",
@@ -263,7 +249,6 @@
       "assetId": "weapon.ak47",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -273,7 +258,7 @@
     },
     {
       "canonicalKey": "weapon.aug",
-      "gsiWeaponNames": ["weapon_aug"],
+      "gameDataId": "weapon_aug",
       "sourcePath": "panorama/images/icons/equipment/aug.vsvg_c",
       "kind": "firearm",
       "family": "rifle",
@@ -281,7 +266,6 @@
       "assetId": "weapon.aug",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -291,7 +275,7 @@
     },
     {
       "canonicalKey": "weapon.awp",
-      "gsiWeaponNames": ["weapon_awp"],
+      "gameDataId": "weapon_awp",
       "sourcePath": "panorama/images/icons/equipment/awp.vsvg_c",
       "kind": "firearm",
       "family": "sniper-rifle",
@@ -299,7 +283,6 @@
       "assetId": "weapon.awp",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -309,7 +292,7 @@
     },
     {
       "canonicalKey": "weapon.bayonet",
-      "gsiWeaponNames": ["weapon_bayonet"],
+      "gameDataId": "weapon_bayonet",
       "sourcePath": "panorama/images/icons/equipment/bayonet.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -317,7 +300,6 @@
       "assetId": "weapon.bayonet",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -327,7 +309,7 @@
     },
     {
       "canonicalKey": "weapon.bizon",
-      "gsiWeaponNames": ["weapon_bizon"],
+      "gameDataId": "weapon_bizon",
       "sourcePath": "panorama/images/icons/equipment/bizon.vsvg_c",
       "kind": "firearm",
       "family": "smg",
@@ -335,7 +317,6 @@
       "assetId": "weapon.bizon",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -345,7 +326,7 @@
     },
     {
       "canonicalKey": "weapon.cz75a",
-      "gsiWeaponNames": ["weapon_cz75a"],
+      "gameDataId": "weapon_cz75a",
       "sourcePath": "panorama/images/icons/equipment/cz75a.vsvg_c",
       "kind": "firearm",
       "family": "pistol",
@@ -353,7 +334,6 @@
       "assetId": "weapon.cz75a",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -363,7 +343,7 @@
     },
     {
       "canonicalKey": "weapon.deagle",
-      "gsiWeaponNames": ["weapon_deagle"],
+      "gameDataId": "weapon_deagle",
       "sourcePath": "panorama/images/icons/equipment/deagle.vsvg_c",
       "kind": "firearm",
       "family": "pistol",
@@ -371,7 +351,6 @@
       "assetId": "weapon.deagle",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -381,7 +360,7 @@
     },
     {
       "canonicalKey": "weapon.elite",
-      "gsiWeaponNames": ["weapon_elite"],
+      "gameDataId": "weapon_elite",
       "sourcePath": "panorama/images/icons/equipment/elite.vsvg_c",
       "kind": "firearm",
       "family": "pistol",
@@ -389,7 +368,6 @@
       "assetId": "weapon.elite",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -399,7 +377,7 @@
     },
     {
       "canonicalKey": "weapon.famas",
-      "gsiWeaponNames": ["weapon_famas"],
+      "gameDataId": "weapon_famas",
       "sourcePath": "panorama/images/icons/equipment/famas.vsvg_c",
       "kind": "firearm",
       "family": "rifle",
@@ -407,7 +385,6 @@
       "assetId": "weapon.famas",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -417,7 +394,7 @@
     },
     {
       "canonicalKey": "weapon.fiveseven",
-      "gsiWeaponNames": ["weapon_fiveseven"],
+      "gameDataId": "weapon_fiveseven",
       "sourcePath": "panorama/images/icons/equipment/fiveseven.vsvg_c",
       "kind": "firearm",
       "family": "pistol",
@@ -425,7 +402,6 @@
       "assetId": "weapon.fiveseven",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -435,7 +411,7 @@
     },
     {
       "canonicalKey": "weapon.g3sg1",
-      "gsiWeaponNames": ["weapon_g3sg1"],
+      "gameDataId": "weapon_g3sg1",
       "sourcePath": "panorama/images/icons/equipment/g3sg1.vsvg_c",
       "kind": "firearm",
       "family": "sniper-rifle",
@@ -443,7 +419,6 @@
       "assetId": "weapon.g3sg1",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -453,7 +428,7 @@
     },
     {
       "canonicalKey": "weapon.galilar",
-      "gsiWeaponNames": ["weapon_galilar"],
+      "gameDataId": "weapon_galilar",
       "sourcePath": "panorama/images/icons/equipment/galilar.vsvg_c",
       "kind": "firearm",
       "family": "rifle",
@@ -461,7 +436,6 @@
       "assetId": "weapon.galilar",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -471,7 +445,7 @@
     },
     {
       "canonicalKey": "weapon.glock",
-      "gsiWeaponNames": ["weapon_glock"],
+      "gameDataId": "weapon_glock",
       "sourcePath": "panorama/images/icons/equipment/glock.vsvg_c",
       "kind": "firearm",
       "family": "pistol",
@@ -479,7 +453,6 @@
       "assetId": "weapon.glock",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -489,7 +462,7 @@
     },
     {
       "canonicalKey": "weapon.hkp2000",
-      "gsiWeaponNames": ["weapon_hkp2000"],
+      "gameDataId": "weapon_hkp2000",
       "sourcePath": "panorama/images/icons/equipment/hkp2000.vsvg_c",
       "kind": "firearm",
       "family": "pistol",
@@ -497,7 +470,6 @@
       "assetId": "weapon.hkp2000",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": ["weapon_p2000"],
       "evidence": [
         {
           "kind": "live-gsi",
@@ -511,7 +483,7 @@
     },
     {
       "canonicalKey": "weapon.knife",
-      "gsiWeaponNames": ["weapon_knife"],
+      "gameDataId": "weapon_knife",
       "sourcePath": "panorama/images/icons/equipment/knife.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -519,7 +491,6 @@
       "assetId": "weapon.knife",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -529,7 +500,7 @@
     },
     {
       "canonicalKey": "weapon.knife-butterfly",
-      "gsiWeaponNames": ["weapon_knife_butterfly"],
+      "gameDataId": "weapon_knife_butterfly",
       "sourcePath": "panorama/images/icons/equipment/knife_butterfly.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -537,7 +508,6 @@
       "assetId": "weapon.knife-butterfly",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -547,7 +517,7 @@
     },
     {
       "canonicalKey": "weapon.knife-canis",
-      "gsiWeaponNames": ["weapon_knife_canis"],
+      "gameDataId": "weapon_knife_canis",
       "sourcePath": "panorama/images/icons/equipment/knife_canis.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -555,7 +525,6 @@
       "assetId": "weapon.knife-canis",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -565,7 +534,7 @@
     },
     {
       "canonicalKey": "weapon.knife-cord",
-      "gsiWeaponNames": ["weapon_knife_cord"],
+      "gameDataId": "weapon_knife_cord",
       "sourcePath": "panorama/images/icons/equipment/knife_cord.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -573,7 +542,6 @@
       "assetId": "weapon.knife-cord",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -583,7 +551,7 @@
     },
     {
       "canonicalKey": "weapon.knife-css",
-      "gsiWeaponNames": ["weapon_knife_css"],
+      "gameDataId": "weapon_knife_css",
       "sourcePath": "panorama/images/icons/equipment/knife_css.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -591,7 +559,6 @@
       "assetId": "weapon.knife-css",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -601,7 +568,7 @@
     },
     {
       "canonicalKey": "weapon.knife-falchion",
-      "gsiWeaponNames": ["weapon_knife_falchion"],
+      "gameDataId": "weapon_knife_falchion",
       "sourcePath": "panorama/images/icons/equipment/knife_falchion.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -609,7 +576,6 @@
       "assetId": "weapon.knife-falchion",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -619,7 +585,7 @@
     },
     {
       "canonicalKey": "weapon.knife-flip",
-      "gsiWeaponNames": ["weapon_knife_flip"],
+      "gameDataId": "weapon_knife_flip",
       "sourcePath": "panorama/images/icons/equipment/knife_flip.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -627,7 +593,6 @@
       "assetId": "weapon.knife-flip",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -637,7 +602,7 @@
     },
     {
       "canonicalKey": "weapon.knife-gut",
-      "gsiWeaponNames": ["weapon_knife_gut"],
+      "gameDataId": "weapon_knife_gut",
       "sourcePath": "panorama/images/icons/equipment/knife_gut.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -645,7 +610,6 @@
       "assetId": "weapon.knife-gut",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -655,7 +619,7 @@
     },
     {
       "canonicalKey": "weapon.knife-gypsy-jackknife",
-      "gsiWeaponNames": ["weapon_knife_gypsy_jackknife"],
+      "gameDataId": "weapon_knife_gypsy_jackknife",
       "sourcePath": "panorama/images/icons/equipment/knife_gypsy_jackknife.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -663,7 +627,6 @@
       "assetId": "weapon.knife-gypsy-jackknife",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -673,7 +636,7 @@
     },
     {
       "canonicalKey": "weapon.knife-karambit",
-      "gsiWeaponNames": ["weapon_knife_karambit"],
+      "gameDataId": "weapon_knife_karambit",
       "sourcePath": "panorama/images/icons/equipment/knife_karambit.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -681,7 +644,6 @@
       "assetId": "weapon.knife-karambit",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -691,7 +653,7 @@
     },
     {
       "canonicalKey": "weapon.knife-kukri",
-      "gsiWeaponNames": ["weapon_knife_kukri"],
+      "gameDataId": "weapon_knife_kukri",
       "sourcePath": "panorama/images/icons/equipment/knife_kukri.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -699,7 +661,6 @@
       "assetId": "weapon.knife-kukri",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -709,7 +670,7 @@
     },
     {
       "canonicalKey": "weapon.knife-m9-bayonet",
-      "gsiWeaponNames": ["weapon_knife_m9_bayonet"],
+      "gameDataId": "weapon_knife_m9_bayonet",
       "sourcePath": "panorama/images/icons/equipment/knife_m9_bayonet.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -717,7 +678,6 @@
       "assetId": "weapon.knife-m9-bayonet",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -727,7 +687,7 @@
     },
     {
       "canonicalKey": "weapon.knife-outdoor",
-      "gsiWeaponNames": ["weapon_knife_outdoor"],
+      "gameDataId": "weapon_knife_outdoor",
       "sourcePath": "panorama/images/icons/equipment/knife_outdoor.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -735,7 +695,6 @@
       "assetId": "weapon.knife-outdoor",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -745,7 +704,7 @@
     },
     {
       "canonicalKey": "weapon.knife-push",
-      "gsiWeaponNames": ["weapon_knife_push"],
+      "gameDataId": "weapon_knife_push",
       "sourcePath": "panorama/images/icons/equipment/knife_push.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -753,7 +712,6 @@
       "assetId": "weapon.knife-push",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -763,7 +721,7 @@
     },
     {
       "canonicalKey": "weapon.knife-skeleton",
-      "gsiWeaponNames": ["weapon_knife_skeleton"],
+      "gameDataId": "weapon_knife_skeleton",
       "sourcePath": "panorama/images/icons/equipment/knife_skeleton.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -771,7 +729,6 @@
       "assetId": "weapon.knife-skeleton",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -781,7 +738,7 @@
     },
     {
       "canonicalKey": "weapon.knife-stiletto",
-      "gsiWeaponNames": ["weapon_knife_stiletto"],
+      "gameDataId": "weapon_knife_stiletto",
       "sourcePath": "panorama/images/icons/equipment/knife_stiletto.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -789,7 +746,6 @@
       "assetId": "weapon.knife-stiletto",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -799,7 +755,7 @@
     },
     {
       "canonicalKey": "weapon.knife-survival-bowie",
-      "gsiWeaponNames": ["weapon_knife_survival_bowie"],
+      "gameDataId": "weapon_knife_survival_bowie",
       "sourcePath": "panorama/images/icons/equipment/knife_survival_bowie.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -807,7 +763,6 @@
       "assetId": "weapon.knife-survival-bowie",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -817,7 +772,7 @@
     },
     {
       "canonicalKey": "weapon.knife-t",
-      "gsiWeaponNames": ["weapon_knife_t"],
+      "gameDataId": "weapon_knife_t",
       "sourcePath": "panorama/images/icons/equipment/knife_t.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -825,7 +780,6 @@
       "assetId": "weapon.knife-t",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -835,7 +789,7 @@
     },
     {
       "canonicalKey": "weapon.knife-tactical",
-      "gsiWeaponNames": ["weapon_knife_tactical"],
+      "gameDataId": "weapon_knife_tactical",
       "sourcePath": "panorama/images/icons/equipment/knife_tactical.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -843,7 +797,6 @@
       "assetId": "weapon.knife-tactical",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -853,7 +806,7 @@
     },
     {
       "canonicalKey": "weapon.knife-twinblade",
-      "gsiWeaponNames": ["weapon_knife_twinblade"],
+      "gameDataId": "weapon_knife_twinblade",
       "sourcePath": "panorama/images/icons/equipment/knife_twinblade.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -861,7 +814,6 @@
       "assetId": "weapon.knife-twinblade",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -871,7 +823,7 @@
     },
     {
       "canonicalKey": "weapon.knife-ursus",
-      "gsiWeaponNames": ["weapon_knife_ursus"],
+      "gameDataId": "weapon_knife_ursus",
       "sourcePath": "panorama/images/icons/equipment/knife_ursus.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -879,7 +831,6 @@
       "assetId": "weapon.knife-ursus",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -889,7 +840,7 @@
     },
     {
       "canonicalKey": "weapon.knife-widowmaker",
-      "gsiWeaponNames": ["weapon_knife_widowmaker"],
+      "gameDataId": "weapon_knife_widowmaker",
       "sourcePath": "panorama/images/icons/equipment/knife_widowmaker.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -897,7 +848,6 @@
       "assetId": "weapon.knife-widowmaker",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -907,7 +857,7 @@
     },
     {
       "canonicalKey": "weapon.knifegg",
-      "gsiWeaponNames": ["weapon_knifegg"],
+      "gameDataId": "weapon_knifegg",
       "sourcePath": "panorama/images/icons/equipment/knifegg.vsvg_c",
       "kind": "melee",
       "family": "melee",
@@ -915,7 +865,6 @@
       "assetId": "weapon.knifegg",
       "ammoPresentation": "none",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -925,7 +874,7 @@
     },
     {
       "canonicalKey": "weapon.m249",
-      "gsiWeaponNames": ["weapon_m249"],
+      "gameDataId": "weapon_m249",
       "sourcePath": "panorama/images/icons/equipment/m249.vsvg_c",
       "kind": "firearm",
       "family": "machinegun",
@@ -933,7 +882,6 @@
       "assetId": "weapon.m249",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -943,7 +891,7 @@
     },
     {
       "canonicalKey": "weapon.m4a1",
-      "gsiWeaponNames": ["weapon_m4a1"],
+      "gameDataId": "weapon_m4a1",
       "sourcePath": "panorama/images/icons/equipment/m4a1.vsvg_c",
       "kind": "firearm",
       "family": "rifle",
@@ -951,7 +899,6 @@
       "assetId": "weapon.m4a1",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -961,7 +908,7 @@
     },
     {
       "canonicalKey": "weapon.m4a1-silencer",
-      "gsiWeaponNames": ["weapon_m4a1_silencer"],
+      "gameDataId": "weapon_m4a1_silencer",
       "sourcePath": "panorama/images/icons/equipment/m4a1_silencer.vsvg_c",
       "kind": "firearm",
       "family": "rifle",
@@ -969,7 +916,6 @@
       "assetId": "weapon.m4a1-silencer",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": ["weapon_m4a1_silencer_off"],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -979,7 +925,7 @@
     },
     {
       "canonicalKey": "weapon.mac10",
-      "gsiWeaponNames": ["weapon_mac10"],
+      "gameDataId": "weapon_mac10",
       "sourcePath": "panorama/images/icons/equipment/mac10.vsvg_c",
       "kind": "firearm",
       "family": "smg",
@@ -987,7 +933,6 @@
       "assetId": "weapon.mac10",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -997,7 +942,7 @@
     },
     {
       "canonicalKey": "weapon.mag7",
-      "gsiWeaponNames": ["weapon_mag7"],
+      "gameDataId": "weapon_mag7",
       "sourcePath": "panorama/images/icons/equipment/mag7.vsvg_c",
       "kind": "firearm",
       "family": "shotgun",
@@ -1005,7 +950,6 @@
       "assetId": "weapon.mag7",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1015,7 +959,7 @@
     },
     {
       "canonicalKey": "weapon.mp5sd",
-      "gsiWeaponNames": ["weapon_mp5sd"],
+      "gameDataId": "weapon_mp5sd",
       "sourcePath": "panorama/images/icons/equipment/mp5sd.vsvg_c",
       "kind": "firearm",
       "family": "smg",
@@ -1023,7 +967,6 @@
       "assetId": "weapon.mp5sd",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1033,7 +976,7 @@
     },
     {
       "canonicalKey": "weapon.mp7",
-      "gsiWeaponNames": ["weapon_mp7"],
+      "gameDataId": "weapon_mp7",
       "sourcePath": "panorama/images/icons/equipment/mp7.vsvg_c",
       "kind": "firearm",
       "family": "smg",
@@ -1041,7 +984,6 @@
       "assetId": "weapon.mp7",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1051,7 +993,7 @@
     },
     {
       "canonicalKey": "weapon.mp9",
-      "gsiWeaponNames": ["weapon_mp9"],
+      "gameDataId": "weapon_mp9",
       "sourcePath": "panorama/images/icons/equipment/mp9.vsvg_c",
       "kind": "firearm",
       "family": "smg",
@@ -1059,7 +1001,6 @@
       "assetId": "weapon.mp9",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1069,7 +1010,7 @@
     },
     {
       "canonicalKey": "weapon.negev",
-      "gsiWeaponNames": ["weapon_negev"],
+      "gameDataId": "weapon_negev",
       "sourcePath": "panorama/images/icons/equipment/negev.vsvg_c",
       "kind": "firearm",
       "family": "machinegun",
@@ -1077,7 +1018,6 @@
       "assetId": "weapon.negev",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1087,7 +1027,7 @@
     },
     {
       "canonicalKey": "weapon.nova",
-      "gsiWeaponNames": ["weapon_nova"],
+      "gameDataId": "weapon_nova",
       "sourcePath": "panorama/images/icons/equipment/nova.vsvg_c",
       "kind": "firearm",
       "family": "shotgun",
@@ -1095,7 +1035,6 @@
       "assetId": "weapon.nova",
       "ammoPresentation": "shells",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1105,7 +1044,7 @@
     },
     {
       "canonicalKey": "weapon.p250",
-      "gsiWeaponNames": ["weapon_p250"],
+      "gameDataId": "weapon_p250",
       "sourcePath": "panorama/images/icons/equipment/p250.vsvg_c",
       "kind": "firearm",
       "family": "pistol",
@@ -1113,7 +1052,6 @@
       "assetId": "weapon.p250",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1123,7 +1061,7 @@
     },
     {
       "canonicalKey": "weapon.p90",
-      "gsiWeaponNames": ["weapon_p90"],
+      "gameDataId": "weapon_p90",
       "sourcePath": "panorama/images/icons/equipment/p90.vsvg_c",
       "kind": "firearm",
       "family": "smg",
@@ -1131,7 +1069,6 @@
       "assetId": "weapon.p90",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1141,7 +1078,7 @@
     },
     {
       "canonicalKey": "weapon.revolver",
-      "gsiWeaponNames": ["weapon_revolver"],
+      "gameDataId": "weapon_revolver",
       "sourcePath": "panorama/images/icons/equipment/revolver.vsvg_c",
       "kind": "firearm",
       "family": "pistol",
@@ -1149,7 +1086,6 @@
       "assetId": "weapon.revolver",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1159,7 +1095,7 @@
     },
     {
       "canonicalKey": "weapon.sawedoff",
-      "gsiWeaponNames": ["weapon_sawedoff"],
+      "gameDataId": "weapon_sawedoff",
       "sourcePath": "panorama/images/icons/equipment/sawedoff.vsvg_c",
       "kind": "firearm",
       "family": "shotgun",
@@ -1167,7 +1103,6 @@
       "assetId": "weapon.sawedoff",
       "ammoPresentation": "shells",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1177,7 +1112,7 @@
     },
     {
       "canonicalKey": "weapon.scar20",
-      "gsiWeaponNames": ["weapon_scar20"],
+      "gameDataId": "weapon_scar20",
       "sourcePath": "panorama/images/icons/equipment/scar20.vsvg_c",
       "kind": "firearm",
       "family": "sniper-rifle",
@@ -1185,7 +1120,6 @@
       "assetId": "weapon.scar20",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1195,7 +1129,7 @@
     },
     {
       "canonicalKey": "weapon.sg556",
-      "gsiWeaponNames": ["weapon_sg556"],
+      "gameDataId": "weapon_sg556",
       "sourcePath": "panorama/images/icons/equipment/sg556.vsvg_c",
       "kind": "firearm",
       "family": "rifle",
@@ -1203,7 +1137,6 @@
       "assetId": "weapon.sg556",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1213,7 +1146,7 @@
     },
     {
       "canonicalKey": "weapon.ssg08",
-      "gsiWeaponNames": ["weapon_ssg08"],
+      "gameDataId": "weapon_ssg08",
       "sourcePath": "panorama/images/icons/equipment/ssg08.vsvg_c",
       "kind": "firearm",
       "family": "sniper-rifle",
@@ -1221,7 +1154,6 @@
       "assetId": "weapon.ssg08",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1231,7 +1163,7 @@
     },
     {
       "canonicalKey": "weapon.tec9",
-      "gsiWeaponNames": ["weapon_tec9"],
+      "gameDataId": "weapon_tec9",
       "sourcePath": "panorama/images/icons/equipment/tec9.vsvg_c",
       "kind": "firearm",
       "family": "pistol",
@@ -1239,7 +1171,6 @@
       "assetId": "weapon.tec9",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1249,7 +1180,7 @@
     },
     {
       "canonicalKey": "weapon.ump45",
-      "gsiWeaponNames": ["weapon_ump45"],
+      "gameDataId": "weapon_ump45",
       "sourcePath": "panorama/images/icons/equipment/ump45.vsvg_c",
       "kind": "firearm",
       "family": "smg",
@@ -1257,7 +1188,6 @@
       "assetId": "weapon.ump45",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1267,7 +1197,7 @@
     },
     {
       "canonicalKey": "weapon.usp-silencer",
-      "gsiWeaponNames": ["weapon_usp_silencer"],
+      "gameDataId": "weapon_usp_silencer",
       "sourcePath": "panorama/images/icons/equipment/usp_silencer.vsvg_c",
       "kind": "firearm",
       "family": "pistol",
@@ -1275,7 +1205,6 @@
       "assetId": "weapon.usp-silencer",
       "ammoPresentation": "magazine",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",
@@ -1285,7 +1214,7 @@
     },
     {
       "canonicalKey": "weapon.xm1014",
-      "gsiWeaponNames": ["weapon_xm1014"],
+      "gameDataId": "weapon_xm1014",
       "sourcePath": "panorama/images/icons/equipment/xm1014.vsvg_c",
       "kind": "firearm",
       "family": "shotgun",
@@ -1293,7 +1222,6 @@
       "assetId": "weapon.xm1014",
       "ammoPresentation": "shells",
       "tintMode": "mask",
-      "aliases": [],
       "evidence": [
         {
           "kind": "official-game-data",

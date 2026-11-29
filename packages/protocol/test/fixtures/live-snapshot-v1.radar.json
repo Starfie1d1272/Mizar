@@ -42,7 +42,7 @@
   "bomb": null,
   "radar": {
     "mapName": "de_nuke",
-    "calibrationRevision": "cs2-overview/2026-09-16",
+    "calibrationRevision": "2026-11-23-build-26879581",
     "layers": ["upper", "lower"],
     "activeLayer": "upper",
     "players": [

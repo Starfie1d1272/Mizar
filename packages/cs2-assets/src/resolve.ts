@@ -1,4 +1,9 @@
-import { CS2_ITEMS_BY_CANONICAL_KEY, CS2_ITEMS_BY_GSI_WEAPON_NAME } from './catalog.js';
+import { resolveItemId } from '@cs2-toolkit/game-data';
+import {
+  CS2_ASSETS_GAME_DATA_SNAPSHOT,
+  CS2_ITEMS_BY_CANONICAL_KEY,
+  CS2_ITEMS_BY_GAME_DATA_ID,
+} from './catalog.js';
 import { CS2_ASSETS_BY_ID } from './manifest.js';
 import type { Cs2AssetResolution } from './types.js';
 
@@ -11,7 +16,8 @@ export function getCs2Asset(assetId: string) {
 }
 
 export function resolveCs2ItemByGsiName(gsiWeaponName: string): Cs2AssetResolution {
-  const item = CS2_ITEMS_BY_GSI_WEAPON_NAME.get(gsiWeaponName);
+  const gameDataId = resolveItemId(CS2_ASSETS_GAME_DATA_SNAPSHOT, gsiWeaponName, 'auto');
+  const item = gameDataId === null ? undefined : CS2_ITEMS_BY_GAME_DATA_ID.get(gameDataId);
   if (item === undefined) return { kind: 'unknown', gsiWeaponName };
 
   const asset = getCs2Asset(item.assetId);

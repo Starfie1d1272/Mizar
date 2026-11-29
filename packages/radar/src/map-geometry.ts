@@ -1,3 +1,4 @@
+import { classifyMapLayer, worldToNormalized, type MapDefinition } from '@cs2-toolkit/game-data';
 import type { ObservedVector3 } from '@mizar/core/telemetry';
 
 export type RadarLayer = 'single' | 'upper' | 'lower' | 'unknown';
@@ -67,16 +68,42 @@ function hasUsableCalibration(geometry: MapGeometry): boolean {
   );
 }
 
+function toToolkitMapDefinition(geometry: MapGeometry): MapDefinition {
+  return {
+    id: geometry.mapKey,
+    name: geometry.mapKey,
+    aliases: [],
+    mode: 'defusal',
+    calibration: {
+      posX: geometry.originWorld.x,
+      posY: geometry.originWorld.y,
+      scale: geometry.scaleWorldUnitsPerPixel,
+      referenceSize: geometry.referenceSize.width,
+      splitZ: geometry.layerRule.kind === 'z-threshold' ? geometry.layerRule.splitZ : null,
+      verticalSections: null,
+      calibrationSha256: '',
+    },
+    radarAssets: null,
+    compatibilitySha256: null,
+    sourceRef: geometry.calibrationRevision,
+  };
+}
+
 export function classifyRadarLayer(z: number | null, geometry: MapGeometry): RadarLayer {
+  // Mizar host semantics: single-layer maps always classify as 'single' even when Z is missing.
   if (geometry.layerRule.kind === 'single') {
     return 'single';
   }
 
-  if (z === null || !Number.isFinite(z) || !Number.isFinite(geometry.layerRule.splitZ)) {
+  if (!Number.isFinite(geometry.layerRule.splitZ)) {
     return 'unknown';
   }
 
-  return z < geometry.layerRule.splitZ ? 'lower' : 'upper';
+  const layer = classifyMapLayer(z, toToolkitMapDefinition(geometry));
+  if (layer === 'default') {
+    return 'upper';
+  }
+  return layer;
 }
 
 export function projectWorldPosition(
@@ -92,10 +119,15 @@ export function projectWorldPosition(
     return null;
   }
 
-  const pixelX = (position.x - geometry.originWorld.x) / geometry.scaleWorldUnitsPerPixel;
-  const pixelY = (geometry.originWorld.y - position.y) / geometry.scaleWorldUnitsPerPixel;
-  const x = pixelX / geometry.referenceSize.width;
-  const y = pixelY / geometry.referenceSize.height;
+  const normalized = worldToNormalized(
+    { x: position.x, y: position.y },
+    toToolkitMapDefinition(geometry),
+  );
+  const x = normalized.x;
+  const y =
+    geometry.referenceSize.height === geometry.referenceSize.width
+      ? normalized.y
+      : (normalized.y * geometry.referenceSize.width) / geometry.referenceSize.height;
 
   return {
     x,

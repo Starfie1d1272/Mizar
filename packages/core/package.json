@@ -49,5 +49,8 @@
   },
   "devDependencies": {
     "@typescript/native": "catalog:"
+  },
+  "dependencies": {
+    "@cs2-toolkit/game-data": "file:../../vendor/cs2-toolkit-game-data-0.1.0.tgz"
   }
 }

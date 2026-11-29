@@ -119,7 +119,7 @@ export async function verifyCs2Assets({ rootDir = REPOSITORY_ROOT, generatedRoot
       magazineItem.assetId === 'ammo.magazine' &&
         magazineItem.sourcePath === 'panorama/images/hud/ammo_reserve_magazine.vsvg_c' &&
         magazineItem.ammoPresentation === 'magazine' &&
-        magazineItem.gsiWeaponNames.length === 0,
+        magazineItem.gameDataId === null,
       'ammo.magazine 必须映射 Valve 的 reserve-magazine HUD 图形且不得成为 GSI weapon identity',
     );
     assert(

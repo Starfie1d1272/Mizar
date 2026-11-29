@@ -1,4 +1,14 @@
+import { getLossBonus, resolveSnapshot } from '@cs2-toolkit/game-data';
 import type { BombState, ObservedWeapon, RoundPhase } from '../telemetry/index.js';
+
+const gameDataResolution = resolveSnapshot({
+  mode: 'realtime',
+  allowRealtimeFallback: true,
+});
+if (gameDataResolution.snapshot === null) {
+  throw new Error('Failed to resolve @cs2-toolkit/game-data snapshot for equipment');
+}
+const gameDataSnapshot = gameDataResolution.snapshot;
 
 /** Semantic catalog only. The adapter supplies these facts without asset paths. */
 export interface EquipmentMetadata {
@@ -163,7 +173,7 @@ export function projectTeamEconomy(
       consecutiveLosses !== null &&
       Number.isSafeInteger(consecutiveLosses) &&
       consecutiveLosses >= 0
-        ? 1400 + Math.min(consecutiveLosses, 4) * 500
+        ? getLossBonus(gameDataSnapshot, consecutiveLosses)
         : null,
     utility: utilityKnown ? utility : null,
   };

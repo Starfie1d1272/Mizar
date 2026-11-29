@@ -16,7 +16,8 @@
     "typecheck": "tsc -p tsconfig.test.json --noEmit"
   },
   "dependencies": {
-    "@mizar/core": "workspace:*"
+    "@mizar/core": "workspace:*",
+    "@cs2-toolkit/game-data": "file:../../vendor/cs2-toolkit-game-data-0.1.0.tgz"
   },
   "devDependencies": {
     "@typescript/native": "catalog:"

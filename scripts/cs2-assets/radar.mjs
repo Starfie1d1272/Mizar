@@ -15,7 +15,7 @@ import {
 /** Maintainer-only reader; the Radar registry remains the sole supported-map list. */
 export async function supportedRadarMaps(root = REPOSITORY_ROOT) {
   const source = await readFile(
-    join(root, 'packages/radar/src/cs2-overview-calibrations.ts'),
+    join(root, 'packages/radar/src/default-map-geometry-provider.ts'),
     'utf8',
   );
   const body = /SUPPORTED_RADAR_MAP_KEYS\s*=\s*\[([^\]]+)\]/.exec(source)?.[1];
