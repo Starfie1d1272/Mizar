@@ -1,5 +1,5 @@
-import { verifyRadarAssets } from './radar.mjs';
 import { access, readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -161,10 +161,6 @@ export async function verifyCs2Assets({ rootDir = REPOSITORY_ROOT, generatedRoot
     );
   }
 
-  const radarManifest = join(dirname(publicRoot), 'radar-maps.json');
-  if (await fileExists(radarManifest)) {
-    for (const path of await verifyRadarAssets(dirname(publicRoot))) expectedPublicFiles.add(path);
-  }
   const broadcastManifestPath = join(dirname(publicRoot), 'broadcast-assets.json');
   let broadcastAssets = 0;
   if (await fileExists(broadcastManifestPath)) {
@@ -213,6 +209,91 @@ export async function verifyCs2Assets({ rootDir = REPOSITORY_ROOT, generatedRoot
       broadcastAssets += 1;
     }
   }
+  const radarSyncRoot = join(publicRoot, 'assets', 'cs2-radar');
+  const radarManifestPath = join(radarSyncRoot, 'manifest.json');
+  assert(
+    await fileExists(radarManifestPath),
+    'assets/cs2-radar/manifest.json 不存在；请运行 pnpm sync:radar-assets',
+  );
+  const radarManifest = await readJson(radarManifestPath);
+  assert(isRecord(radarManifest), 'assets/cs2-radar/manifest.json 必须是 JSON object');
+  assert(
+    radarManifest.schemaVersion === 1,
+    'assets/cs2-radar/manifest.json schemaVersion 必须为 1',
+  );
+  assert(radarManifest.profile === 'radar', 'assets/cs2-radar/manifest.json profile 必须为 radar');
+  assert(Array.isArray(radarManifest.maps), 'assets/cs2-radar/manifest.json.maps 必须是数组');
+  assert(Array.isArray(radarManifest.icons), 'assets/cs2-radar/manifest.json.icons 必须是数组');
+
+  const toolkitRequire = createRequire(join(rootDir, 'packages', 'hud-view', 'package.json'));
+  const toolkitManifestPath = toolkitRequire.resolve('@cs2-toolkit/assets/files/manifest.json');
+  const toolkitManifest = await readJson(toolkitManifestPath);
+  const { RADAR_CORE_ICON_IDS } = toolkitRequire('@cs2-toolkit/assets');
+  assert(
+    radarManifest.buildId === toolkitManifest.buildId,
+    `assets/cs2-radar/manifest.json buildId (${radarManifest.buildId}) 与锁定 @cs2-toolkit/assets (${toolkitManifest.buildId}) 不一致；请运行 pnpm sync:radar-assets`,
+  );
+
+  const toolkitMapsByKey = new Map(
+    toolkitManifest.maps.map((entry) => [`${entry.id}:${entry.floor}`, entry]),
+  );
+  assert(
+    toolkitMapsByKey.size === 13 && radarManifest.maps.length === 13,
+    `assets/cs2-radar/manifest.json maps 必须包含全部 13 个地图图层（实际 ${radarManifest.maps.length}）；请运行 pnpm sync:radar-assets`,
+  );
+  const seenMapKeys = new Set();
+  for (const entry of radarManifest.maps) {
+    const key = `${entry.id}:${entry.floor}`;
+    assert(!seenMapKeys.has(key), `雷达地图资源重复声明: ${key}`);
+    seenMapKeys.add(key);
+    const expected = toolkitMapsByKey.get(key);
+    assert(expected !== undefined, `未知的雷达地图资源: ${key}`);
+    assert(
+      entry.filePath === expected.filePath && entry.outputSha256 === expected.outputSha256,
+      `雷达地图资源与锁定包不一致: ${entry.filePath}`,
+    );
+    const rel = `assets/cs2-radar/${entry.filePath}`;
+    expectedPublicFiles.add(rel);
+    const full = join(publicRoot, rel);
+    assert(await fileExists(full), `雷达地图文件不存在: ${full}`);
+    assert((await sha256File(full)) === entry.outputSha256, `雷达地图 hash 不一致: ${rel}`);
+  }
+
+  const toolkitIconsById = new Map(toolkitManifest.icons.map((entry) => [entry.id, entry]));
+  assert(
+    RADAR_CORE_ICON_IDS.length === 7 && radarManifest.icons.length === 7,
+    `assets/cs2-radar/manifest.json icons 必须包含全部 7 个核心图标（实际 ${radarManifest.icons.length}）；请运行 pnpm sync:radar-assets`,
+  );
+  const seenIconIds = new Set();
+  for (const entry of radarManifest.icons) {
+    assert(!seenIconIds.has(entry.id), `雷达图标资源重复声明: ${entry.id}`);
+    seenIconIds.add(entry.id);
+    const expected = toolkitIconsById.get(entry.id);
+    assert(expected !== undefined, `未知的雷达图标资源: ${entry.id}`);
+    assert(
+      entry.filePath === expected.filePath && entry.outputSha256 === expected.outputSha256,
+      `雷达图标资源与锁定包不一致: ${entry.filePath}`,
+    );
+    const rel = `assets/cs2-radar/${entry.filePath}`;
+    expectedPublicFiles.add(rel);
+    const full = join(publicRoot, rel);
+    assert(await fileExists(full), `雷达图标文件不存在: ${full}`);
+    assert((await sha256File(full)) === entry.outputSha256, `雷达图标 hash 不一致: ${rel}`);
+  }
+  for (const requiredIconId of RADAR_CORE_ICON_IDS) {
+    assert(
+      seenIconIds.has(requiredIconId),
+      `assets/cs2-radar/manifest.json 缺少核心图标 ${requiredIconId}；请运行 pnpm sync:radar-assets`,
+    );
+  }
+
+  expectedPublicFiles.add('assets/cs2-radar/manifest.json');
+  expectedPublicFiles.add('assets/cs2-radar/ASSETS-NOTICE.md');
+  assert(
+    await fileExists(join(radarSyncRoot, 'ASSETS-NOTICE.md')),
+    'assets/cs2-radar/ASSETS-NOTICE.md 不存在；请运行 pnpm sync:radar-assets',
+  );
+
   const publicFiles = await listFiles(publicRoot);
   for (const file of publicFiles) {
     const relativeFile = relative(publicRoot, file).replaceAll('\\', '/');

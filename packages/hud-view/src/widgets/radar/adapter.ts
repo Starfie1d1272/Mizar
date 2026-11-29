@@ -1,38 +1,57 @@
+import { getMap, resolveSnapshot, type MapLayer } from '@cs2-toolkit/game-data';
+import { createRadarMapInfo, type RadarViewFrame } from '@cs2-toolkit/radar';
 import type { RadarSnapshot } from '@mizar/protocol/radar';
-import type { RadarViewFrame } from '@mizar-hud/radar-view';
 import {
   defaultMapGeometryProvider,
   projectWorldPosition,
   projectWorldDirection,
   projectWorldRadius,
   selectActiveRadarLayer,
+  type RadarLayer,
 } from '@mizar/radar';
 import { resolveCs2ItemByGsiName } from '@mizar/cs2-assets';
 import { observerHotkeyLabel } from '../../observer-hotkey.js';
 
-function resolveRadarGeometry(snapshot: RadarSnapshot | null) {
+const REALTIME_GAME_DATA_SNAPSHOT = resolveSnapshot({
+  mode: 'realtime',
+  allowRealtimeFallback: true,
+}).snapshot;
+
+function toToolkitLayer(layer: RadarLayer): MapLayer {
+  return layer === 'upper' ? 'default' : layer;
+}
+
+function resolveRadarGeometryAndMap(snapshot: RadarSnapshot | null) {
   if (
     !snapshot ||
     snapshot.payload.telemetryFreshness !== 'fresh' ||
     snapshot.payload.identityState === 'mismatch'
-  )
+  ) {
     return null;
-  return defaultMapGeometryProvider.resolve(snapshot.payload.mapName);
+  }
+  const geometry = defaultMapGeometryProvider.resolve(snapshot.payload.mapName);
+  if (!geometry || !REALTIME_GAME_DATA_SNAPSHOT) return null;
+  const mapDef = getMap(REALTIME_GAME_DATA_SNAPSHOT, geometry.mapKey);
+  if (!mapDef) return null;
+  return { geometry, mapDef };
 }
 
 /** Check availability without projecting every player and utility position. */
 export function hasRadarViewFrame(snapshot: RadarSnapshot | null): boolean {
-  return resolveRadarGeometry(snapshot) !== null;
+  return resolveRadarGeometryAndMap(snapshot) !== null;
 }
 
 /** Local protocol and world calibration stay in Mizar's adapter. */
 export function toRadarViewFrame(snapshot: RadarSnapshot | null): RadarViewFrame | null {
-  const geometry = resolveRadarGeometry(snapshot);
-  if (!snapshot || !geometry) return null;
+  const resolved = resolveRadarGeometryAndMap(snapshot);
+  if (!snapshot || !resolved) return null;
+  const { geometry, mapDef } = resolved;
   const unitRadius = projectWorldRadius(1, geometry)!;
   const project = (position: { x: number; y: number; z: number } | null) => {
     const point = projectWorldPosition(position, geometry);
-    return point && position ? { ...point, z: position.z * unitRadius } : null;
+    return point && position
+      ? { x: point.x, y: point.y, layer: toToolkitLayer(point.layer), z: position.z * unitRadius }
+      : null;
   };
   const { cursor: c, payload: p } = snapshot;
   return {
@@ -44,10 +63,11 @@ export function toRadarViewFrame(snapshot: RadarSnapshot | null): RadarViewFrame
     ]),
     sequence: snapshot.channelSeq,
     sampleSequence: c.programReceiveSequence,
-    mapName: geometry.mapKey,
+    mapId: geometry.mapKey,
     calibrationRevision: geometry.calibrationRevision,
-    layers: geometry.layerRule.kind === 'single' ? ['single'] : ['upper', 'lower'],
-    activeLayer: selectActiveRadarLayer(p, geometry),
+    mapInfo: createRadarMapInfo(mapDef),
+    layers: geometry.layerRule.kind === 'single' ? ['single'] : ['default', 'lower'],
+    activeLayer: toToolkitLayer(selectActiveRadarLayer(p, geometry)),
     payload: {
       observedPlayerSourceId: p.observedPlayerSourceId,
       retainEffectAnchors: true,

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { RadarViewSource } from '@mizar-hud/radar-view';
+import type { RadarViewSource } from '@cs2-toolkit/radar';
 import type { LocalChannelClient } from './index';
 import { toRadarViewFrame } from '@mizar/hud-view';
 

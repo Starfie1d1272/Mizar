@@ -26,7 +26,6 @@ const BOUNDARY_RULE_IDS = Object.freeze({
   'telemetry-cstv': 'ARCH_TELEMETRY_CSTV_BOUNDARY',
   web: 'ARCH_WEB_BOUNDARY',
   rivalhub: 'ARCH_RIVALHUB_BOUNDARY',
-  'radar-view': 'ARCH_RADAR_VIEW_BOUNDARY',
 });
 
 const CONTRACT_WORKSPACE_ROOTS = ['apps', 'packages'];
