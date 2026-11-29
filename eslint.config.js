@@ -14,12 +14,7 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...recommendedTypeScriptConfigs,
   {
-    files: [
-      'apps/web/**/*.{ts,tsx}',
-      'packages/radar-view/src/**/*.{ts,tsx}',
-      'packages/hud-view/src/**/*.{ts,tsx}',
-      'packages/radar-view/examples/**/*.{ts,tsx}',
-    ],
+    files: ['apps/web/**/*.{ts,tsx}', 'packages/hud-view/src/**/*.{ts,tsx}'],
     plugins: {
       'react-hooks': reactHooks,
     },

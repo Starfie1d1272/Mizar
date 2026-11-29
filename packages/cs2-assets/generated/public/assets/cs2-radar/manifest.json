@@ -1,0 +1,330 @@
+{
+  "schemaVersion": 1,
+  "profile": "radar",
+  "buildId": "26879581",
+  "sourceTier": "valve-extracted",
+  "rightsHolder": "Valve Corporation and applicable licensors",
+  "coveredByToolkitCodeLicense": false,
+  "maps": [
+    {
+      "buildId": "26879581",
+      "kind": "radar",
+      "id": "de_ancient",
+      "role": "main",
+      "floor": "default",
+      "width": 1024,
+      "height": 1024,
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/overheadmaps/de_ancient_radar_psd.vtex_c",
+        "sha256": "944dcf2cbbc7afb6bb3051a8e257ce8cb30552769b017a48fb2dd8603ca1d13f"
+      },
+      "filePath": "maps/de_ancient/default.9d0bf62fa557.png",
+      "outputSha256": "9d0bf62fa557ab13a0b474b21c13a37d16d9b478b24bff2efb1c0adcef242b36",
+      "geometricTransform": "none",
+      "calibrationSha256": "98bf7cba932f2923c5ba3874c3e3abeb5e10679c5db40199fb1595f2e30ac004"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "radar",
+      "id": "de_anubis",
+      "role": "main",
+      "floor": "default",
+      "width": 1024,
+      "height": 1024,
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/overheadmaps/de_anubis_radar_psd.vtex_c",
+        "sha256": "737a5548303d284080a3eb43ae5142e49c171373ea64c4eec0ef2bf3f06e3798"
+      },
+      "filePath": "maps/de_anubis/default.819b6fe5576d.png",
+      "outputSha256": "819b6fe5576dbc05910ab2c41cbd08a96bf33a57c792e50b0efea254fec156ba",
+      "geometricTransform": "none",
+      "calibrationSha256": "eae358e9246a757ee22a2fee53e7bfef4e4b1ca300753d653b53cb91b6bbe6de"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "radar",
+      "id": "de_cache",
+      "role": "main",
+      "floor": "default",
+      "width": 1024,
+      "height": 1024,
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/overheadmaps/de_cache_radar_psd.vtex_c",
+        "sha256": "d4e20d83760e4e3c5e9b46f674b39c4416cb81f006cb4ebe0efe09e3c1f7b850"
+      },
+      "filePath": "maps/de_cache/default.1756373cdda4.png",
+      "outputSha256": "1756373cdda4cfcfcf31870116d03b18594eb2b85a6eacb84adecf8537db8802",
+      "geometricTransform": "none",
+      "calibrationSha256": "dfaef1f28e7f91c63bfcc6707db9ffee76379fe25431c6a63634ad998d5f395b"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "radar",
+      "id": "de_dust2",
+      "role": "main",
+      "floor": "default",
+      "width": 1024,
+      "height": 1024,
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/overheadmaps/de_dust2_radar_psd.vtex_c",
+        "sha256": "86c0669d0081aa5ba44954dcbde5e414dc33d2555ffebb6f538458343695e9fc"
+      },
+      "filePath": "maps/de_dust2/default.50f6ff350c3d.png",
+      "outputSha256": "50f6ff350c3deb778121c47247e7102893fe72c81b7faed2994ff2644b0ee92c",
+      "geometricTransform": "none",
+      "calibrationSha256": "7df68d99c0f5ea8cb1320a60f765db0a5d7e2a050f2df79dc339991a5b1679d9"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "radar",
+      "id": "de_inferno",
+      "role": "main",
+      "floor": "default",
+      "width": 1024,
+      "height": 1024,
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/overheadmaps/de_inferno_radar_psd.vtex_c",
+        "sha256": "08c7e7062434f8bfed07b58b30bdbb200e2fb9dae6b95b655296079789b6da12"
+      },
+      "filePath": "maps/de_inferno/default.2a2a45906fe3.png",
+      "outputSha256": "2a2a45906fe31deb0d06738f1ca20b5cd92c45f5679eef6615b675fdccd6db52",
+      "geometricTransform": "none",
+      "calibrationSha256": "08379a8388a914ca0fae18a2524550d8d72ff0fd88a14f5481571344098759b8"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "radar",
+      "id": "de_mirage",
+      "role": "main",
+      "floor": "default",
+      "width": 1024,
+      "height": 1024,
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/overheadmaps/de_mirage_radar_psd.vtex_c",
+        "sha256": "00171ef3ee89d12038db8341c05c3adcba1d78e9d86371b7586bca921547d6a4"
+      },
+      "filePath": "maps/de_mirage/default.ea062c0cc337.png",
+      "outputSha256": "ea062c0cc3371db74016e6461c50734522563c7d30b9585e93192b80cb28ed12",
+      "geometricTransform": "none",
+      "calibrationSha256": "81c9d817174d25217fd0019e647dbc8cbe13c724ba85e234ec7f22831f4da464"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "radar",
+      "id": "de_nuke",
+      "role": "main",
+      "floor": "default",
+      "width": 1024,
+      "height": 1024,
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/overheadmaps/de_nuke_radar_psd.vtex_c",
+        "sha256": "2f91d959876d7f297e790f50f14b6a566fcefef3348fe80c05a132da6f935441"
+      },
+      "filePath": "maps/de_nuke/default.f6ca03bbb356.png",
+      "outputSha256": "f6ca03bbb356806d1c70c9fd6959d6ea4d5c3f212d77619f8d926c201f539b93",
+      "geometricTransform": "none",
+      "calibrationSha256": "114a54837f1aa2fd5d2b6f12d6f8776bb6cde7efab6c3ad4527ed9970d4db8bf"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "radar",
+      "id": "de_nuke",
+      "role": "main",
+      "floor": "lower",
+      "width": 1024,
+      "height": 1024,
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/overheadmaps/de_nuke_lower_radar_psd.vtex_c",
+        "sha256": "f639b4581b4aee2ea5c48a9bb29ca4d824c6ab0998cc66692d4652f945c79a7f"
+      },
+      "filePath": "maps/de_nuke/lower.8d3411bd549d.png",
+      "outputSha256": "8d3411bd549d07f3e1fbd64a6a6eb75fa4639312d8a41f0f4c6e4b675535c901",
+      "geometricTransform": "none",
+      "calibrationSha256": "114a54837f1aa2fd5d2b6f12d6f8776bb6cde7efab6c3ad4527ed9970d4db8bf"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "radar",
+      "id": "de_overpass",
+      "role": "main",
+      "floor": "default",
+      "width": 1024,
+      "height": 1024,
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/overheadmaps/de_overpass_radar_psd.vtex_c",
+        "sha256": "9f7966f0432976a767b453af821bf8f8b27931d5cfffe87e23e4f892adf2807f"
+      },
+      "filePath": "maps/de_overpass/default.b2f94ed92a71.png",
+      "outputSha256": "b2f94ed92a713b5d61b4462ce7139e3253a3bfbbefea4ecbfdb4447a9160defc",
+      "geometricTransform": "none",
+      "calibrationSha256": "e15400e37bc89b24f4b6586601a848f059c1effa7de253f5b69203e518a01725"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "radar",
+      "id": "de_train",
+      "role": "main",
+      "floor": "default",
+      "width": 1024,
+      "height": 1024,
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/overheadmaps/de_train_radar_psd.vtex_c",
+        "sha256": "48fbd90340b1044cb87e24a9ea7176f505f9e3008723adf786f9ab07af4979e6"
+      },
+      "filePath": "maps/de_train/default.7d4e69ebbc5c.png",
+      "outputSha256": "7d4e69ebbc5c4ece9b709e33f66748f69bc070ee3ec9d009c360ce0bf08ae4a4",
+      "geometricTransform": "none",
+      "calibrationSha256": "6bb602efc8a29a8489332755c1d053401d30ebdba1844ff849ceae2dcdfb4fa9"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "radar",
+      "id": "de_train",
+      "role": "main",
+      "floor": "lower",
+      "width": 1024,
+      "height": 1024,
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/overheadmaps/de_train_lower_radar_psd.vtex_c",
+        "sha256": "1645976737a4e1f918706640e60403fe694655eead0e5789bb8e402bc4cdc7e1"
+      },
+      "filePath": "maps/de_train/lower.6d44de977cd1.png",
+      "outputSha256": "6d44de977cd118fdfefc12990cb90e863d98b2d908af589a4e35bc656d579e6e",
+      "geometricTransform": "none",
+      "calibrationSha256": "6bb602efc8a29a8489332755c1d053401d30ebdba1844ff849ceae2dcdfb4fa9"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "radar",
+      "id": "de_vertigo",
+      "role": "main",
+      "floor": "default",
+      "width": 1024,
+      "height": 1024,
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/overheadmaps/de_vertigo_radar_psd.vtex_c",
+        "sha256": "fe1a2e5ceb0c251ee4525a541166de77c9ed733d678e979529c6465274ac8352"
+      },
+      "filePath": "maps/de_vertigo/default.ad9617e1c984.png",
+      "outputSha256": "ad9617e1c98491fbbbef15c5c7a46f66926923f69d6732a9fc9bad23077a302a",
+      "geometricTransform": "none",
+      "calibrationSha256": "1026a148bb52764a1aef602014d1f91d6b678c9baf188ab240fd10e003c85269"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "radar",
+      "id": "de_vertigo",
+      "role": "main",
+      "floor": "lower",
+      "width": 1024,
+      "height": 1024,
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/overheadmaps/de_vertigo_lower_radar_psd.vtex_c",
+        "sha256": "8624b80f3adcff621082b279e34e1fb289cff16c02f020f8ac75ecae82839f0f"
+      },
+      "filePath": "maps/de_vertigo/lower.2b6a90f19d30.png",
+      "outputSha256": "2b6a90f19d3009bd9f97457f99f7d17cde70d2a4793b5db56bff97586c2eadbb",
+      "geometricTransform": "none",
+      "calibrationSha256": "1026a148bb52764a1aef602014d1f91d6b678c9baf188ab240fd10e003c85269"
+    }
+  ],
+  "icons": [
+    {
+      "buildId": "26879581",
+      "kind": "icons",
+      "id": "weapon_c4",
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/icons/equipment/c4.vsvg_c",
+        "sha256": "ce8fe3c560df8298ccffdb9ed83dfcd220c93c72102db0171a6ce50822ced612"
+      },
+      "filePath": "icons/weapon_c4.4ccfa5c0b98f.svg",
+      "outputSha256": "4ccfa5c0b98f54e3815f92779814d5ef3ddb6f01d2f3ccebd049372efb2ee310"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "icons",
+      "id": "weapon_decoy",
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/icons/equipment/decoy.vsvg_c",
+        "sha256": "ed5bfa7f8c02f523a59a8b518157444a0c47d0a08030870771e01b0c76862af4"
+      },
+      "filePath": "icons/weapon_decoy.2d49015e12f7.svg",
+      "outputSha256": "2d49015e12f7ad1217d89509fedd5801e0103c646a22d144509004147a3b67b0"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "icons",
+      "id": "weapon_flashbang",
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/icons/equipment/flashbang.vsvg_c",
+        "sha256": "281338914525cac334de061068aa32d657d8b33ceaf5a46d6499ca5d5026a9b0"
+      },
+      "filePath": "icons/weapon_flashbang.bccb65a3452c.svg",
+      "outputSha256": "bccb65a3452c6695a342654566510e6f20352d4449740ad477c2a4eeea3d3645"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "icons",
+      "id": "weapon_hegrenade",
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/icons/equipment/hegrenade.vsvg_c",
+        "sha256": "c848cd3d1f17164c937130df9d8bcc7563b86a518c1e90a0a9a58e2c2dc7047d"
+      },
+      "filePath": "icons/weapon_hegrenade.8c33330ea8db.svg",
+      "outputSha256": "8c33330ea8db7626d62fd6cd60139e2242be9e4b5adde54a5d43a967c462e479"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "icons",
+      "id": "weapon_incgrenade",
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/icons/equipment/incgrenade.vsvg_c",
+        "sha256": "be7db737e93ebbf395e22ea8eac6afdd0054fe8811818a4b2223f7c94e943eb3"
+      },
+      "filePath": "icons/weapon_incgrenade.7c87dec72d1c.svg",
+      "outputSha256": "7c87dec72d1c0c622ba248fa88a6cd75f91671086a995e6a72201c9404a205d2"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "icons",
+      "id": "weapon_molotov",
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/icons/equipment/molotov.vsvg_c",
+        "sha256": "e44489f3b4962305c38ffd8e61f39b47e1a33ddb5dfe8b75898fa5ec03585b37"
+      },
+      "filePath": "icons/weapon_molotov.bb4b5a04eefa.svg",
+      "outputSha256": "bb4b5a04eefa1f4cbe7312969a09d2dc70dd2c2cc02b9938fa8e48c0ea4a2a4d"
+    },
+    {
+      "buildId": "26879581",
+      "kind": "icons",
+      "id": "weapon_smokegrenade",
+      "source": {
+        "vpkPath": "game/csgo/pak01_dir.vpk",
+        "path": "panorama/images/icons/equipment/smokegrenade.vsvg_c",
+        "sha256": "d0a6dbb47ed1017725a16ea4b7f280f58d3451c4514267670b119bba7717ccb4"
+      },
+      "filePath": "icons/weapon_smokegrenade.fdf505befaa9.svg",
+      "outputSha256": "fdf505befaa9d3dbf04d27204088b93e5941ba62ed8744e9675c907aa69056f9"
+    }
+  ]
+}

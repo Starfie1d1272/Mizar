@@ -16,7 +16,7 @@ import { SeriesOverview } from './widgets/match-header/SeriesOverview.js';
 import { RoundHistory, SeriesStrip, TopScoreBar } from './widgets/match-header/index.js';
 import { FocusedPlayer } from './widgets/focused-player/FocusedPlayer.js';
 import type { RadarSnapshot } from '@mizar/protocol/radar';
-import type { RadarViewSource } from '@mizar-hud/radar-view';
+import type { RadarViewSource } from '@cs2-toolkit/radar';
 import { RadarWidget } from './widgets/radar/Radar.js';
 import { PlayerRail } from './widgets/player-rails/index.js';
 

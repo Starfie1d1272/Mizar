@@ -20,10 +20,10 @@ import type { ContextEnvelope } from '@mizar/core/match-context';
 import type { MatchDocumentV1 } from '@mizar/protocol/context';
 import type { OperatorPayload } from '@mizar/protocol/operator';
 import type { ProgramPayload, ProgramSnapshot } from '@mizar/protocol/program';
-import { getRadarArtwork } from '@mizar-hud/radar-view';
+import { getMap, resolveSnapshot } from '@cs2-toolkit/game-data';
 import { useBpSession } from '../bp/client';
 import { useLocalChannelClient } from '../realtime';
-import { Radar } from '@mizar/hud-view';
+import { Radar, useRadarAssetProvider } from '@mizar/hud-view';
 import { hasRadarViewFrame } from '@mizar/hud-view';
 import {
   desktopInvoke,
@@ -363,11 +363,20 @@ function WorkspaceLeftContent() {
       ? payload?.seriesProgress?.maps.find((map) => map.status === 'pending')
       : payload?.seriesProgress?.maps.find((map) => map.status === 'current')) ??
     payload?.seriesProgress?.maps.find((map) => map.status === 'pending');
+  const radarAssetProvider = useRadarAssetProvider();
   const map =
     guidance?.phase === 'map_end'
       ? plannedMap?.mapName
       : (payload?.runtime.mapName ?? plannedMap?.mapName);
-  const artwork = map ? getRadarArtwork(map)?.artwork.overview : null;
+  const gameDataSnapshot = resolveSnapshot({
+    mode: 'realtime',
+    allowRealtimeFallback: true,
+  }).snapshot;
+  const mapDef = map && gameDataSnapshot ? getMap(gameDataSnapshot, map) : null;
+  const artwork =
+    mapDef && radarAssetProvider
+      ? (radarAssetProvider.getMapAsset(mapDef.id, 'default')?.url ?? null)
+      : null;
   const interrupted =
     guidance?.phase !== 'map_end' &&
     guidance?.phase !== 'match_end' &&

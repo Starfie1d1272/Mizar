@@ -12,8 +12,10 @@
   },
   "dependencies": {
     "@fontsource/inter": "catalog:",
+    "@cs2-toolkit/assets": "file:../../vendor/cs2-toolkit-assets-0.1.0.tgz",
+    "@cs2-toolkit/game-data": "0.1.1",
+    "@cs2-toolkit/radar": "file:../../vendor/cs2-toolkit-radar-0.1.0.tgz",
     "@mizar/broadcast-config": "workspace:*",
-    "@mizar-hud/radar-view": "workspace:*",
     "@mizar/core": "workspace:*",
     "@mizar/cs2-assets": "workspace:*",
     "@mizar/design-tokens": "workspace:*",

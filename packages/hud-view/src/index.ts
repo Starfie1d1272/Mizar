@@ -24,7 +24,7 @@ export {
 } from './hud-renderer-registry.js';
 export { hasAcceptedProgramSnapshot, presentationBoundaryKey } from './presentation-boundary.js';
 export { observerHotkeyLabel } from './observer-hotkey.js';
-export { Radar, type RadarProps } from './widgets/radar/Radar.js';
+export { Radar, useRadarAssetProvider, type RadarProps } from './widgets/radar/Radar.js';
 export { hasRadarViewFrame, toRadarViewFrame } from './widgets/radar/adapter.js';
 export { buildMatchHeaderPresentation } from './widgets/match-header/presentation.js';
 export { TopScoreBar } from './widgets/match-header/TopScoreBar.js';

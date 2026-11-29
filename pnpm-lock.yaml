@@ -439,12 +439,18 @@ importers:
 
   apps/web:
     dependencies:
+      '@cs2-toolkit/assets':
+        specifier: file:../../vendor/cs2-toolkit-assets-0.1.0.tgz
+        version: file:vendor/cs2-toolkit-assets-0.1.0.tgz
+      '@cs2-toolkit/game-data':
+        specifier: 0.1.1
+        version: 0.1.1
+      '@cs2-toolkit/radar':
+        specifier: file:../../vendor/cs2-toolkit-radar-0.1.0.tgz
+        version: file:vendor/cs2-toolkit-radar-0.1.0.tgz(react@19.3.0)
       '@fontsource/inter':
         specifier: 'catalog:'
         version: 5.3.0
-      '@mizar-hud/radar-view':
-        specifier: workspace:*
-        version: link:../../packages/radar-view
       '@mizar/broadcast-config':
         specifier: workspace:*
         version: link:../../packages/broadcast-config
@@ -579,9 +585,15 @@ importers:
 
   packages/hud-view:
     dependencies:
-      '@mizar-hud/radar-view':
-        specifier: workspace:*
-        version: link:../radar-view
+      '@cs2-toolkit/assets':
+        specifier: file:../../vendor/cs2-toolkit-assets-0.1.0.tgz
+        version: file:vendor/cs2-toolkit-assets-0.1.0.tgz
+      '@cs2-toolkit/game-data':
+        specifier: 0.1.1
+        version: 0.1.1
+      '@cs2-toolkit/radar':
+        specifier: file:../../vendor/cs2-toolkit-radar-0.1.0.tgz
+        version: file:vendor/cs2-toolkit-radar-0.1.0.tgz(react@19.3.0)
       '@mizar/broadcast-config':
         specifier: workspace:*
         version: link:../broadcast-config
@@ -630,28 +642,6 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
-
-  packages/radar-view:
-    dependencies:
-      react:
-        specifier: ^19.0.0
-        version: 19.3.0
-    devDependencies:
-      '@mizar/cs2-assets':
-        specifier: workspace:*
-        version: link:../cs2-assets
-      '@mizar/radar':
-        specifier: workspace:*
-        version: link:../radar
-      '@types/react':
-        specifier: 'catalog:'
-        version: 19.3.0
-      '@typescript/native':
-        specifier: 'catalog:'
-        version: typescript@7.0.2
-      prettier:
-        specifier: 'catalog:'
-        version: 3.9.9
 
   packages/replay:
     devDependencies:
@@ -909,9 +899,25 @@ packages:
   '@cloudflare/workers-types@5.20261106.1':
     resolution: {integrity: sha512-uQtZyYehF0hwImaFi0/z/BWeTC/DMKpEo+nCySs5WZwoMhnIqLnN3sVjS7GCBc222EWf+F6khsHPWIvPEaP6JA==}
 
+  '@cs2-toolkit/assets@file:vendor/cs2-toolkit-assets-0.1.0.tgz':
+    resolution: {integrity: sha512-pzJCShtsEINND1NkdZ6L4Z1x8qch2KxrQr7J2CMIxNwXAwImYsfASlVKeV8+kX5l1TF00w+5R5CVcZzC20aMOg==, tarball: file:vendor/cs2-toolkit-assets-0.1.0.tgz}
+    version: 0.1.0
+    engines: {node: '>=24.0.0'}
+    hasBin: true
+
   '@cs2-toolkit/game-data@0.1.1':
     resolution: {integrity: sha512-zlTfpA3VWMLpkM+J3hG7EQAqBllkS3RC54VCkP4lGmg2jP/K7MqPKIsMfAeJv9wa1WpezOoAXMRNn8wrXezOhw==}
     engines: {node: '>=24.0.0'}
+
+  '@cs2-toolkit/radar@file:vendor/cs2-toolkit-radar-0.1.0.tgz':
+    resolution: {integrity: sha512-yEL1xkcefLNPIcQ2CSEk7SzT2flfMewE9p8j5ojt+Fkjkpl+1F7Y2EzhH5tBcfJ9ust1d2fo5wJbBGVLKyJ35Q==, tarball: file:vendor/cs2-toolkit-radar-0.1.0.tgz}
+    version: 0.1.0
+    engines: {node: '>=24.0.0'}
+    peerDependencies:
+      react: '>=18.0.0'
+    peerDependenciesMeta:
+      react:
+        optional: true
 
   '@cspotcode/source-map-support@0.8.1':
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
@@ -3850,7 +3856,17 @@ snapshots:
 
   '@cloudflare/workers-types@5.20261106.1': {}
 
+  '@cs2-toolkit/assets@file:vendor/cs2-toolkit-assets-0.1.0.tgz':
+    dependencies:
+      '@cs2-toolkit/game-data': 0.1.1
+
   '@cs2-toolkit/game-data@0.1.1': {}
+
+  '@cs2-toolkit/radar@file:vendor/cs2-toolkit-radar-0.1.0.tgz(react@19.3.0)':
+    dependencies:
+      '@cs2-toolkit/game-data': 0.1.1
+    optionalDependencies:
+      react: 19.3.0
 
   '@cspotcode/source-map-support@0.8.1':
     dependencies:

@@ -1,4 +1,3 @@
-import { verifyRadarAssets } from './radar.mjs';
 import { access, readFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -161,10 +160,6 @@ export async function verifyCs2Assets({ rootDir = REPOSITORY_ROOT, generatedRoot
     );
   }
 
-  const radarManifest = join(dirname(publicRoot), 'radar-maps.json');
-  if (await fileExists(radarManifest)) {
-    for (const path of await verifyRadarAssets(dirname(publicRoot))) expectedPublicFiles.add(path);
-  }
   const broadcastManifestPath = join(dirname(publicRoot), 'broadcast-assets.json');
   let broadcastAssets = 0;
   if (await fileExists(broadcastManifestPath)) {
@@ -217,6 +212,7 @@ export async function verifyCs2Assets({ rootDir = REPOSITORY_ROOT, generatedRoot
   for (const file of publicFiles) {
     const relativeFile = relative(publicRoot, file).replaceAll('\\', '/');
     if (relativeFile === '.gitkeep') continue;
+    if (relativeFile.startsWith('assets/cs2-radar/')) continue;
     if (relativeFile === 'assets/cs2/manifest.json') {
       assert(
         (await readFile(file, 'utf8')) === `${JSON.stringify(manifest, null, 2)}\n`,
