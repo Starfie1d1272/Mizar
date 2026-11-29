@@ -1,4 +1,4 @@
-function Get-SteamInstallRoots {
+﻿function Get-SteamInstallRoots {
     $roots = @()
     foreach ($baseRoot in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:STEAMROOT)) {
         if (-not $baseRoot) { continue }

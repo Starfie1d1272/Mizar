@@ -1,4 +1,4 @@
-# Export only bounded error codes; raw PowerShell errors never cross desktop IPC.
+﻿# Export only bounded error codes; raw PowerShell errors never cross desktop IPC.
 function Write-Cs2OperationFailure {
     param([System.Management.Automation.ErrorRecord]$Failure, [string]$Stage)
     [Console]::Error.WriteLine(($Failure | Format-List * -Force | Out-String))

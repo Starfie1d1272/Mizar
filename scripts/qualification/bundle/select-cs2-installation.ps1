@@ -1,4 +1,4 @@
-param([Parameter(Mandatory = $true)][string]$Cs2Root, [switch]$Product)
+﻿param([Parameter(Mandatory = $true)][string]$Cs2Root, [switch]$Product)
 . (Join-Path $PSScriptRoot 'common.ps1')
 trap { Write-Cs2OperationFailure -Failure $_ -Stage 'selection'; exit 1 }
 . (Join-Path $PSScriptRoot 'gsi-discovery.ps1')
