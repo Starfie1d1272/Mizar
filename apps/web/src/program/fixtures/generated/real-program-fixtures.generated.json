@@ -16,7 +16,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 2,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -2295,7 +2295,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 2,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -4720,7 +4720,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 2,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -6805,7 +6805,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 3,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -9072,7 +9072,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 14,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -11308,7 +11308,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 16,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -13543,7 +13543,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 3,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -15829,7 +15829,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 24,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -18061,7 +18061,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 3,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -20202,7 +20202,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 23,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -22479,7 +22479,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 2,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -24906,7 +24906,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 2,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -27277,7 +27277,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 2,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -29906,7 +29906,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 2,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -32201,7 +32201,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 4,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -34496,7 +34496,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 36,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -36935,7 +36935,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 2,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -39410,7 +39410,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 4,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -41885,7 +41885,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 3,
         "cursor": {
           "producerInstanceId": "real-program-replay",

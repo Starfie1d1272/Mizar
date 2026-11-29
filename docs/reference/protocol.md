@@ -98,7 +98,7 @@ LAN 仅开放 `program/radar/program-cue`，协议发现也只列可访问通道
 
 `GET /local/v1/live-snapshot` 返回当前公开状态，`?radar=1` 请求公共雷达；无有效匹配上下文返回 503。只复制允许字段，不返回整个运行状态、原始输入或辅助数据。
 
-雷达须与 Program 属于同一生产实例、会话、来源代际、地图执行和接收序号，否则 `radar=null`，其余有效状态仍可用。坐标已经校准，消费者仅缩放与平滑；未知位置为空，不钳边界或沿用旧帧。C4 异步计算等待时保留完整快照及原游标，完成重投影最新状态，不拼接新游标与旧估算。
+雷达须与 Program 属于同一生产实例、会话、来源代际、地图执行和接收序号，否则 `radar=null`，其余有效状态仍可用。坐标已经校准，消费者仅缩放与平滑；未知位置为空，不钳边界或沿用旧帧。C4 伤害预览随 GSI `health_c4_preview` 同步投影，不保留旧估算拼接新游标。
 
 本机 Program 的 `allChat` 仅含受管游戏明确的 `[ALL]` 公共聊天，最多三条，按过期时间自行隐藏。它不进入网站 LIVE、可靠事件或 Lookahead；不读取 TEAM、私聊、积压或时间未知的记录，连续性/加载边界清空。浏览器按文本节点展示。
 
@@ -367,7 +367,7 @@ Host 私有 `POST /operator/runtime/camera-session` 通过 `host-start/begin/pul
 
 ## Program 统计与装备事实
 
-Program schema 9 的 `statistics/equipment/teamEconomy` 均来自同一领域计算。统计带来源、窗口、定义版本、回合覆盖及不可用原因；未知为空不当零。手持武器需新鲜存活选手唯一 active/reloading 证据，C4 按持有事实；队伍经济须完整当前五人字段才能求和。渲染层不重算身份、ADR 或经济。
+Program schema 10 的 `statistics/equipment/teamEconomy` 均来自同一领域计算。统计带来源、窗口、定义版本、回合覆盖及不可用原因；未知为空不当零。手持武器需新鲜存活选手唯一 active/reloading 证据，C4 按持有事实；队伍经济须完整当前五人字段才能求和。渲染层不重算身份、ADR 或经济。
 
 `mizar.program-presentation.v2` 的选手摘要沿用相同统计结构，`seriesWinner` 由 Core 判定；未知为空。来源语义和历史恢复见[遥测](telemetry.md)。
 

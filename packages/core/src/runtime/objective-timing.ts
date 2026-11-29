@@ -77,8 +77,9 @@ export function reduceObjectiveTiming(
       : null;
   const bomb = observation.coverage.bomb === 'present' ? observation.telemetry.bomb : undefined;
 
+  const roundOver = roundIsOver(observation);
   let explosionAnchor: RuntimeObjectiveTimingAnchor | null = null;
-  if (!roundIsOver(observation) && bomb !== undefined) {
+  if (bomb !== undefined) {
     switch (bomb.state ?? 'unknown') {
       case 'planted': {
         const countdown = finiteCountdown(bomb.countdownSeconds);
@@ -95,7 +96,7 @@ export function reduceObjectiveTiming(
       case 'defusing':
         // bomb.countdown is the defuse action countdown in this state. It
         // must never replace the persistent detonation anchor.
-        explosionAnchor = previousAnchor;
+        explosionAnchor = roundOver ? null : previousAnchor;
         break;
       default:
         explosionAnchor = null;
@@ -107,14 +108,16 @@ export function reduceObjectiveTiming(
     canRetainPreviousAnchor &&
     previous.sourceGeneration === sourceGeneration &&
     previous.mapEpoch === mapEpoch;
-  const state = !roundIsOver(observation) ? (bomb?.state ?? null) : null;
+  const rawState = bomb?.state ?? null;
+  const state = !roundOver || rawState === 'planted' ? rawState : null;
   const countdown = finiteCountdown(bomb?.countdownSeconds);
   const denominator = countdown !== undefined && countdown >= 0 ? countdown : null;
   let explosionDurationSeconds: number | null = null;
   let plantActionDurationSeconds: number | null = null;
   let defuseActionDurationSeconds: number | null = null;
-  const defuseActionSourcePlayerId = state === 'defusing' ? (bomb?.sourcePlayerId ?? null) : null;
-  if (state === 'defusing') {
+  const defuseActionSourcePlayerId =
+    !roundOver && state === 'defusing' ? (bomb?.sourcePlayerId ?? null) : null;
+  if (!roundOver && state === 'defusing') {
     // More than five seconds proves a ten-second action even on late join.
     // Otherwise only a witnessed start supplies a denominator; it does not
     // invent equipment evidence for a player whose kit field is absent.
@@ -145,7 +148,7 @@ export function reduceObjectiveTiming(
       defuseActionDurationSeconds = previous.defuseActionDurationSeconds;
   }
   if (contiguous) {
-    if (state === 'planting') {
+    if (!roundOver && state === 'planting') {
       plantActionDurationSeconds =
         previous.lastBombState === 'planting'
           ? previous.plantActionDurationSeconds
@@ -153,7 +156,7 @@ export function reduceObjectiveTiming(
             ? denominator
             : null;
     }
-    if (state === 'planted' || state === 'defusing') {
+    if (state === 'planted' || (!roundOver && state === 'defusing')) {
       explosionDurationSeconds = previous.explosionDurationSeconds;
       if (state === 'planted' && previous.lastBombState === 'planting')
         explosionDurationSeconds = denominator;

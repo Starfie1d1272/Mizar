@@ -69,8 +69,15 @@ export function projectBombDamage(input: ProgramProjectionInput): BombDamageProj
           reason: 'preview-unavailable',
         };
       }
-      const hpAfter = Math.min(health, preview);
-      const damage = Math.max(0, health - hpAfter);
+      if (preview > health) {
+        return {
+          sourcePlayerId: entry.sourcePlayerId,
+          status: 'unavailable',
+          reason: 'preview-invalid',
+        };
+      }
+      const hpAfter = preview;
+      const damage = health - hpAfter;
       return {
         sourcePlayerId: entry.sourcePlayerId,
         status: 'predicted',

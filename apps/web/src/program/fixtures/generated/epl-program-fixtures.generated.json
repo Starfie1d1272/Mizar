@@ -20,7 +20,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 589,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -2470,7 +2470,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 22,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -5221,7 +5221,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 7,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -8108,7 +8108,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 8,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -10625,7 +10625,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 52,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -13222,7 +13222,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 102,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -15859,7 +15859,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 872,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -18335,7 +18335,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 942,
         "cursor": {
           "producerInstanceId": "real-program-replay",
@@ -20725,7 +20725,7 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "channelSeq": 625,
         "cursor": {
           "producerInstanceId": "real-program-replay",

@@ -27,6 +27,10 @@ export { observerHotkeyLabel } from './observer-hotkey.js';
 export { Radar, type RadarProps } from './widgets/radar/Radar.js';
 export { hasRadarViewFrame, toRadarViewFrame } from './widgets/radar/adapter.js';
 export { buildMatchHeaderPresentation } from './widgets/match-header/presentation.js';
+export {
+  buildObjectiveCenterPresentation,
+  type ObjectiveCenterPresentation,
+} from './widgets/match-header/objective-presentation.js';
 export { TopScoreBar } from './widgets/match-header/TopScoreBar.js';
 export { BroadcastPause } from './widgets/broadcast-pause/BroadcastPause.js';
 export { PlayerRail } from './widgets/player-rails/PlayerRail.js';

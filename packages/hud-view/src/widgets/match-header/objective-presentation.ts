@@ -84,7 +84,10 @@ export function buildObjectiveCenterPresentation(
       (mode === 'defusing' && action?.kind === 'defuse')
         ? progress(action, true)
         : null,
-    danger: bomb?.explosion?.remainingSeconds != null && bomb.explosion.remainingSeconds <= 10,
+    danger:
+      (mode === 'planted' || mode === 'defusing') &&
+      bomb?.explosion?.remainingSeconds != null &&
+      bomb.explosion.remainingSeconds <= 10,
     hasKit: mode === 'defusing' && action?.kind === 'defuse' && action.hasDefuseKit === true,
     playerName:
       mode === 'defusing' && action?.kind === 'defuse' && players.length === 1
