@@ -20,8 +20,8 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
-        "channelSeq": 590,
+        "schemaVersion": 10,
+        "channelSeq": 589,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -31,12 +31,7 @@
           "mapEpoch": 1
         },
         "payload": {
-          "bombDamage": {
-            "status": "unavailable",
-            "reason": "inactive",
-            "model": null,
-            "players": []
-          },
+          "bombDamage": { "status": "unavailable", "reason": "inactive", "players": [] },
           "status": { "telemetry": "fresh", "context": "fresh", "identity": "matched" },
           "match": {
             "matchId": "hltv-2398745",
@@ -2268,7 +2263,7 @@
         "protocolVersion": 1,
         "channel": "radar",
         "schemaVersion": 2,
-        "channelSeq": 590,
+        "channelSeq": 589,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -2475,8 +2470,8 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
-        "channelSeq": 23,
+        "schemaVersion": 10,
+        "channelSeq": 22,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -2486,12 +2481,7 @@
           "mapEpoch": 1
         },
         "payload": {
-          "bombDamage": {
-            "status": "unavailable",
-            "reason": "inactive",
-            "model": null,
-            "players": []
-          },
+          "bombDamage": { "status": "unavailable", "reason": "inactive", "players": [] },
           "status": { "telemetry": "fresh", "context": "fresh", "identity": "matched" },
           "match": {
             "matchId": "hltv-2398745",
@@ -5028,7 +5018,7 @@
         "protocolVersion": 1,
         "channel": "radar",
         "schemaVersion": 2,
-        "channelSeq": 23,
+        "channelSeq": 22,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -5231,8 +5221,8 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
-        "channelSeq": 8,
+        "schemaVersion": 10,
+        "channelSeq": 7,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -5242,12 +5232,7 @@
           "mapEpoch": 1
         },
         "payload": {
-          "bombDamage": {
-            "status": "unavailable",
-            "reason": "inactive",
-            "model": null,
-            "players": []
-          },
+          "bombDamage": { "status": "unavailable", "reason": "inactive", "players": [] },
           "status": { "telemetry": "fresh", "context": "fresh", "identity": "matched" },
           "match": {
             "matchId": "hltv-2398745",
@@ -7928,7 +7913,7 @@
         "protocolVersion": 1,
         "channel": "radar",
         "schemaVersion": 2,
-        "channelSeq": 8,
+        "channelSeq": 7,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -8123,8 +8108,8 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
-        "channelSeq": 9,
+        "schemaVersion": 10,
+        "channelSeq": 8,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -8134,12 +8119,7 @@
           "mapEpoch": 1
         },
         "payload": {
-          "bombDamage": {
-            "status": "unavailable",
-            "reason": "inactive",
-            "model": null,
-            "players": []
-          },
+          "bombDamage": { "status": "unavailable", "reason": "inactive", "players": [] },
           "status": { "telemetry": "fresh", "context": "fresh", "identity": "matched" },
           "match": {
             "matchId": "hltv-2398745",
@@ -10454,7 +10434,7 @@
         "protocolVersion": 1,
         "channel": "radar",
         "schemaVersion": 2,
-        "channelSeq": 9,
+        "channelSeq": 8,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -10645,8 +10625,8 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
-        "channelSeq": 53,
+        "schemaVersion": 10,
+        "channelSeq": 52,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -10656,12 +10636,7 @@
           "mapEpoch": 1
         },
         "payload": {
-          "bombDamage": {
-            "status": "unavailable",
-            "reason": "inactive",
-            "model": null,
-            "players": []
-          },
+          "bombDamage": { "status": "unavailable", "reason": "inactive", "players": [] },
           "status": { "telemetry": "fresh", "context": "fresh", "identity": "matched" },
           "match": {
             "matchId": "hltv-2398745",
@@ -13029,7 +13004,7 @@
         "protocolVersion": 1,
         "channel": "radar",
         "schemaVersion": 2,
-        "channelSeq": 53,
+        "channelSeq": 52,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -13247,8 +13222,8 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
-        "channelSeq": 123,
+        "schemaVersion": 10,
+        "channelSeq": 102,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -13261,86 +13236,21 @@
           "bombDamage": {
             "status": "available",
             "reason": null,
-            "model": {
-              "packageVersion": "0.1.1",
-              "mapName": "de_inferno",
-              "modelRevision": "cs2-win64-2026-10-02-static-v2",
-              "resourceSha256": "15410b3e8b97588f78f98b5ae3fe294fa3a6c448d729e6b06fdf35b57ba9b6dc"
-            },
             "players": [
               {
                 "sourcePlayerId": "76561198013243326",
-                "status": "predicted",
-                "stance": "standing",
-                "damage": 0,
-                "hpAfter": 23,
-                "lethal": false,
-                "modelRevision": "cs2-win64-2026-10-02-static-v2",
-                "assumptions": [
-                  "standard-damage-rules",
-                  "snapshot-is-current-and-synchronized",
-                  "field-matches-current-map",
-                  "forward-matches-native-view",
-                  "player-position-is-pawn-absolute-origin",
-                  "upright-unscaled-standard-hull",
-                  "standing-height-72-crouched-height-54",
-                  "first-field-result-not-replaced-by-ground-resampling"
-                ],
-                "unknownInputs": [
-                  "native-runtime-validation",
-                  "native-sample-state",
-                  "ground-collision-state"
-                ]
+                "status": "unavailable",
+                "reason": "preview-unavailable"
               },
               {
                 "sourcePlayerId": "76561198050250233",
-                "status": "predicted",
-                "stance": "standing",
-                "damage": 164,
-                "hpAfter": 0,
-                "lethal": true,
-                "modelRevision": "cs2-win64-2026-10-02-static-v2",
-                "assumptions": [
-                  "standard-damage-rules",
-                  "snapshot-is-current-and-synchronized",
-                  "field-matches-current-map",
-                  "forward-matches-native-view",
-                  "forward-renormalized",
-                  "player-position-is-pawn-absolute-origin",
-                  "upright-unscaled-standard-hull",
-                  "standing-height-72-crouched-height-54",
-                  "first-field-result-not-replaced-by-ground-resampling"
-                ],
-                "unknownInputs": [
-                  "native-runtime-validation",
-                  "native-sample-state",
-                  "ground-collision-state"
-                ]
+                "status": "unavailable",
+                "reason": "preview-unavailable"
               },
               {
                 "sourcePlayerId": "76561198246607476",
-                "status": "predicted",
-                "stance": "standing",
-                "damage": 46,
-                "hpAfter": 0,
-                "lethal": true,
-                "modelRevision": "cs2-win64-2026-10-02-static-v2",
-                "assumptions": [
-                  "standard-damage-rules",
-                  "snapshot-is-current-and-synchronized",
-                  "field-matches-current-map",
-                  "forward-matches-native-view",
-                  "forward-renormalized",
-                  "player-position-is-pawn-absolute-origin",
-                  "upright-unscaled-standard-hull",
-                  "standing-height-72-crouched-height-54",
-                  "first-field-result-not-replaced-by-ground-resampling"
-                ],
-                "unknownInputs": [
-                  "native-runtime-validation",
-                  "native-sample-state",
-                  "ground-collision-state"
-                ]
+                "status": "unavailable",
+                "reason": "preview-unavailable"
               },
               {
                 "sourcePlayerId": "76561199063068840",
@@ -13349,27 +13259,8 @@
               },
               {
                 "sourcePlayerId": "76561199076189612",
-                "status": "predicted",
-                "stance": "standing",
-                "damage": 255,
-                "hpAfter": 0,
-                "lethal": true,
-                "modelRevision": "cs2-win64-2026-10-02-static-v2",
-                "assumptions": [
-                  "standard-damage-rules",
-                  "snapshot-is-current-and-synchronized",
-                  "field-matches-current-map",
-                  "forward-matches-native-view",
-                  "player-position-is-pawn-absolute-origin",
-                  "upright-unscaled-standard-hull",
-                  "standing-height-72-crouched-height-54",
-                  "first-field-result-not-replaced-by-ground-resampling"
-                ],
-                "unknownInputs": [
-                  "native-runtime-validation",
-                  "native-sample-state",
-                  "ground-collision-state"
-                ]
+                "status": "unavailable",
+                "reason": "preview-unavailable"
               },
               {
                 "sourcePlayerId": "76561197989430253",
@@ -13383,53 +13274,13 @@
               },
               {
                 "sourcePlayerId": "76561198041683378",
-                "status": "predicted",
-                "stance": "standing",
-                "damage": 255,
-                "hpAfter": 0,
-                "lethal": true,
-                "modelRevision": "cs2-win64-2026-10-02-static-v2",
-                "assumptions": [
-                  "standard-damage-rules",
-                  "snapshot-is-current-and-synchronized",
-                  "field-matches-current-map",
-                  "forward-matches-native-view",
-                  "forward-renormalized",
-                  "player-position-is-pawn-absolute-origin",
-                  "upright-unscaled-standard-hull",
-                  "standing-height-72-crouched-height-54",
-                  "first-field-result-not-replaced-by-ground-resampling"
-                ],
-                "unknownInputs": [
-                  "native-runtime-validation",
-                  "native-sample-state",
-                  "ground-collision-state"
-                ]
+                "status": "unavailable",
+                "reason": "preview-unavailable"
               },
               {
                 "sourcePlayerId": "76561198074762801",
-                "status": "predicted",
-                "stance": "standing",
-                "damage": 255,
-                "hpAfter": 0,
-                "lethal": true,
-                "modelRevision": "cs2-win64-2026-10-02-static-v2",
-                "assumptions": [
-                  "standard-damage-rules",
-                  "snapshot-is-current-and-synchronized",
-                  "field-matches-current-map",
-                  "forward-matches-native-view",
-                  "forward-renormalized",
-                  "player-position-is-pawn-absolute-origin",
-                  "upright-unscaled-standard-hull",
-                  "standing-height-72-crouched-height-54",
-                  "first-field-result-not-replaced-by-ground-resampling"
-                ],
-                "unknownInputs": [
-                  "native-runtime-validation",
-                  "native-sample-state",
-                  "ground-collision-state"
-                ]
+                "status": "unavailable",
+                "reason": "preview-unavailable"
               },
               {
                 "sourcePlayerId": "76561199032006224",
@@ -15790,7 +15641,7 @@
         "protocolVersion": 1,
         "channel": "radar",
         "schemaVersion": 2,
-        "channelSeq": 123,
+        "channelSeq": 102,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -16008,8 +15859,8 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
-        "channelSeq": 1662,
+        "schemaVersion": 10,
+        "channelSeq": 872,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -16022,37 +15873,11 @@
           "bombDamage": {
             "status": "available",
             "reason": null,
-            "model": {
-              "packageVersion": "0.1.1",
-              "mapName": "de_inferno",
-              "modelRevision": "cs2-win64-2026-10-02-static-v2",
-              "resourceSha256": "15410b3e8b97588f78f98b5ae3fe294fa3a6c448d729e6b06fdf35b57ba9b6dc"
-            },
             "players": [
               {
                 "sourcePlayerId": "76561198013243326",
-                "status": "predicted",
-                "stance": "standing",
-                "damage": 255,
-                "hpAfter": 0,
-                "lethal": true,
-                "modelRevision": "cs2-win64-2026-10-02-static-v2",
-                "assumptions": [
-                  "standard-damage-rules",
-                  "snapshot-is-current-and-synchronized",
-                  "field-matches-current-map",
-                  "forward-matches-native-view",
-                  "forward-renormalized",
-                  "player-position-is-pawn-absolute-origin",
-                  "upright-unscaled-standard-hull",
-                  "standing-height-72-crouched-height-54",
-                  "first-field-result-not-replaced-by-ground-resampling"
-                ],
-                "unknownInputs": [
-                  "native-runtime-validation",
-                  "native-sample-state",
-                  "ground-collision-state"
-                ]
+                "status": "unavailable",
+                "reason": "preview-unavailable"
               },
               {
                 "sourcePlayerId": "76561198050250233",
@@ -16091,28 +15916,8 @@
               },
               {
                 "sourcePlayerId": "76561198074762801",
-                "status": "predicted",
-                "stance": "standing",
-                "damage": 255,
-                "hpAfter": 0,
-                "lethal": true,
-                "modelRevision": "cs2-win64-2026-10-02-static-v2",
-                "assumptions": [
-                  "standard-damage-rules",
-                  "snapshot-is-current-and-synchronized",
-                  "field-matches-current-map",
-                  "forward-matches-native-view",
-                  "forward-renormalized",
-                  "player-position-is-pawn-absolute-origin",
-                  "upright-unscaled-standard-hull",
-                  "standing-height-72-crouched-height-54",
-                  "first-field-result-not-replaced-by-ground-resampling"
-                ],
-                "unknownInputs": [
-                  "native-runtime-validation",
-                  "native-sample-state",
-                  "ground-collision-state"
-                ]
+                "status": "unavailable",
+                "reason": "preview-unavailable"
               },
               {
                 "sourcePlayerId": "76561199032006224",
@@ -18355,7 +18160,7 @@
         "protocolVersion": 1,
         "channel": "radar",
         "schemaVersion": 2,
-        "channelSeq": 1662,
+        "channelSeq": 872,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -18530,8 +18335,8 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
-        "channelSeq": 1776,
+        "schemaVersion": 10,
+        "channelSeq": 942,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -18541,12 +18346,7 @@
           "mapEpoch": 1
         },
         "payload": {
-          "bombDamage": {
-            "status": "unavailable",
-            "reason": "inactive",
-            "model": null,
-            "players": []
-          },
+          "bombDamage": { "status": "unavailable", "reason": "inactive", "players": [] },
           "status": { "telemetry": "fresh", "context": "fresh", "identity": "matched" },
           "match": {
             "matchId": "hltv-2398745",
@@ -20746,7 +20546,7 @@
         "protocolVersion": 1,
         "channel": "radar",
         "schemaVersion": 2,
-        "channelSeq": 1776,
+        "channelSeq": 942,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -20925,8 +20725,8 @@
         "type": "snapshot",
         "protocolVersion": 1,
         "channel": "program",
-        "schemaVersion": 9,
-        "channelSeq": 793,
+        "schemaVersion": 10,
+        "channelSeq": 625,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,
@@ -20936,12 +20736,7 @@
           "mapEpoch": 1
         },
         "payload": {
-          "bombDamage": {
-            "status": "unavailable",
-            "reason": "inactive",
-            "model": null,
-            "players": []
-          },
+          "bombDamage": { "status": "unavailable", "reason": "inactive", "players": [] },
           "status": { "telemetry": "fresh", "context": "fresh", "identity": "matched" },
           "match": {
             "matchId": "hltv-2398745",
@@ -23196,7 +22991,7 @@
         "protocolVersion": 1,
         "channel": "radar",
         "schemaVersion": 2,
-        "channelSeq": 793,
+        "channelSeq": 625,
         "cursor": {
           "producerInstanceId": "real-program-replay",
           "liveSessionId": null,

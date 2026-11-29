@@ -79,6 +79,12 @@ function parsePlayerState(
     `${path}.round_killhs`,
   );
   const equipValue = optionalNumber(record, 'equip_value', diagnostics, `${path}.equip_value`);
+  const healthC4Preview = optionalInteger(
+    record,
+    'health_c4_preview',
+    diagnostics,
+    `${path}.health_c4_preview`,
+  );
 
   return {
     ...(health === undefined ? {} : { health }),
@@ -93,6 +99,7 @@ function parsePlayerState(
     ...(roundKills === undefined ? {} : { roundKills }),
     ...(roundKillHeadshots === undefined ? {} : { roundKillHeadshots }),
     ...(equipValue === undefined ? {} : { equipValue }),
+    ...(healthC4Preview === undefined ? {} : { healthC4Preview }),
   };
 }
 

@@ -36,7 +36,8 @@
       "scoreA": null,
       "scoreB": null,
       "resultDisposition": null,
-      "isForfeit": false
+      "isForfeit": false,
+      "isTest": false
     },
     "entrants": {
       "a": {

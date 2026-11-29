@@ -491,7 +491,6 @@ async function assemble({
         await cp(join(rootDir, 'scripts', 'web-installer', name), join(bridgeDirectory, name));
       }
     }
-    await runCommand(process.execPath, [join(scriptDir, 'verify-c4-resources.mjs'), appDir]);
     await cp(join(rootDir, 'apps', 'web', 'dist'), join(resourcesDir, 'web', 'dist'), {
       recursive: true,
       dereference: true,

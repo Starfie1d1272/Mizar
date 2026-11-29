@@ -5,11 +5,7 @@ import {
   type PlayerEquipmentProjection,
   type TeamEconomyProjection,
 } from './equipment.js';
-import {
-  projectBombDamage,
-  type BombDamageProjection,
-  type BombDamageResource,
-} from './bomb-damage.js';
+import { projectBombDamage, type BombDamageProjection } from './bomb-damage.js';
 import { livePlayerDisplayName, matchPlayerDisplayName } from './player-display-name.js';
 import {
   type ActiveLineupPlayer,
@@ -278,7 +274,6 @@ export interface ProgramProjectionInput {
   readonly equipmentCatalog?: EquipmentCatalog;
   readonly preferCanonicalPlayerNames?: boolean;
   readonly presentationRole?: 'gameplay';
-  readonly bombDamageResource?: BombDamageResource;
   readonly runtime: ProgramSafeRuntimeView;
   readonly context?: MatchContext;
   readonly contextFreshness?: 'fresh' | 'stale';
@@ -646,10 +641,8 @@ function projectBomb(
 
   const state = nullable(bomb.state);
   const sourcePlayerId = nullable(bomb.sourcePlayerId);
-  if (roundIsOver(runtime)) {
-    return { state, sourcePlayerId, explosion: null, action: null };
-  }
-  if (!objectiveSampleIsCurrent(runtime)) {
+  const roundOver = roundIsOver(runtime);
+  if (!objectiveSampleIsCurrent(runtime) || (roundOver && bomb.state !== 'planted')) {
     return { state, sourcePlayerId, explosion: null, action: null };
   }
 
@@ -676,33 +669,35 @@ function projectBomb(
       : null;
 
   let action: ProgramBombActionProjection | null = null;
-  switch (bomb.state ?? 'unknown') {
-    case 'planting':
-      action = {
-        kind: 'plant',
-        sourcePlayerId,
-        remainingSeconds,
-        durationSeconds: runtime.objectiveTiming.plantActionDurationSeconds,
-      };
-      break;
-    case 'defusing': {
-      const hasDefuseKit = currentDefuseKit(runtime.telemetry, sourcePlayerId);
-      action = {
-        kind: 'defuse',
-        sourcePlayerId,
-        remainingSeconds,
-        durationSeconds:
-          hasDefuseKit === true
-            ? 5
-            : hasDefuseKit === false
-              ? 10
-              : runtime.objectiveTiming.defuseActionDurationSeconds,
-        hasDefuseKit,
-      };
-      break;
+  if (!roundOver) {
+    switch (bomb.state ?? 'unknown') {
+      case 'planting':
+        action = {
+          kind: 'plant',
+          sourcePlayerId,
+          remainingSeconds,
+          durationSeconds: runtime.objectiveTiming.plantActionDurationSeconds,
+        };
+        break;
+      case 'defusing': {
+        const hasDefuseKit = currentDefuseKit(runtime.telemetry, sourcePlayerId);
+        action = {
+          kind: 'defuse',
+          sourcePlayerId,
+          remainingSeconds,
+          durationSeconds:
+            hasDefuseKit === true
+              ? 5
+              : hasDefuseKit === false
+                ? 10
+                : runtime.objectiveTiming.defuseActionDurationSeconds,
+          hasDefuseKit,
+        };
+        break;
+      }
+      default:
+        break;
     }
-    default:
-      break;
   }
 
   return { state, sourcePlayerId, explosion, action };

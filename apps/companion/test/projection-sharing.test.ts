@@ -256,7 +256,7 @@ describe('ProjectionCoordinator projection sharing and propagation', () => {
     await coordinator.close();
   });
 
-  it('keeps program and radar cursors aligned across prediction coalescing and completion', async () => {
+  it('keeps program and radar cursors aligned across planted-bomb observations and timer callbacks', async () => {
     let now = 1000;
     const runtime = createProgramRuntime('test-prod');
     const cstvSources = createCstvSourceManagers();
@@ -265,7 +265,6 @@ describe('ProjectionCoordinator projection sharing and propagation', () => {
       programRuntime: runtime,
       cstvSources,
       nowMonotonicMs: () => now,
-      predictionPublishCoalescing: true,
       scheduler: {
         setTimeout: (cb) => {
           scheduled.push(cb);
@@ -304,7 +303,7 @@ describe('ProjectionCoordinator projection sharing and propagation', () => {
     expect(coordinator.getCurrent().program.cursor.programReceiveSequence).toBe(2);
     expect(programPub.getCurrent()!.cursor).toEqual(radarPub.getCurrent()!.cursor);
 
-    // Drain any scheduled coalescing or stale timer callbacks
+    // Drain any scheduled stale timer callbacks
     for (const cb of scheduled.splice(0, scheduled.length)) cb();
     expect(programPub.getCurrent()!.cursor).toEqual(radarPub.getCurrent()!.cursor);
 

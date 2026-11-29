@@ -210,14 +210,6 @@ const bombSchema = z.object({
 export const bombDamageSchema = z.object({
   status: z.enum(['available', 'unavailable']),
   reason: z.string().max(160).nullable(),
-  model: z
-    .object({
-      packageVersion: z.enum(['0.1.0', '0.1.1']),
-      mapName: z.string().max(64),
-      modelRevision: z.string().max(128),
-      resourceSha256: z.string().length(64),
-    })
-    .nullable(),
   players: z
     .array(
       z.discriminatedUnion('status', [
@@ -229,13 +221,9 @@ export const bombDamageSchema = z.object({
         z.object({
           sourcePlayerId: z.string(),
           status: z.literal('predicted'),
-          stance: z.literal('standing'),
-          damage: z.number().int().min(0).max(255),
-          hpAfter: z.number().finite().min(0),
+          damage: z.number().int().min(0),
+          hpAfter: z.number().int().min(0),
           lethal: z.boolean(),
-          modelRevision: z.string().max(128),
-          assumptions: z.array(z.string().max(256)).max(32),
-          unknownInputs: z.array(z.string().max(256)).max(32),
         }),
       ]),
     )

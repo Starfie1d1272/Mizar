@@ -77,8 +77,9 @@ export function reduceObjectiveTiming(
       : null;
   const bomb = observation.coverage.bomb === 'present' ? observation.telemetry.bomb : undefined;
 
+  const roundOver = roundIsOver(observation);
   let explosionAnchor: RuntimeObjectiveTimingAnchor | null = null;
-  if (!roundIsOver(observation) && bomb !== undefined) {
+  if (bomb !== undefined) {
     switch (bomb.state ?? 'unknown') {
       case 'planted': {
         const countdown = finiteCountdown(bomb.countdownSeconds);
@@ -95,7 +96,7 @@ export function reduceObjectiveTiming(
       case 'defusing':
         // bomb.countdown is the defuse action countdown in this state. It
         // must never replace the persistent detonation anchor.
-        explosionAnchor = previousAnchor;
+        explosionAnchor = roundOver ? null : previousAnchor;
         break;
       default:
         explosionAnchor = null;
@@ -107,7 +108,8 @@ export function reduceObjectiveTiming(
     canRetainPreviousAnchor &&
     previous.sourceGeneration === sourceGeneration &&
     previous.mapEpoch === mapEpoch;
-  const state = !roundIsOver(observation) ? (bomb?.state ?? null) : null;
+  const rawState = bomb?.state ?? null;
+  const state = !roundOver || rawState === 'planted' ? rawState : null;
   const countdown = finiteCountdown(bomb?.countdownSeconds);
   const denominator = countdown !== undefined && countdown >= 0 ? countdown : null;
   let explosionDurationSeconds: number | null = null;

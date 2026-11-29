@@ -1,4 +1,3 @@
-import { BombDamageResources } from './bomb-damage-resources.js';
 import {
   emptyActiveLineup,
   resolveActiveLineup,
@@ -79,8 +78,6 @@ export interface ProjectionCoordinatorOptions {
     cursor: ProgramSnapshot['cursor'],
     fresh: boolean,
   ) => NonNullable<ProgramSnapshot['payload']['allChat']>;
-  /** Step replay publishes each cursor immediately, then explicitly drains predictions. */
-  readonly predictionPublishCoalescing?: boolean;
   readonly avatars?: { get(id: string): string | null; request(ids: readonly string[]): void };
   readonly programRuntime: ProgramRuntime;
   readonly cstvSources: CstvSourceManagers;
@@ -173,10 +170,8 @@ export class ProjectionCoordinator {
   private readonly observerTimeline = new ObserverHintTimeline();
   private readonly observerSettings: ProjectionCoordinatorOptions['observerSettings'];
   private readonly assistTimer: ReturnType<typeof setInterval> | undefined;
-  private readonly predictionPublishCoalescing: boolean;
   private readonly avatars: ProjectionCoordinatorOptions['avatars'];
   private readonly programChat: ProjectionCoordinatorOptions['programChat'];
-  private readonly bombDamageResources = new BombDamageResources(() => this.refresh());
   private readonly presentationListeners = new Set<(bundle: ProjectionBundle) => void>();
 
   subscribePresentation(listener: (bundle: ProjectionBundle) => void): () => void {
@@ -198,10 +193,8 @@ export class ProjectionCoordinator {
   private readonly sourceUnsubscribers: readonly (() => void)[];
   private contextBinding: MatchContextBinding | undefined;
   private current: ProjectionBundle;
-  private lastPublishedProgram: ProgramProjection | undefined;
   private lastOperatorPublishMs: number | undefined;
   private lastOperatorSignal: string | undefined;
-  private predictionPublishTimer: unknown;
   private activeLineup: ActiveLineupResolution;
   private staleTimer: unknown;
   private staleTimerKey:
@@ -216,7 +209,6 @@ export class ProjectionCoordinator {
   constructor(options: ProjectionCoordinatorOptions) {
     this.observerSettings = options.observerSettings;
     this.programChat = options.programChat;
-    this.predictionPublishCoalescing = options.predictionPublishCoalescing ?? true;
     this.avatars = options.avatars;
     this.programRuntime = options.programRuntime;
     this.cstvSources = options.cstvSources;
@@ -270,7 +262,7 @@ export class ProjectionCoordinator {
       this.activeLineup = emptyActiveLineup(runtime.programSource.generation, runtime.map.epoch);
       this.resetObserverAssist();
     }
-    return this.refresh(false, committed, true);
+    return this.refresh(committed, true);
   }
 
   afterRuntimeMutation(result: ProgramCommitResult): ProjectionBundle {
@@ -285,18 +277,10 @@ export class ProjectionCoordinator {
     } else {
       this.staleSuppressedUntilNewFrame = false;
     }
-    return this.refresh(
-      result.disposition.reason === 'program-round-events',
-      result.snapshot,
-      result.disposition.reason !== 'contiguous',
-    );
+    return this.refresh(result.snapshot, result.disposition.reason !== 'contiguous');
   }
 
-  refresh(
-    publishWaiting = false,
-    committed?: ProgramRuntimeSnapshot,
-    forceOperator = false,
-  ): ProjectionBundle {
+  refresh(committed?: ProgramRuntimeSnapshot, forceOperator = false): ProjectionBundle {
     if (this.closed || this.refreshing) return this.current;
     this.refreshing = true;
     try {
@@ -328,10 +312,6 @@ export class ProjectionCoordinator {
         preferCanonicalPlayerNames,
         equipmentCatalog,
         runtime: runtimeView,
-        bombDamageResource: this.bombDamageResources.get(
-          runtimeView.telemetry?.telemetry.map?.name ?? null,
-          `${runtimeView.cursor.programSourceGeneration}:${runtimeView.cursor.mapEpoch}`,
-        ),
         ...(context === undefined ? {} : { context }),
         ...(this.contextBinding === undefined
           ? {}
@@ -390,55 +370,6 @@ export class ProjectionCoordinator {
         nowMonotonicMs,
         runtimeSnapshot.continuityPolicy,
       );
-      const prior = this.lastPublishedProgram;
-      const cursor = gameplay.cursor;
-      const coalescePredictionWait =
-        this.predictionPublishCoalescing &&
-        !publishWaiting &&
-        prior !== undefined &&
-        prior.status.telemetry === 'fresh' &&
-        gameplay.status.telemetry === 'fresh' &&
-        gameplay.status.context === prior.status.context &&
-        gameplay.status.identity === prior.status.identity &&
-        gameplay.match?.matchId === prior.match?.matchId &&
-        cursor.producerInstanceId === prior.cursor.producerInstanceId &&
-        cursor.liveSessionId === prior.cursor.liveSessionId &&
-        cursor.programSourceGeneration === prior.cursor.programSourceGeneration &&
-        cursor.mapEpoch === prior.cursor.mapEpoch &&
-        gameplay.round?.phase === 'live' &&
-        gameplay.map?.roundNumber === prior.map?.roundNumber &&
-        gameplay.map?.score.ct === prior.map?.score.ct &&
-        gameplay.map?.score.t === prior.map?.score.t &&
-        gameplay.clock?.phase === prior.clock?.phase &&
-        gameplay.bomb?.state === prior.bomb?.state &&
-        gameplay.bombDamage.players.some(
-          (player) => player.status === 'unavailable' && player.reason === 'prediction-loading',
-        ) &&
-        gameplay.bombDamage.players.every(
-          (player) =>
-            player.status === 'predicted' ||
-            player.reason === 'prediction-loading' ||
-            prior.bombDamage.players.some(
-              (previous) =>
-                previous.sourcePlayerId === player.sourcePlayerId &&
-                previous.status === 'unavailable' &&
-                previous.reason === player.reason,
-            ),
-        );
-      if (coalescePredictionWait) {
-        // Keep the existing WHOLE published snapshot and its original cursor.
-        // A completion reprojects latest state; never attach old estimates to a
-        // new input. A slow worker still exposes waiting after one display frame.
-        this.predictionPublishTimer ??= this.scheduler.setTimeout(() => {
-          this.predictionPublishTimer = undefined;
-          this.refresh(true);
-        }, 16);
-        return this.current;
-      }
-      if (this.predictionPublishTimer !== undefined) {
-        this.scheduler.clearTimeout(this.predictionPublishTimer);
-        this.predictionPublishTimer = undefined;
-      }
       for (const listener of this.presentationListeners) {
         try {
           listener(this.current);
@@ -447,7 +378,6 @@ export class ProjectionCoordinator {
         }
       }
       this.publish(gameplay, radar, operator, assist, nowMonotonicMs, forceOperator);
-      this.lastPublishedProgram = gameplay;
       try {
         this.onProjection?.(this.current);
       } catch {
@@ -457,17 +387,6 @@ export class ProjectionCoordinator {
     } finally {
       this.refreshing = false;
     }
-  }
-
-  async prepareBombDamageMap(mapName: string | null): Promise<void> {
-    await this.bombDamageResources.prepare(mapName);
-  }
-
-  async settleBombDamage(): Promise<ProjectionBundle> {
-    // A full queue may initially contain the previous frame. Re-project and
-    // drain the current inputs as well; production reception never awaits this.
-    while (await this.bombDamageResources.settlePredictions()) this.refresh();
-    return this.current;
   }
 
   getBpProjection() {
@@ -542,9 +461,6 @@ export class ProjectionCoordinator {
     if (this.closed) return;
     this.closed = true;
     if (this.assistTimer) clearInterval(this.assistTimer);
-    if (this.predictionPublishTimer !== undefined)
-      this.scheduler.clearTimeout(this.predictionPublishTimer);
-    this.bombDamageResources.close();
     this.cancelStaleTimer();
     for (const unsubscribe of this.sourceUnsubscribers) unsubscribe();
     await Promise.all([
