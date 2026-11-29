@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -20,8 +21,29 @@ const WINDOWS_POWERSHELL =
       )
     : null;
 
+// Windows PowerShell 5.1 needs its own module directory, which a pwsh parent
+// process does not necessarily export.
+const WINDOWS_ENV =
+  process.platform === 'win32'
+    ? {
+        ...process.env,
+        PSModulePath: [
+          join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/Modules'),
+          process.env.PSModulePath,
+        ]
+          .filter(Boolean)
+          .join(';'),
+      }
+    : { ...process.env };
+
 function sha256Hex(content) {
   return createHash('sha256').update(content, 'utf8').digest('hex');
+}
+
+// PowerShell expands 8.3 short names while Node keeps the mkdtemp form, so
+// compare canonical paths instead of raw strings.
+function canonicalPath(value) {
+  return realpathSync.native(value).replaceAll('\\', '/').toLowerCase();
 }
 
 function psLiteral(value) {
@@ -33,7 +55,7 @@ function powershell(script, env) {
     WINDOWS_POWERSHELL,
     ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
     {
-      env: { ...process.env, ...env },
+      env: { ...WINDOWS_ENV, ...env },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     },
@@ -60,7 +82,7 @@ async function runRestoreGsi(stateRoot) {
       '-Product',
     ],
     {
-      env: { ...process.env, MIZAR_STATE_ROOT: stateRoot },
+      env: { ...WINDOWS_ENV, MIZAR_STATE_ROOT: stateRoot },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     },
@@ -95,7 +117,8 @@ test('GSI scripts keep the discovery and recovery contract', async () => {
   ]);
   // Recovery must compare the recorded SHA-256 before overwriting or deleting.
   assert.match(common, /function\s+Restore-InstalledGsiConfig\b/);
-  assert.match(common, /Get-FileHash\s+-LiteralPath\s+\$cfgPath\s+-Algorithm\s+SHA256/);
+  assert.match(common, /function\s+Get-Sha256Fingerprint\b/);
+  assert.match(common, /Get-Sha256Fingerprint\s+-Path\s+\$cfgPath/);
   assert.match(restore, /Restore-InstalledGsiConfig/);
   // Discovery sources and priority convergence.
   assert.match(discovery, /Uninstall\\Steam App 730/);
@@ -269,9 +292,9 @@ test('Windows Resolve-CfgDirectory prefers the running cs2.exe and heals a stale
   const staleSelectionPath = await writeSelection(stateRoot, join(dir, 'deleted-installation'));
 
   const resolved = resolveCfgDirectory(stateRoot, { MIZAR_RUNNING_CS2_EXE: running.exe });
-  assert.equal(resolved.toLowerCase(), running.cfg.toLowerCase());
+  assert.equal(canonicalPath(resolved), canonicalPath(running.cfg));
   const healed = JSON.parse(await readFile(staleSelectionPath, 'utf8'));
-  assert.equal(healed.root.toLowerCase(), running.root.toLowerCase());
+  assert.equal(canonicalPath(healed.root), canonicalPath(running.root));
 });
 
 test('Windows Resolve-CfgDirectory uses the Uninstall Steam App 730 InstallLocation source', async (t) => {
@@ -294,7 +317,7 @@ test('Windows Resolve-CfgDirectory uses the Uninstall Steam App 730 InstallLocat
           uninstallKey,
         )} -Recurse -Force }`,
       ],
-      { stdio: 'ignore' },
+      { env: WINDOWS_ENV, stdio: 'ignore' },
     );
   });
 
@@ -313,7 +336,7 @@ test('Windows Resolve-CfgDirectory uses the Uninstall Steam App 730 InstallLocat
     'ProgramFiles(x86)': emptyPrograms,
     STEAMROOT: join(dir, 'missing-steam'),
   });
-  assert.equal(resolved.toLowerCase(), installation.cfg.toLowerCase());
+  assert.equal(canonicalPath(resolved), canonicalPath(installation.cfg));
 });
 
 test('Windows corrupt libraryfolders.vdf does not block a valid appmanifest candidate', async (t) => {
@@ -347,5 +370,5 @@ test('Windows corrupt libraryfolders.vdf does not block a valid appmanifest cand
     'ProgramFiles(x86)': emptyPrograms,
     STEAMROOT: steamRoot,
   });
-  assert.equal(resolved.toLowerCase(), installation.cfg.toLowerCase());
+  assert.equal(canonicalPath(resolved), canonicalPath(installation.cfg));
 });

@@ -51,6 +51,18 @@ function Write-Utf8NoBom {
     [System.IO.File]::WriteAllText($Path, $Content, [System.Text.UTF8Encoding]::new($false))
 }
 
+# Hash through the same .NET primitive the installer already uses so restore
+# does not depend on module autoloading.
+function Get-Sha256Fingerprint {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+        $hasher = [System.Security.Cryptography.SHA256]::Create()
+        try { $bytes = $hasher.ComputeHash($stream) } finally { $hasher.Dispose() }
+    } finally { $stream.Dispose() }
+    return [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
+}
+
 function Read-JsonFile {
     param([Parameter(Mandatory = $true)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "缺少 JSON 文件：$Path" }
@@ -232,7 +244,7 @@ function Restore-InstalledGsiConfig {
         Write-Warning "缺少可信的 GSI 配置指纹，已保留当前文件与原始备份：$cfgPath"
         return $false
     }
-    $actualFingerprint = (Get-FileHash -LiteralPath $cfgPath -Algorithm SHA256 -ErrorAction Stop).Hash
+    $actualFingerprint = Get-Sha256Fingerprint -Path $cfgPath
     if ($actualFingerprint -ine $expectedFingerprint) {
         Write-Warning "当前 GSI 配置已被外部修改，已保留当前文件与原始备份：$cfgPath"
         return $false
