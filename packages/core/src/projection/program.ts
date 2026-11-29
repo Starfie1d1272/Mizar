@@ -1,7 +1,7 @@
 import {
   projectPlayerEquipment,
   projectTeamEconomy,
-  type EquipmentCatalog,
+  type EquipmentLookup,
   type PlayerEquipmentProjection,
   type TeamEconomyProjection,
 } from './equipment.js';
@@ -271,7 +271,7 @@ export interface ProgramProjection {
 }
 
 export interface ProgramProjectionInput {
-  readonly equipmentCatalog?: EquipmentCatalog;
+  readonly equipmentCatalog?: EquipmentLookup;
   readonly preferCanonicalPlayerNames?: boolean;
   readonly presentationRole?: 'gameplay';
   readonly runtime: ProgramSafeRuntimeView;
@@ -489,7 +489,7 @@ function projectPlayer(
   observedTeamName: string | undefined,
   liveNameIsCurrent: boolean,
   preferCanonicalPlayerNames: boolean,
-  equipmentCatalog: EquipmentCatalog | undefined,
+  equipmentCatalog: EquipmentLookup | undefined,
   telemetryFresh: boolean,
   bomb: ProgramBombProjection | null,
 ): ProgramPlayerProjection {

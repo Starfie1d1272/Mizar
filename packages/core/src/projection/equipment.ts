@@ -16,9 +16,9 @@ export interface EquipmentMetadata {
   readonly kind: 'firearm' | 'melee' | 'utility' | 'equipment' | 'objective';
   readonly family: string;
 }
-export type EquipmentCatalog =
-  | Readonly<Record<string, EquipmentMetadata>>
-  | ((weaponName: string) => EquipmentMetadata | undefined);
+export type EquipmentCatalog = Readonly<Record<string, EquipmentMetadata>>;
+export type EquipmentLookup =
+  EquipmentCatalog | ((weaponName: string) => EquipmentMetadata | undefined);
 export interface UtilityCounts {
   readonly smoke: number;
   readonly fire: number;
@@ -64,7 +64,7 @@ function playerHasC4(context: PlayerEquipmentContext): boolean | null {
 
 export function projectPlayerEquipment(
   weapons: readonly ObservedWeapon[] | undefined,
-  catalog: EquipmentCatalog | undefined,
+  catalog: EquipmentLookup | undefined,
   context: PlayerEquipmentContext,
 ): PlayerEquipmentProjection {
   const hasC4 = playerHasC4(context);
