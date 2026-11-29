@@ -184,6 +184,7 @@ function makeBundle(overrides: {
       },
       runtime: { lastAccepted: { receiveSequence: overrides.runtimeSeq ?? 10 } },
     },
+    telemetryEligibleForMatch: true,
     identity: { issues: [], players: [], unresolved: [] },
   } as unknown as ProjectionBundle;
 }
@@ -243,7 +244,7 @@ test('map_ended across unrelated maps and offline workbench exit delivers map_en
 
   const binding = makeBinding();
   output.setCurrent(makeBundle({ mapName: 'de_ancient', mapOrder: 1, mapPhase: 'live' }), binding);
-  output.beforeRuntimeMutation();
+
   output.afterRuntimeMutation(
     makeReduceResult('2026-11-28T10:01:00.000Z', [
       { kind: 'map_ended', at: { utc: '2026-11-28T10:01:00.000Z' } } as never,
@@ -264,7 +265,6 @@ test('map_ended across unrelated maps and offline workbench exit delivers map_en
   assert.ok(received.some((r) => r.event.kind === 'map_ended' && r.event.mapName === 'de_ancient'));
 
   for (const fillerMap of ['de_dust2', 'de_mirage', 'de_inferno']) {
-    output.beforeRuntimeMutation();
     output.afterRuntimeMutation(
       makeReduceResult('2026-11-28T10:05:00.000Z', []),
       makeBundle({ mapName: fillerMap, mapOrder: 2, mapPhase: 'warmup', scoreA: 1, scoreB: 0 }),
@@ -274,7 +274,7 @@ test('map_ended across unrelated maps and offline workbench exit delivers map_en
 
   online = false;
   nowMs += 10_000;
-  output.beforeRuntimeMutation();
+
   output.afterRuntimeMutation(
     makeReduceResult('2026-11-28T10:10:00.000Z', [
       { kind: 'map_ended', at: { utc: '2026-11-28T10:10:00.000Z' } } as never,
@@ -345,7 +345,7 @@ test('stale binding at map end still enqueues map_ended with cached roster, and 
 
   // Take over Map 2 (de_nuke) while Map 1 (de_ancient) is already completed in series.maps from RivalHub.
   const map2Players = makePlayers('7656119822222222', 19);
-  output.beforeRuntimeMutation();
+
   output.afterRuntimeMutation(
     makeReduceResult('2026-11-28T10:01:00.000Z', []),
     makeBundle({
@@ -361,7 +361,7 @@ test('stale binding at map end still enqueues map_ended with cached roster, and 
 
   // Map 2 finishes while binding & telemetry are transiently stale -> map_ended still enqueues with Map 2's roster.
   const staleBinding = makeBinding('rev-1', 'stale');
-  output.beforeRuntimeMutation();
+
   output.afterRuntimeMutation(
     makeReduceResult('2026-11-28T10:02:00.000Z', []),
     makeBundle({
@@ -711,7 +711,7 @@ test('match_started enqueues idempotently even if first live frame was skipped a
 
   const binding = makeBinding('rev-1', 'fresh');
   // First live frame has stale telemetry -> skipped.
-  output.beforeRuntimeMutation();
+
   output.afterRuntimeMutation(
     makeReduceResult('2026-11-28T10:00:00.000Z', []),
     makeBundle({ seriesStatus: 'live', mapPhase: 'warmup', telemetry: 'stale' }),
@@ -720,7 +720,7 @@ test('match_started enqueues idempotently even if first live frame was skipped a
   assert.equal(outbox.records().filter((r) => r.event.kind === 'match_started').length, 0);
 
   // Next frame is fresh -> match_started still enqueues without needing series.status transition.
-  output.beforeRuntimeMutation();
+
   output.afterRuntimeMutation(
     makeReduceResult('2026-11-28T10:00:05.000Z', []),
     makeBundle({ seriesStatus: 'live', mapPhase: 'warmup', telemetry: 'fresh', runtimeSeq: 11 }),

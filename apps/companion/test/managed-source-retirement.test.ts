@@ -22,17 +22,13 @@ async function setup(t: { after: (fn: () => Promise<void>) => void }) {
       entrants: { a: { entryId: string }; b: { entryId: string } };
     };
   } | null = null;
-  const resumed: { sourceId: string; matchId: string | null }[] = [];
-  let commits = 0;
   const runtime = {
     getCurrentState: () => ({
-      programSource: { generation: 0, lastAccepted: null },
+      programSource: { generation: 0, lastAccepted: undefined },
+      map: { epoch: 0 },
     }),
-    retireManagedSource: () => ({}),
-    resumeManagedSource: (sourceId: string, matchId: string | null) => {
-      resumed.push({ sourceId, matchId });
-      return { restored: false, snapshot: { resumed: { sourceId, matchId } } };
-    },
+    advanceProgramSourceGeneration: () => {},
+    resetMapExecution: () => {},
   };
   const managed = registerManagedSourceRoutes(app, {
     controlToken: TOKEN,
@@ -40,16 +36,12 @@ async function setup(t: { after: (fn: () => Promise<void>) => void }) {
     controller: { getActiveBinding: () => binding } as never,
     runtime: runtime as never,
     productionSession: () => productionSession,
-    onRuntimeCommit: () => {
-      commits++;
-    },
+    onRuntimeCommit: () => {},
   });
   t.after(() => app.close());
   return {
     app,
     managed,
-    resumed,
-    commits: () => commits,
     setSession: (value: string) => {
       productionSession = value;
     },
@@ -136,7 +128,7 @@ test('ending production before a source commits cannot strand the retirement', a
 });
 
 test('rebind covers pending, unactivated active, and GSI-activated active match transitions cleanly', async (t) => {
-  const { app, setSession, setMatch, resumed, commits, managed } = await setup(t);
+  const { app, setSession, setMatch, managed } = await setup(t);
   setMatch('match-1');
   const p1 = (await post(app, { action: 'prepare', requestId: 'req-a' })).json() as {
     ticket: string;
@@ -162,11 +154,9 @@ test('rebind covers pending, unactivated active, and GSI-activated active match 
   });
   assert.equal(reboundPending.statusCode, 200);
   assert.equal(managed.classify(p1.sourceId), 'managed');
-  assert.equal(resumed.length, 0);
 
-  // 2. active (unactivated) -> rebind: match changes before GSI arrives, no premature runtime reset.
+  // 2. active (unactivated) -> rebind: match changes before GSI arrives.
   setMatch('match-2');
-  assert.equal(managed.sourceMatchesSelection(p1.sourceId), false);
   const reboundUnactivated = await post(app, {
     action: 'rebind',
     ticket: p1.ticket,
@@ -174,10 +164,9 @@ test('rebind covers pending, unactivated active, and GSI-activated active match 
     managedSessionIdentity: identity,
   });
   assert.equal(reboundUnactivated.statusCode, 200);
-  assert.equal(managed.sourceMatchesSelection(p1.sourceId), true);
-  assert.equal(resumed.length, 0);
+  assert.equal(managed.classify(p1.sourceId), 'managed');
 
-  // 3. active (GSI already received) -> rebind to match-3 reconciles runtime execution ownership.
+  // 3. active (GSI already received) -> rebind to match-3 keeps managed source active.
   managed.confirmFirstObservation(p1.sourceId);
   setMatch('match-3');
   const reboundActivated = await post(app, {
@@ -187,9 +176,7 @@ test('rebind covers pending, unactivated active, and GSI-activated active match 
     managedSessionIdentity: identity,
   });
   assert.equal(reboundActivated.statusCode, 200);
-  assert.equal(managed.sourceMatchesSelection(p1.sourceId), true);
-  assert.deepEqual(resumed, [{ sourceId: p1.sourceId, matchId: 'match-3' }]);
-  assert.equal(commits(), 1);
+  assert.equal(managed.classify(p1.sourceId), 'managed');
 
   // prepare reports activeSourceId on 409 so Host can retire a dead old source cleanly.
   const blocked = await post(app, { action: 'prepare', requestId: 'req-b' });

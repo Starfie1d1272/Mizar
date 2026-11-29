@@ -17,26 +17,13 @@ export function SeriesBindingControls() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   if (view?.canBind && review === null) setReview(view);
-  if (view?.bindingState !== 'needs_operator' && view?.ownership?.status !== 'attention')
+  if (view?.bindingState !== 'needs_operator' && !view?.canBind)
     return message ? <StatusBanner tone="info">{message}</StatusBanner> : null;
   const selected = review?.targets.length === 1 ? String(review.targets[0]!.mapOrder) : mapOrder;
   const expired = review?.revision !== view.revision;
   return (
     <Panel role="region" aria-label="确认当前地图所属场次">
       <h2>确认当前图</h2>
-      {view.ownership?.reason === 'previous_execution' ? (
-        <StatusBanner tone="warning">
-          当前游戏属于上一场，不能直接改绑。请结束旧游戏，再从工作台启动本场；若自行启动游戏，请等到新地图开始后再确认。
-        </StatusBanner>
-      ) : view.ownership?.reason === 'recovery_unverified' ? (
-        <StatusBanner tone="warning">
-          尚未确认当前游戏属于本场。请从工作台重新启动游戏；若自行启动，请等到新地图开始后确认当前图。
-        </StatusBanner>
-      ) : view.ownership?.reason === 'new_execution_unverified' ? (
-        <StatusBanner tone="warning">
-          已观察到新的地图执行，但它属于哪场比赛仍待确认。核对现场地图和名单后，可在此确认当前图。
-        </StatusBanner>
-      ) : null}
       <p>当前游戏：{view.mapName ?? '等待游戏数据'}。已有比分和地图计划会保留。</p>
       {view.canBind && review ? (
         <>
@@ -99,15 +86,11 @@ export function SeriesBindingControls() {
         <StatusBanner tone="warning">
           {view.blockedReason === 'awaiting_data'
             ? '等待完整游戏数据；恢复观战数据后会重新检查。'
-            : view.blockedReason === 'execution_owned_elsewhere'
-              ? '已有执行不能改绑其他比赛。'
-              : view.blockedReason === 'execution_unverified'
-                ? '等待新地图开始，或从工作台重新启动本场游戏。'
-                : view.blockedReason === 'identity_unverified'
-                  ? '先核对实际游戏地图与本场名单。身份核验通过后才能确认当前图。'
-                  : view.blockedReason === 'series_completed'
-                    ? '本场已结束，不能覆盖已有地图记录。'
-                    : '当前地图没有可用的未完成位置。这里不能补录上一图结果或新增地图；请保留记录并导出诊断反馈。'}
+            : view.blockedReason === 'identity_unverified'
+              ? '先核对实际游戏地图与本场名单。身份核验通过后才能确认当前图。'
+              : view.blockedReason === 'series_completed'
+                ? '本场已结束，不能覆盖已有地图记录。'
+                : '当前地图没有可用的未完成位置。这里不能补录上一图结果或新增地图；请保留记录并导出诊断反馈。'}
         </StatusBanner>
       )}
       {!view.canBind && view.blockedReason === 'no_matching_map' ? (

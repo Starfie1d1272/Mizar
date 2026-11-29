@@ -16,7 +16,10 @@ import type { MatchContextBinding } from '../match-context/index.js';
 import { hasLineupMismatchOnly } from './lineup-mismatch.js';
 import type { ProjectionBundle } from '../projections/projection-coordinator.js';
 
-type LiveProjectionInput = Pick<ProjectionBundle, 'program' | 'radar' | 'operator' | 'identity'>;
+type LiveProjectionInput = Pick<
+  ProjectionBundle,
+  'program' | 'radar' | 'operator' | 'identity' | 'telemetryEligibleForMatch'
+>;
 
 export type LiveSnapshotBlockedReason =
   | 'binding_missing'
@@ -42,6 +45,7 @@ export function liveSnapshotBlockedReason(
       ? 'telemetry_stale'
       : 'telemetry_unavailable';
   if (bundle.program.status.identity === 'mismatch') return 'identity_mismatch';
+  if (!bundle.telemetryEligibleForMatch) return 'telemetry_unavailable';
   if (bundle.program.status.context !== 'fresh') return 'context_stale';
   return null;
 }

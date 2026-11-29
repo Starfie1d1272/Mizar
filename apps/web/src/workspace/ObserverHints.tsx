@@ -3,8 +3,8 @@ import { useLocalChannelClient } from '../realtime';
 import { Button, StatusPill } from '../ui';
 import { useLocalRead, openTool } from '../preparation/client';
 import {
+  deriveObserverAssistStatus,
   observerFailureReason,
-  observerNeedsRecovery,
   resumeObserverReceiver,
   type ObserverRuntimeView,
   type ConnectionPreparationView,
@@ -52,26 +52,28 @@ export function ObserverHints() {
       .map((hint) => ({ ...hint, remainingSeconds: hint.remainingSeconds - elapsed }))
       .filter((hint) => hint.remainingSeconds > 0)
       .sort((a, b) => b.remainingSeconds - a.remainingSeconds) ?? [];
-  const enabled = Boolean(configuration?.settings.enabled);
-  const paused = Boolean(configuration?.receiverPaused);
-  const needsRecovery = enabled && !paused && Boolean(runtime && observerNeedsRecovery(runtime));
-  const pending = enabled && runtime?.pending;
-  const reconnecting = enabled && runtime?.health?.state === 'reconnecting';
-  const connecting = enabled && runtime?.health?.state === 'connecting';
-  const sourceStale = observer?.waitingReason === 'source-stale';
-  const reconnectButton = (label: string, retryingLabel: string) =>
-    window.__TAURI_INTERNALS__ ? (
+  const assistStatus = deriveObserverAssistStatus(configuration, runtime, observer, hints.length);
+  const paused = assistStatus === 'paused';
+  const reconnecting = assistStatus === 'connecting' && runtime?.health?.state === 'reconnecting';
+  const connecting = assistStatus === 'connecting' && runtime?.health?.state === 'connecting';
+  const renderResumeButton = (
+    label: string,
+    retryingLabel: string,
+    failureMessage: string,
+    desktopOnly = true,
+  ) =>
+    !desktopOnly || window.__TAURI_INTERNALS__ ? (
       <Button
         disabled={retrying || !runtime?.retryAvailable}
         aria-busy={retrying}
         onClick={() => {
-          if (retrying || runtime?.pending || !runtime?.retryAvailable) return;
+          if (retrying || runtime?.pending || !runtime?.retryAvailable || !configuration) return;
           setRetrying(true);
           setError('');
-          void resumeObserverReceiver(configuration!)
+          void resumeObserverReceiver(configuration)
             .then((result) => setError(result?.warning ?? ''))
             .catch((reason: unknown) =>
-              setError(reason instanceof Error ? reason.message : '提前提示重试未完成，请重试。'),
+              setError(reason instanceof Error ? reason.message : failureMessage),
             )
             .finally(() => setRetrying(false));
         }}
@@ -79,12 +81,8 @@ export function ObserverHints() {
         {retrying ? retryingLabel : label}
       </Button>
     ) : null;
-  const showPanel =
-    enabled &&
-    configuration?.connection &&
-    configuration.mapConnection &&
-    (!runtime || runtime.active || pending || paused || needsRecovery || error || hints.length > 0);
-  const visibleHints = showPanel && !paused ? hints : [];
+  const showPanel = assistStatus !== 'disabled';
+  const visibleHints = assistStatus === 'active' ? hints : [];
   const cursor = state.state === 'live' ? state.current?.cursor : undefined;
   useObserverHintEvidence(
     cursor
@@ -100,7 +98,7 @@ export function ObserverHints() {
   if (!showPanel) return null;
   return (
     <section className="workspace-observer-assist" aria-label="私有提前提示">
-      {awaitingTooLong && !needsRecovery && !reconnecting ? (
+      {awaitingTooLong && assistStatus === 'connecting' && !reconnecting ? (
         <p role="status">
           仍未收到可用于提前提示的有效数据，请复查本图连接与游戏状态。
           <Button
@@ -112,33 +110,40 @@ export function ObserverHints() {
           </Button>
         </p>
       ) : null}
-      {paused ? (
+      {assistStatus === 'unregistered' ? (
+        <>
+          <StatusPill tone="info">提前提示未启动 · 尚未填写本图 GoTV</StatusPill>
+          <Button
+            onClick={() => {
+              setError('');
+              void openTool('connection').catch((reason: unknown) =>
+                setError(reason instanceof Error ? reason.message : '无法打开 GoTV 连接工具。'),
+              );
+            }}
+          >
+            开启提前提示
+          </Button>
+        </>
+      ) : assistStatus === 'stopped_inactive' ? (
+        <>
+          <StatusPill tone="info">提前提示未启动</StatusPill>
+          {renderResumeButton(
+            '启动提前提示接收',
+            '正在启动…',
+            '提前提示启动未完成，请重试。',
+            false,
+          )}
+        </>
+      ) : paused ? (
         <>
           <StatusPill tone="info">提前提示接收已暂停</StatusPill>
-          {window.__TAURI_INTERNALS__ ? (
-            <Button
-              disabled={retrying || !runtime?.retryAvailable}
-              onClick={() => {
-                if (retrying || !runtime?.retryAvailable) return;
-                setRetrying(true);
-                setError('');
-                void resumeObserverReceiver(configuration)
-                  .then((result) => setError(result?.warning ?? ''))
-                  .catch((reason: unknown) =>
-                    setError(reason instanceof Error ? reason.message : '提示接收未完成，请重试。'),
-                  )
-                  .finally(() => setRetrying(false));
-              }}
-            >
-              {retrying ? '正在恢复…' : '恢复提前提示接收'}
-            </Button>
-          ) : null}
+          {renderResumeButton('恢复提前提示接收', '正在恢复…', '提示接收未完成，请重试。')}
         </>
-      ) : pending ? (
+      ) : assistStatus === 'pending' ? (
         <StatusPill tone="info">
           {runtime?.recovering ? '正在恢复提前提示' : '正在准备提前提示'}
         </StatusPill>
-      ) : needsRecovery ? (
+      ) : assistStatus === 'failed' ? (
         <>
           <StatusPill
             tone={
@@ -153,37 +158,41 @@ export function ObserverHints() {
                 ? '提前提示连接失败'
                 : runtime?.error
                   ? '提前提示准备失败'
-                  : runtime?.health.state === 'ended'
-                    ? '提前提示连接已结束'
-                    : '提前提示接收已停止'}
+                  : '提前提示接收已停止'}
           </StatusPill>
           <p>
             {runtime?.error && !runtime.failed
               ? '辅助操作未完成，请核对本场连接后重试。'
               : observerFailureReason(runtime!)}
           </p>
-          {reconnectButton('重新连接', '正在重试…')}
+          {renderResumeButton('重新连接', '正在重试…', '提前提示重试未完成，请重试。')}
         </>
-      ) : sourceStale ? (
+      ) : assistStatus === 'map_ended' ? (
+        <StatusPill tone="info">本图提前提示已结束，等待下一图</StatusPill>
+      ) : assistStatus === 'source_stale' ? (
         <>
           <StatusPill tone="warning">GoTV 数据中断，暂未收到新数据</StatusPill>
-          {reconnectButton('重新连接', '正在重试…')}
+          {renderResumeButton('重新连接', '正在重试…', '提前提示重试未完成，请重试。')}
         </>
-      ) : reconnecting || connecting || !observer || observer.state !== 'ready' ? (
+      ) : assistStatus === 'paused_match' ? (
+        <StatusPill tone="info">比赛暂停</StatusPill>
+      ) : assistStatus === 'waiting_event' ? (
+        <StatusPill tone="info">提前提示已连接 · 等待比赛事件</StatusPill>
+      ) : assistStatus === 'buffering' ? (
+        <StatusPill tone="info">提前提示已就绪 · 等待显示窗口</StatusPill>
+      ) : assistStatus === 'connecting' ? (
         <StatusPill tone="info">
           {reconnecting
             ? '正在重连提前提示'
             : connecting
               ? '正在连接提前提示'
-              : observer?.state === 'paused'
-                ? '比赛暂停'
-                : ((
-                    {
-                      'source-disconnected': 'GoTV 观察连接已断开',
-                      'program-stale': '正在等待节目端比赛数据…',
-                      'source-map-mismatch': 'GoTV 与当前节目地图不一致',
-                    } as Record<string, string>
-                  )[observer?.waitingReason ?? ''] ?? '正在接收比赛数据…')}
+              : ((
+                  {
+                    'source-disconnected': 'GoTV 观察连接已断开',
+                    'program-stale': '正在等待节目端比赛数据…',
+                    'source-map-mismatch': 'GoTV 与当前节目地图不一致',
+                  } as Record<string, string>
+                )[observer?.waitingReason ?? ''] ?? '正在接收比赛数据…')}
         </StatusPill>
       ) : null}
       {error ? <p role="alert">{error}</p> : null}

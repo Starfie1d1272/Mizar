@@ -14,7 +14,8 @@ export interface OperatorCommandControllerOptions {
   readonly getBindingState?: () => {
     readonly contextRevision: string;
     readonly operator: OperatorProjection;
-    readonly ownership: SeriesBindingView['ownership'];
+    readonly telemetryEligibleForMatch?: boolean;
+    readonly mapEnded?: boolean;
   } | null;
 }
 
@@ -72,18 +73,14 @@ export function registerOperatorCommandRoutes(
     const blockedReason =
       progress.score.a >= progress.requiredWins || progress.score.b >= progress.requiredWins
         ? ('series_completed' as const)
-        : state.ownership.status === 'attention' && !state.ownership.canConfirm
-          ? state.ownership.reason === 'previous_execution'
-            ? 'execution_owned_elsewhere'
-            : 'execution_unverified'
-          : operator.runtime.telemetryFreshness !== 'fresh' || mapName === null
-            ? ('awaiting_data' as const)
-            : operator.identity.state !== 'matched'
-              ? ('identity_unverified' as const)
-              : targets.length === 0
-                ? ('no_matching_map' as const)
-                : null;
-    // The review token changes with context, execution, target availability and proof,
+        : operator.runtime.telemetryFreshness !== 'fresh' || mapName === null
+          ? ('awaiting_data' as const)
+          : operator.identity.state !== 'matched'
+            ? ('identity_unverified' as const)
+            : targets.length === 0
+              ? ('no_matching_map' as const)
+              : null;
+    // The review token changes with context, execution, and target availability,
     // not with every receive frame. No second state owner is introduced.
     const revision = createHash('sha256')
       .update(
@@ -94,23 +91,25 @@ export function registerOperatorCommandRoutes(
           sourceGeneration: operator.cursor.programSourceGeneration,
           mapEpoch: operator.cursor.mapEpoch,
           bindingState: progress.bindingState,
+          telemetryEligibleForMatch: state.telemetryEligibleForMatch ?? true,
+          mapEnded: state.mapEnded === true,
           score: progress.score,
           maps: progress.maps,
           blockedReason,
-          ownership: state.ownership,
         }),
       )
       .digest('hex');
+    const canBind =
+      blockedReason === null &&
+      state.mapEnded !== true &&
+      (progress.bindingState === 'needs_operator' ||
+        (progress.bindingState === 'unbound' && state.telemetryEligibleForMatch === false));
     return {
       revision,
       matchId,
       mapName,
       bindingState: progress.bindingState,
-      ownership: state.ownership,
-      canBind:
-        blockedReason === null &&
-        (state.ownership.canConfirm ||
-          (state.ownership.status === 'associated' && progress.bindingState === 'needs_operator')),
+      canBind,
       blockedReason,
       targets,
     };

@@ -38,7 +38,6 @@ export interface OutputServiceOptions {
   readonly now?: () => Date;
   readonly exactSource?: () => ExactSource | undefined;
   readonly isActiveOnlineBinding?: (binding: MatchContextBinding) => boolean;
-  readonly isExecutionOwnedBy?: (binding: MatchContextBinding) => boolean;
   readonly onDiagnostic?: (code: string) => void;
   readonly onOutboxLoadError?: (error: unknown) => void;
 }
@@ -107,8 +106,6 @@ export class OutputService {
       this.enqueueConfirmedMapEnded(this.bundle, this.binding, this.now().toISOString());
     }
   }
-
-  beforeRuntimeMutation(): void {}
 
   setCurrent(bundle: ProjectionBundle | undefined, binding?: MatchContextBinding): void {
     this.bundle = bundle;
@@ -197,6 +194,7 @@ export class OutputService {
       binding.context.competition === null ||
       bundle.program.match?.matchId !== binding.context.matchId ||
       bundle.program.status.identity === 'mismatch' ||
+      !bundle.telemetryEligibleForMatch ||
       bundle.program.status.telemetry !== 'fresh' ||
       (bundle.program.map.phase !== 'live' && bundle.program.map.phase !== 'gameover')
     )
@@ -238,11 +236,11 @@ export class OutputService {
       binding.context.competition === null ||
       bundle.program.match?.matchId !== binding.context.matchId ||
       bundle.program.status.identity === 'mismatch' ||
+      !bundle.telemetryEligibleForMatch ||
       bundle.program.cursor.liveSessionId === null
     )
       return;
     if (this.options.isActiveOnlineBinding && !this.options.isActiveOnlineBinding(binding)) return;
-    if (this.options.isExecutionOwnedBy && !this.options.isExecutionOwnedBy(binding)) return;
 
     const key = this.mapCacheKey(bundle, binding.context.matchId);
     const cached = key ? this.mapRosterCache.get(key) : undefined;
@@ -277,9 +275,9 @@ export class OutputService {
     if (bundle.program.match?.matchId !== binding.context.matchId) return false;
     if (bundle.program.status.telemetry !== 'fresh') return false;
     if (bundle.program.status.identity === 'mismatch') return false;
+    if (!bundle.telemetryEligibleForMatch) return false;
     if (this.options.isActiveOnlineBinding && !this.options.isActiveOnlineBinding(binding))
       return false;
-    if (this.options.isExecutionOwnedBy && !this.options.isExecutionOwnedBy(binding)) return false;
     return true;
   }
 

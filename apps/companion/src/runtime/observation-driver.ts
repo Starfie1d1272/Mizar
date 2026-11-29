@@ -27,18 +27,11 @@ export function createObservationDriver({
   const dispatch = (
     observation: TelemetryObservation,
     sampleStageBinding?: { mapOrder: number },
-    managedSourceId?: string,
-    managedOwner?: { matchId: string },
   ): boolean => {
     const processingStarted = performance.now();
     latestInput = observation.receive;
     try {
-      const accepted = commitObservation(
-        observation,
-        sampleStageBinding,
-        managedSourceId,
-        managedOwner,
-      );
+      const accepted = commitObservation(observation, sampleStageBinding);
       debugEvidenceStore.recordNormalizedObservation(observation);
       debugEvidenceStore.recordRuntime(programRuntime.getSnapshot());
       notifyDemo();

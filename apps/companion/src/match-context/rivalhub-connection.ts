@@ -181,6 +181,8 @@ export class RivalHubConnection {
     installation: () => this.installation,
     source: () => this.source,
     stoppedMatchId: () => this.stoppedMatchId,
+    isLiveSuppressed: (snapshot) =>
+      Boolean(this.activeDeviceName && this.activeDeviceMatchId === snapshot.matchId),
     monotonicNow: () => this.monotonicNow(),
     requireSourceState: () => this.requireSourceState(),
     isCurrentInstallation: (scope) => this.isCurrentInstallation(scope),

@@ -18,7 +18,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { PROGRAM_SCENES } from '@mizar/protocol/program-scenes';
 import type { ContextEnvelope } from '@mizar/core/match-context';
 import type { MatchDocumentV1 } from '@mizar/protocol/context';
-import type { OperatorPayload, SeriesBindingView } from '@mizar/protocol/operator';
+import type { OperatorPayload } from '@mizar/protocol/operator';
 import type { ProgramPayload, ProgramSnapshot } from '@mizar/protocol/program';
 import { getRadarArtwork } from '@mizar-hud/radar-view';
 import { useBpSession } from '../bp/client';
@@ -92,10 +92,6 @@ function ContextPanel({
     operator?.matchContext.rosterAuthority === 'rivalhub' ? '/local/v1/rivalhub-connection' : null,
     3000,
   );
-  const seriesBinding = useLocalRead<{ binding: SeriesBindingView | null }>(
-    match ? '/local/v1/series-binding' : null,
-    3000,
-  )?.binding;
   const rosterAlert = workspaceLiveRosterAlert(
     operator,
     program,
@@ -221,29 +217,6 @@ function ContextPanel({
           </Dialog>
         ) : null}
       </div>
-      {seriesBinding?.ownership?.status === 'attention' ? (
-        <StatusBanner tone="warning">
-          {seriesBinding.ownership.reason === 'previous_execution'
-            ? '当前游戏执行属于上一场，本场结果与同步待确认。'
-            : seriesBinding.ownership.reason === 'recovery_unverified'
-              ? '恢复记录缺少当前执行的归属证明，本场结果与同步待确认。'
-              : '新地图执行的比赛归属待确认。'}{' '}
-          <Button
-            onClick={() => {
-              setIssueError(null);
-              void openPreparation('/matches#series-binding').catch((error: unknown) =>
-                setIssueError({
-                  key: issueKey,
-                  message: error instanceof Error ? error.message : '处理页面无法打开，请重试。',
-                }),
-              );
-            }}
-          >
-            查看处理方式
-          </Button>
-          {visibleIssueError ? <span role="alert">{visibleIssueError}</span> : null}
-        </StatusBanner>
-      ) : null}
       <PreviousScoreReminder operator={operator} program={program} document={document} />
       <LiveRosterAlert
         alert={rosterAlert}
@@ -726,7 +699,9 @@ function WorkspaceDockContent() {
         />
         <RivalHubLiveSourcePanel compact />
         {entryNotice ? (
-          <Button onClick={() => setDockDetail('notices')}>启动准备 · 查看状态</Button>
+          <Button onClick={() => setDockDetail('notices')}>
+            {preparation?.running ? '启动准备 · 查看状态' : '上次准备结果'}
+          </Button>
         ) : null}
         <Button onClick={() => setDockDetail('tools')}>更多工具</Button>
       </section>
@@ -891,7 +866,12 @@ function WorkspaceDockContent() {
         }}
         actions={
           <>
-            <Button disabled={busy} onClick={() => setFinishOpen(false)}>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                if (!busy) setFinishOpen(false);
+              }}
+            >
               继续制作
             </Button>
             <Button

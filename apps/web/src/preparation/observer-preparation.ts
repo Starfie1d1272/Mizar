@@ -1,4 +1,8 @@
-import type { ObserverSettings, GameAutomationSettings } from '@mizar/protocol/assist';
+import type {
+  AssistPayload,
+  ObserverSettings,
+  GameAutomationSettings,
+} from '@mizar/protocol/assist';
 import { command } from './client';
 import { desktopInvoke } from '../workspace/client';
 import type { ControlTask } from '../debug/control-task';
@@ -76,10 +80,64 @@ export type ObserverRuntimeView = {
     nativeBootCode?: number;
   };
 };
-export function observerNeedsRecovery(view: ObserverRuntimeView) {
-  if (view.error || view.failed || view.health.state === 'failed') return true;
-  if (view.stopReason) return ['lease-expired', 'host-invalid'].includes(view.stopReason);
-  return view.health.state === 'stopped';
+export type ObserverAssistStatus =
+  | 'disabled'
+  | 'unregistered'
+  | 'stopped_inactive'
+  | 'paused'
+  | 'pending'
+  | 'failed'
+  | 'map_ended'
+  | 'source_stale'
+  | 'connecting'
+  | 'paused_match'
+  | 'waiting_event'
+  | 'buffering'
+  | 'active';
+
+export function deriveObserverAssistStatus(
+  configuration: ConnectionPreparationView | null | undefined,
+  runtime: ObserverRuntimeView | null | undefined,
+  observer: AssistPayload['observer'] | undefined,
+  activeHintsCount = observer?.hints.length ?? 0,
+): ObserverAssistStatus {
+  if (!configuration?.settings.enabled) return 'disabled';
+  if (!configuration.mapConnection) return 'unregistered';
+  if (configuration.receiverPaused) return 'paused';
+  if (runtime?.pending) return 'pending';
+  if (
+    runtime &&
+    (runtime.error ||
+      runtime.failed ||
+      runtime.health.state === 'failed' ||
+      runtime.stopReason === 'lease-expired' ||
+      runtime.stopReason === 'host-invalid')
+  ) {
+    return 'failed';
+  }
+  if (
+    runtime &&
+    !runtime.active &&
+    (runtime.stopReason === 'production-ended' ||
+      runtime.stopReason === 'connection-changed' ||
+      runtime.stopReason === 'disabled' ||
+      (runtime.health.state === 'stopped' && !runtime.stopReason))
+  ) {
+    return 'stopped_inactive';
+  }
+  if (activeHintsCount > 0) return 'active';
+  if (observer?.waitingReason === 'source-ended') {
+    return 'map_ended';
+  }
+  if (observer?.waitingReason === 'source-stale') return 'source_stale';
+  if (observer?.state === 'paused') return 'paused_match';
+  if (observer?.state === 'ready' && observer.waitingReason === 'waiting-event') {
+    return 'waiting_event';
+  }
+  if (observer?.state === 'ready' && observer.waitingReason === 'buffering') {
+    return 'buffering';
+  }
+  return 'connecting';
 }
 export function observerFailureReason(view: ObserverRuntimeView) {
   if (!view.failed && view.stopReason === 'lease-expired')

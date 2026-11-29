@@ -1,10 +1,11 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { seriesCheckpointIdentity } from '@mizar/core/series-progress';
 import { preparationCancelled } from '../program-scenes/preparation-cancellation.js';
 import type { MatchContextController } from './controller.js';
-import type { ProgramRuntime, ProgramRuntimeSnapshot } from '../runtime/program-runtime.js';
+import type { ProgramCommitResult, ProgramRuntime } from '../runtime/program-runtime.js';
 
 const identitySchema = z.strictObject({
   pid: z.number().int().positive(),
@@ -80,18 +81,35 @@ export function registerManagedSourceRoutes(
     controller: MatchContextController | null;
     runtime: ProgramRuntime;
     productionSession: () => string;
-    onRuntimeCommit: (snapshot: ProgramRuntimeSnapshot) => void;
+    onRuntimeCommit: (result: ProgramCommitResult) => void;
   },
 ) {
   let slot: (Prepared & { phase: 'pending' | 'active'; activated: boolean }) | undefined;
   let retirement: Retirement | undefined;
   let completedRetirement: string | undefined;
   const retiredSources = new Set<string>();
-  let everRetired = false;
   const pendingSlot = () => (slot?.phase === 'pending' ? slot : undefined);
   const activeSlot = () => (slot?.phase === 'active' ? slot : undefined);
   const binding = () => options.controller?.getActiveBinding();
   const source = () => options.runtime.getCurrentState().programSource;
+  const advanceSourceContinuity = () => {
+    const at = { monotonicMs: performance.now(), utc: new Date().toISOString() };
+    const genResult = options.runtime.advanceProgramSourceGeneration(at);
+    options.onRuntimeCommit(genResult);
+    if (options.runtime.getCurrentState().map.epoch > 0) {
+      const mapResult = options.runtime.resetMapExecution('restore', at);
+      options.onRuntimeCommit(mapResult);
+    }
+  };
+  const advanceIfLiveTelemetrySeen = () => {
+    const current = source();
+    if (
+      current.lastAccepted !== undefined &&
+      current.lastAccepted.generation === current.generation
+    ) {
+      advanceSourceContinuity();
+    }
+  };
   const plan = () =>
     binding() ? JSON.stringify(seriesCheckpointIdentity(binding()!.context)) : null;
   const sameOwnerPlan = (item: Prepared) =>
@@ -183,12 +201,9 @@ export function registerManagedSourceRoutes(
           .code(409)
           .send({ error: 'managed_source_resume_unavailable', ...conflictContext() });
       // The authenticated Host independently verifies PID, creation time, executable and CFG.
-      // Map continuity qualifies result restoration, not whether fresh input may be received.
-      const execution = options.runtime.resumeManagedSource(body.sourceId, currentMatch);
+      advanceIfLiveTelemetrySeen();
       slot = makeEntry(body.ticket, body.sourceId, '', 'active', true, identity);
-      everRetired = false;
-      options.onRuntimeCommit(execution.snapshot);
-      return { ok: true, executionRestored: execution.restored };
+      return { ok: true };
     }
     if (body.action === 'rebind') {
       clearDanglingRetirement();
@@ -208,7 +223,8 @@ export function registerManagedSourceRoutes(
           .send({ error: 'managed_source_identity_changed', ...conflictContext() });
       if (pending && pending.sourceId !== body.sourceId)
         return reply.code(409).send({ error: 'managed_source_pending' });
-      const next = makeEntry(
+      if (!active || active.sourceId !== body.sourceId) advanceIfLiveTelemetrySeen();
+      slot = makeEntry(
         body.ticket,
         body.sourceId,
         slot?.requestId ?? '',
@@ -216,16 +232,7 @@ export function registerManagedSourceRoutes(
         active?.activated ?? false,
         identity,
       );
-      const reconcilesRuntime =
-        Boolean(active?.activated) &&
-        (active!.matchId !== next.matchId || active!.plan !== next.plan);
-      const execution = reconcilesRuntime
-        ? options.runtime.resumeManagedSource(body.sourceId, next.matchId)
-        : undefined;
-      slot = next;
-      everRetired = false;
-      if (execution) options.onRuntimeCommit(execution.snapshot);
-      return execution ? { ok: true, executionRestored: execution.restored } : { ok: true };
+      return { ok: true };
     }
     if (body.action === 'commit') {
       if (retirement)
@@ -238,9 +245,11 @@ export function registerManagedSourceRoutes(
       const identity = JSON.stringify(body.managedSessionIdentity);
       if (item.identity && item.identity !== identity)
         return reply.code(409).send({ error: 'managed_source_identity_changed' });
-      item.identity = identity;
-      item.phase = 'active';
-      everRetired = false;
+      if (item.phase !== 'active') {
+        advanceIfLiveTelemetrySeen();
+        item.identity = identity;
+        item.phase = 'active';
+      }
       return { ok: true };
     }
     if (body.action === 'cancel') {
@@ -327,13 +336,13 @@ export function registerManagedSourceRoutes(
     )
       return reply.code(409).send({ error: 'managed_retirement_changed' });
     const retiredId = active?.sourceId ?? retirement.sourceId;
-    if (retiredId) retiredSources.add(retiredId);
-    const committed = options.runtime.retireManagedSource();
+    if (retiredId) {
+      retiredSources.add(retiredId);
+      advanceSourceContinuity();
+    }
     slot = undefined;
     retirement = undefined;
-    everRetired = true;
     completedRetirement = body.ticket;
-    options.onRuntimeCommit(committed);
     return { ok: true };
   });
   return {
@@ -342,37 +351,9 @@ export function registerManagedSourceRoutes(
       if (sourceId !== undefined) return active?.sourceId === sourceId ? 'managed' : 'drop';
       return active ? 'drop' : 'external';
     },
-    ownerForFirstObservation(
-      sourceId: string | undefined,
-    ): { matchId: string; origin: 'fixture' | 'production' } | undefined {
-      const active = activeSlot();
-      if (
-        !active ||
-        active.sourceId !== sourceId ||
-        active.activated ||
-        !sameOwnerPlan(active) ||
-        (active.preparationId && preparationCancelled(active.preparationId)) ||
-        !active.matchId
-      )
-        return undefined;
-      return {
-        matchId: active.matchId,
-        origin: binding()?.origin === 'fixture' ? 'fixture' : 'production',
-      };
-    },
     confirmFirstObservation(sourceId: string): void {
       const active = activeSlot();
       if (active?.sourceId === sourceId) active.activated = true;
     },
-    sourceMatchesSelection(sourceId: string): boolean {
-      const active = activeSlot();
-      return Boolean(
-        active?.sourceId === sourceId &&
-        active.matchId &&
-        sameOwnerPlan(active) &&
-        (active.activated || !active.preparationId || !preparationCancelled(active.preparationId)),
-      );
-    },
-    unverifiedExternal: () => everRetired || slot?.phase === 'pending',
   };
 }

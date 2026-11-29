@@ -149,7 +149,6 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     logger: app.log,
     journal: businessJournal,
     recordDiagnostic: (code) => recordRuntimeDiagnostic('output-' + code, 'projection', false),
-    runtime: programRuntime,
   });
   if (demoRecovery) quarantineRecoveredTrial(app.log, outputService);
 
@@ -284,9 +283,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
   };
   const commitObservation = createObservationCommit({
     runtime: programRuntime,
-    beforeMutation: () => outputService.beforeRuntimeMutation(),
     publish: publishRuntimeCommit,
-    sourceMatchesSelection: (sourceId) => managedSource.sourceMatchesSelection(sourceId),
     onIgnored: (observation, disposition) =>
       performanceContext?.trigger('observation_ignored', {
         receive: observation.receive,
@@ -357,7 +354,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     originPolicy,
     controlToken,
     tournamentPath: options.localTournamentPath,
-    onRuntimeCommit: refreshRuntimeProjection,
+    onRuntimeCommit: publishRuntimeCommit,
   });
   const readResources: ReturnType<typeof registerResourceRuntime> = options.resources
     ? registerResourceRuntime(app, {
@@ -519,6 +516,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
   });
   const unsubscribeMatchBinding = subscribeRuntimeMatchBinding(matchContextController, {
     rehearseEnded: () => rehearsal?.exitFixtureRuntimeState(),
+    onMatchChanged: () => observer.settings.clearConnection(),
     connection: options.rivalhubConnection,
     readStatsActive: production.statsActive,
     publishBinding: (binding) => {
@@ -642,7 +640,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
       replaceRecorder: (next) => {
         recorder = next;
       },
-      beforeRuntimeMutation: () => outputService.beforeRuntimeMutation(),
+
       publishRuntimeCommit,
       recordRuntime: () => debugEvidenceStore.recordRuntime(programRuntime.getSnapshot()),
       clearCurrentTelemetry: () => debugEvidenceStore.clearCurrentTelemetry(),
@@ -657,16 +655,16 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
       refreshRuntimeProjection(result.snapshot);
       return result;
     },
-    getBindingState: () =>
-      matchContextController?.getActiveBinding()
-        ? {
-            contextRevision: matchContextController.getActiveRevision(),
-            operator: projectionCoordinator.getCurrent().operator,
-            ownership: programRuntime.getExecutionOwnership(
-              matchContextController.getActiveBinding()!.context.matchId,
-            ),
-          }
-        : null,
+    getBindingState: () => {
+      if (!matchContextController?.getActiveBinding()) return null;
+      const current = projectionCoordinator.getCurrent();
+      return {
+        contextRevision: matchContextController.getActiveRevision(),
+        operator: current.operator,
+        telemetryEligibleForMatch: current.telemetryEligibleForMatch,
+        mapEnded: current.program.map.phase === 'gameover',
+      };
+    },
   });
 
   registerCompanionShutdown(app, {

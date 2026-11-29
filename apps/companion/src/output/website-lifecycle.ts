@@ -58,9 +58,7 @@ export async function closeWebsiteOutput(
 export async function startWebsiteOutput(
   connection: RivalHubConnection | undefined,
   output: OutputService,
-  onStartupCleanupFailure?: (error: unknown) => void,
 ): Promise<void> {
-  void onStartupCleanupFailure;
   await output.start();
   connection?.startSourceCleanup?.();
 }
@@ -77,12 +75,8 @@ export function createWebsiteOutput({
   logger: FastifyBaseLogger;
   journal: BusinessJournal | undefined;
   recordDiagnostic: (code: string) => void;
-  runtime: Pick<
-    ProgramRuntime,
-    'getCurrentState' | 'restoreDeliveryContinuity' | 'isExecutionOwnedBy' | 'getManagedSourceId'
-  >;
 }) {
-  const { runtime, logger, journal } = options;
+  const { logger, journal } = options;
   type RuntimePeers = {
     projections: Pick<ProjectionCoordinator, 'refresh'>;
     context: Pick<
@@ -109,8 +103,6 @@ export function createWebsiteOutput({
         );
   const outputService: OutputService = new OutputService({
     ...(outbox ? { outbox } : {}),
-    isExecutionOwnedBy: (binding) =>
-      runtime.isExecutionOwnedBy(binding.context.matchId, binding.origin),
     isActiveOnlineBinding: (binding) => {
       const context = peers?.context;
       if (
@@ -202,9 +194,7 @@ export function registerWebsiteOutputRuntime(
   const { outputService, businessJournal, sessionJournal } = options;
   app.addHook('onReady', async () => {
     outputService.setCurrent(options.readProjection(), options.readBinding());
-    await startWebsiteOutput(options.connection, outputService, (error) =>
-      app.log.error({ err: error }, '网站启动所有权清理未确认，本机制作继续；修复后重启。'),
-    );
+    await startWebsiteOutput(options.connection, outputService);
     businessJournal?.runtime(
       options.readProjection(),
       options.readBinding(),

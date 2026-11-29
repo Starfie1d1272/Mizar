@@ -69,6 +69,19 @@ export class ObserverHintTimeline {
   private lastReceivedMs: number | null = null;
   private nextDueMs: number | null = null;
   private nextWindowMs: number | null = null;
+  private evictions = {
+    expired: 0,
+    mapMismatch: 0,
+    roundPassed: 0,
+    victimDead: 0,
+    contextReset: 0,
+    capacityOverflow: 0,
+  };
+  private lastEarlyEviction: {
+    reason: 'roundPassed' | 'victimDead';
+    dueRemainingMs: number;
+    roundDelta: number;
+  } | null = null;
   private sourceHealth: {
     connected: boolean;
     generation: number;
@@ -101,6 +114,8 @@ export class ObserverHintTimeline {
         this.nextWindowMs === null ? null : Math.max(0, this.nextWindowMs - this.lastNow),
       lastReset: { ...this.lastReset },
       blocked: this.blocked,
+      evictions: { ...this.evictions },
+      lastEarlyEviction: this.lastEarlyEviction ? { ...this.lastEarlyEviction } : null,
     };
   }
 
@@ -113,12 +128,35 @@ export class ObserverHintTimeline {
     }
   }
 
+  private recordUnpublishedEviction(
+    kill: BufferedKill,
+    reason: keyof ObserverHintTimeline['evictions'],
+  ) {
+    if (!kill.published) this.evictions[reason]++;
+  }
+
+  private evictBeforeShown(
+    kill: BufferedKill,
+    reason: 'roundPassed' | 'victimDead',
+    roundDelta: number,
+    now: number,
+    delayMs: number,
+  ) {
+    this.recordUnpublishedEviction(kill, reason);
+    const due = kill.shownDueMs ?? kill.sourceMs + delayMs;
+    if (!kill.published && now < due) {
+      this.lastEarlyEviction = { reason, dueRemainingMs: due - now, roundDelta };
+    }
+  }
+
   private reset(reason: string, now: number) {
     if (this.lastReset.reason !== reason || this.kills.length)
       this.lastReset = { reason, atMonotonicMs: now };
+    for (const kill of this.kills) this.recordUnpublishedEviction(kill, 'contextReset');
     this.kills = [];
     this.nextDueMs = null;
     this.nextWindowMs = null;
+    this.lastEarlyEviction = null;
   }
 
   resetForMap(now: number) {
@@ -142,7 +180,10 @@ export class ObserverHintTimeline {
       published: false,
       shownDueMs: null,
     });
-    if (this.kills.length > 4096) this.kills.shift();
+    if (this.kills.length > 4096) {
+      const overflow = this.kills.shift();
+      if (overflow) this.recordUnpublishedEviction(overflow, 'capacityOverflow');
+    }
   }
 
   project(
@@ -154,9 +195,15 @@ export class ObserverHintTimeline {
     this.lastNow = now;
     const delayMs = settings.delaySeconds * 1000;
     const previousDelayMs = (this.configuration?.delaySeconds ?? settings.delaySeconds) * 1000;
-    this.kills = this.kills.filter(
-      (kill) => now < (kill.shownDueMs ?? kill.sourceMs + Math.min(previousDelayMs, delayMs)),
-    );
+    const unexpired: BufferedKill[] = [];
+    for (const kill of this.kills) {
+      if (now < (kill.shownDueMs ?? kill.sourceMs + Math.min(previousDelayMs, delayMs))) {
+        unexpired.push(kill);
+      } else {
+        this.recordUnpublishedEviction(kill, 'expired');
+      }
+    }
+    this.kills = unexpired;
     this.nextDueMs = null;
     this.nextWindowMs = null;
     this.configuration = { ...settings };
@@ -232,7 +279,10 @@ export class ObserverHintTimeline {
     const kept: BufferedKill[] = [];
     const hints: ObserverHint[] = [];
     for (const kill of this.kills) {
-      if (kill.event.cursor.mapName !== program.map.name) continue;
+      if (kill.event.cursor.mapName !== program.map.name) {
+        this.recordUnpublishedEviction(kill, 'mapMismatch');
+        continue;
+      }
       const attacker = players.find(
         (p) => p.sourcePlayerId === kill.event.attacker!.sourcePlayerId,
       );
@@ -247,10 +297,12 @@ export class ObserverHintTimeline {
         kept.push(kill);
         continue;
       }
-      if (
-        eventRound < programRound ||
-        (eventRound === programRound && victim.lifeState === 'dead')
-      ) {
+      if (eventRound < programRound) {
+        this.evictBeforeShown(kill, 'roundPassed', programRound - eventRound, now, delayMs);
+        continue;
+      }
+      if (eventRound === programRound && victim.lifeState === 'dead') {
+        this.evictBeforeShown(kill, 'victimDead', 0, now, delayMs);
         continue;
       }
       kept.push(kill);
@@ -278,6 +330,10 @@ export class ObserverHintTimeline {
     }
 
     if (this.kills.length === 0) {
+      if (source.state === 'ended') {
+        this.blocked = 'source-ended';
+        return empty('unavailable');
+      }
       if (!source.connected) {
         this.blocked = 'source-disconnected';
         return empty('connecting');

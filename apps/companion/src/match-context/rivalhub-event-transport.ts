@@ -58,6 +58,7 @@ export interface RivalHubEventTransportHost {
   installation: () => { baseUrl: string; credential: string; installationId: string } | null;
   source: () => RivalHubTransportSource | null;
   stoppedMatchId: () => string | null;
+  isLiveSuppressed: (snapshot: LiveSnapshotV1) => boolean;
   monotonicNow: () => number;
   requireSourceState: () => void;
   isCurrentInstallation: (scope: SourceScope) => boolean;
@@ -285,6 +286,7 @@ export class RivalHubEventTransport {
     const source = this.host.source();
     if (
       this.host.stoppedMatchId() === snapshot.matchId ||
+      this.host.isLiveSuppressed(snapshot) ||
       source?.paused ||
       source?.livePaused ||
       source?.draining

@@ -2,9 +2,39 @@ import type { ProductionGuidance } from '@mizar/protocol/program-scenes';
 import { useLocalRead, type Production } from '../preparation/client';
 import type { DemoTestView } from '../preparation/demo-test';
 import { desktopInvoke } from './client';
-import { useObsStatus } from './obs-client';
+import { useObsStatus, type ObsStatus } from './obs-client';
 import { useState } from 'react';
 import './workspace.css';
+
+export function resolveProductionStreamNotice({
+  broadcastAssigned,
+  isLiveProduction,
+  connected,
+  streamPhase,
+  recording,
+}: {
+  broadcastAssigned: boolean;
+  isLiveProduction: boolean;
+  connected: boolean;
+  streamPhase?: ObsStatus['streamPhase'];
+  recording: boolean;
+}): { text: string | null; isReminder: boolean } {
+  if (!isLiveProduction || !connected || streamPhase !== 'idle') {
+    return { text: null, isReminder: false };
+  }
+  if (broadcastAssigned) {
+    return {
+      text: recording
+        ? '本地录像中 · OBS 未推流，请核对是否需要开播'
+        : '比赛进行中，OBS 未推流，请检查 OBS。',
+      isReminder: true,
+    };
+  }
+  if (recording) {
+    return { text: '本地录像中', isReminder: false };
+  }
+  return { text: null, isReminder: false };
+}
 
 export function ProductionStatus({
   matchId,
@@ -25,12 +55,17 @@ export function ProductionStatus({
     : ({ live: '已开播', offline: '未开播', unknown: '无法确认', unconfigured: '未设置' } as const)[
         guidance.bilibili
       ];
-  const reminder =
-    guidance?.broadcastAssigned &&
-    (production?.mode === 'live' || production?.mode === 'hidden') &&
-    guidance.phase === 'live' &&
-    connected &&
-    obs?.streamPhase === 'idle';
+  const isLiveProduction =
+    (production?.mode === 'live' || production?.mode === 'hidden') && guidance?.phase === 'live';
+  const recording = Boolean(connected && obs?.recording);
+  const { text: streamReminderText, isReminder: reminder } = resolveProductionStreamNotice({
+    broadcastAssigned: Boolean(guidance?.broadcastAssigned),
+    isLiveProduction,
+    connected,
+    streamPhase: obs?.streamPhase,
+    recording,
+  });
+  const recordingOnly = Boolean(streamReminderText && !reminder);
   return (
     <section
       className={`production-status${compact ? ' production-status--compact' : ''}`}
@@ -44,6 +79,7 @@ export function ProductionStatus({
       {trial?.active ||
       !compact ||
       reminder ||
+      recordingOnly ||
       guidance?.interMapReminder ||
       (guidance?.phase !== 'live' && guidance?.task !== '比赛进行中') ? (
         <strong role={compact && (reminder || guidance?.interMapReminder) ? 'status' : undefined}>
@@ -53,8 +89,8 @@ export function ProductionStatus({
                 ? 'Demo 试播 · 游戏数据已就绪'
                 : 'Demo 试播 · 等待有效观战数据'
               : 'Demo 试播 · 等待游戏启动或配置恢复'
-            : compact && reminder
-              ? '比赛进行中，OBS 未推流，请检查 OBS。'
+            : compact && streamReminderText
+              ? streamReminderText
               : compact && guidance?.interMapReminder
                 ? '图间已超过 10 分钟，请确认下一图准备情况。'
                 : (guidance?.task ?? '正在读取制作状态')}
@@ -72,7 +108,9 @@ export function ProductionStatus({
           {guidance.interMapReminder ? (
             <p role="status">图间已超过 10 分钟，请确认下一图准备情况。</p>
           ) : null}
-          {reminder ? <p role="status">比赛进行中，OBS 未推流，请检查 OBS。</p> : null}
+          {streamReminderText ? (
+            <p role={reminder ? 'status' : undefined}>{streamReminderText}</p>
+          ) : null}
           {guidance.rivalhubUrl && ['map_end', 'match_end'].includes(guidance.phase) ? (
             <a
               href={guidance.rivalhubUrl}

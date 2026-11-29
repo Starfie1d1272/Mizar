@@ -38,7 +38,7 @@ export function registerQualification(
     runtime: ProgramRuntime;
     currentRecorder: () => CaptureRecorder;
     replaceRecorder: (recorder: CaptureRecorder) => void;
-    beforeRuntimeMutation: () => void;
+
     publishRuntimeCommit: (result: ProgramCommitResult) => void;
     recordRuntime: () => void;
     clearCurrentTelemetry: () => void;
@@ -89,7 +89,6 @@ export function registerQualification(
               monotonicMs: performance.now(),
               utc: new Date().toISOString(),
             };
-            dependencies.beforeRuntimeMutation();
             const generationAdvance = dependencies.runtime.advanceProgramSourceGeneration(at);
             if (
               generationAdvance.disposition.kind !== 'accepted' ||
@@ -109,7 +108,6 @@ export function registerQualification(
           },
         }),
     onAcceptedMapReset: (result) => {
-      dependencies.beforeRuntimeMutation();
       dependencies.clearCurrentTelemetry();
       dependencies.recordRuntime();
       dependencies.publishRuntimeCommit(result);

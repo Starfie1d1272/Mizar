@@ -137,39 +137,107 @@ function nextAction(connection: Connection): SyncAction | null {
     : null;
 }
 
-function statusText(connection: Connection): string {
+export type SyncPresentation = {
+  compactLabel: string;
+  compactTone?: 'success' | 'warning';
+  detailText: string;
+};
+
+type SyncPresentationKey =
+  | 'read_error'
+  | 'loading'
+  | 'pending'
+  | 'attention'
+  | 'unpaired'
+  | 'other_device'
+  | 'stopped'
+  | 'syncing'
+  | 'inactive'
+  | 'healthy';
+
+const SYNC_COMPACT_VIEW: Record<
+  SyncPresentationKey,
+  { compactLabel: string; compactTone?: 'success' | 'warning' }
+> = {
+  read_error: { compactLabel: '比赛同步 · 状态待检查', compactTone: 'warning' },
+  loading: { compactLabel: '比赛同步' },
+  pending: { compactLabel: '比赛同步 · 同步中' },
+  attention: { compactLabel: '比赛同步 · 需要处理', compactTone: 'warning' },
+  unpaired: { compactLabel: '比赛同步 · 未连接' },
+  other_device: { compactLabel: '比赛同步 · 他机占用', compactTone: 'warning' },
+  stopped: { compactLabel: '比赛同步 · 已停止' },
+  syncing: { compactLabel: '比赛同步 · 同步中' },
+  inactive: { compactLabel: '比赛同步 · 未开启' },
+  healthy: { compactLabel: '比赛同步 · 接收中', compactTone: 'success' },
+};
+
+function resolveSyncState(
+  connection: Connection | null,
+  readError: boolean,
+): { key: SyncPresentationKey; detailText: string } {
+  if (readError) return { key: 'read_error', detailText: '暂时无法读取网站同步状态，请重新检查。' };
+  if (!connection) return { key: 'loading', detailText: '正在读取网站同步状态…' };
+  if (connection.sourceCommandPending) return { key: 'pending', detailText: '正在处理网站同步…' };
   if (
     (connection.sourceBlockedCode === 'output_unavailable' ||
       connection.sourceBlockedAction === 'output-retry') &&
     connection.sourceBlockedReason
   )
-    return connection.sourceBlockedReason;
-  if (!connection.paired) return '尚未连接网站。';
+    return { key: 'attention', detailText: connection.sourceBlockedReason };
+  if (!connection.paired) return { key: 'unpaired', detailText: '尚未连接网站。' };
   if (['authorization_expired', 'permission_denied'].includes(connection.syncHealth?.reason ?? ''))
-    return syncHealthText(connection.syncHealth);
-  if (connection.sourceBlockedReason) return connection.sourceBlockedReason;
-  if (connection.activeDeviceName) return `当前由 ${connection.activeDeviceName} 提供实时数据。`;
+    return { key: 'attention', detailText: syncHealthText(connection.syncHealth) };
+  if (connection.sourceBlockedReason)
+    return { key: 'attention', detailText: connection.sourceBlockedReason };
+  if (connection.activeDeviceName || connection.syncHealth?.status === 'other_device')
+    return {
+      key: 'other_device',
+      detailText: connection.activeDeviceName
+        ? `当前由 ${connection.activeDeviceName} 提供实时数据。`
+        : syncHealthText(connection.syncHealth),
+    };
   if (connection.activeMatchId && connection.stoppedMatchId === connection.activeMatchId)
-    return '本机网站同步已停止。';
-  if (
-    connection.activeMatchId &&
-    connection.activeSourceMatchId !== connection.activeMatchId &&
-    (connection.matchSourceRecovery === 'local_handoff' ||
-      connection.matchSourceRecovery === 'remote_cleanup')
-  )
-    return '正在后台核对本场网站同步。';
-  if (
-    connection.activeSourceMatchId !== connection.activeMatchId &&
-    connection.matchSourceRecovery === 'retained'
-  )
-    return '本场网站同步待核对，原记录已保留。';
-  if (connection.activeSourceMatchId !== connection.activeMatchId || !connection.activeMatchId)
-    return connection.syncHealth?.reason && connection.syncHealth.reason !== 'source_unavailable'
-      ? syncHealthText(connection.syncHealth)
-      : '尚未开启本场网站同步。';
-  if (connection.syncHealth?.status === 'inactive' && !connection.syncHealth.reason)
-    return '已开启网站同步，等待正式比赛数据。';
-  return syncHealthText(connection.syncHealth);
+    return { key: 'stopped', detailText: '本机网站同步已停止。' };
+  if (connection.activeSourceMatchId !== connection.activeMatchId || !connection.activeMatchId) {
+    if (
+      connection.activeMatchId &&
+      (connection.matchSourceRecovery === 'local_handoff' ||
+        connection.matchSourceRecovery === 'remote_cleanup')
+    )
+      return { key: 'syncing', detailText: '正在后台核对本场网站同步。' };
+    if (connection.matchSourceRecovery === 'retained')
+      return { key: 'attention', detailText: '本场网站同步待核对，原记录已保留。' };
+    const status = connection.syncHealth?.status;
+    return {
+      key: status === 'attention' ? 'attention' : status === 'waiting' ? 'syncing' : 'inactive',
+      detailText:
+        connection.syncHealth?.reason && connection.syncHealth.reason !== 'source_unavailable'
+          ? syncHealthText(connection.syncHealth)
+          : '尚未开启本场网站同步。',
+    };
+  }
+  const status = connection.syncHealth?.status;
+  if (status === 'healthy')
+    return { key: 'healthy', detailText: syncHealthText(connection.syncHealth) };
+  if (status === 'attention')
+    return { key: 'attention', detailText: syncHealthText(connection.syncHealth) };
+  if (status === 'waiting' || (status === 'inactive' && !connection.syncHealth?.reason))
+    return {
+      key: 'syncing',
+      detailText:
+        status === 'inactive'
+          ? '已开启网站同步，等待正式比赛数据。'
+          : syncHealthText(connection.syncHealth),
+    };
+  return { key: 'inactive', detailText: syncHealthText(connection.syncHealth) };
+}
+
+export function resolveSyncPresentation(
+  connection: Connection | null,
+  readError: boolean,
+): SyncPresentation {
+  const { key, detailText } = resolveSyncState(connection, readError);
+  return { ...SYNC_COMPACT_VIEW[key], detailText };
 }
 
 export function RivalHubLiveSourcePanel({
@@ -352,15 +420,7 @@ export function RivalHubLiveSourcePanel({
       {connection?.activeMatchTitle || currentMatchTitle ? (
         <small>当前比赛：{connection?.activeMatchTitle ?? currentMatchTitle}</small>
       ) : null}
-      <p role="status">
-        {readError
-          ? '暂时无法读取网站同步状态，请重新检查。'
-          : connection
-            ? connection.sourceCommandPending
-              ? '正在处理网站同步…'
-              : statusText(connection)
-            : '正在读取网站同步状态…'}
-      </p>
+      <p role="status">{resolveSyncPresentation(connection, readError).detailText}</p>
       {readError || visibleFeedback?.uncertain ? (
         <Button onClick={() => void read()}>重新检查状态</Button>
       ) : primary ? (
@@ -430,13 +490,16 @@ export function RivalHubLiveSourcePanel({
   if (!compact && !isReviewWindow()) return content;
   return (
     <>
-      {compact ? (
-        <Button onClick={() => setOpen(true)}>
-          {connection?.syncHealth?.status === 'healthy' && !readError
-            ? '比赛同步 · 接收中'
-            : '比赛同步'}
-        </Button>
-      ) : null}
+      {compact
+        ? (() => {
+            const presentation = resolveSyncPresentation(connection, readError);
+            return (
+              <Button data-tone={presentation.compactTone} onClick={() => setOpen(true)}>
+                {presentation.compactLabel}
+              </Button>
+            );
+          })()
+        : null}
       <ReviewDialog
         kind="sync"
         open={open}

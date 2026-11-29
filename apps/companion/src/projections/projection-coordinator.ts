@@ -55,6 +55,7 @@ export interface ProjectionBundle {
   readonly operator: OperatorProjection;
   readonly assist: ObserverAssistProjection;
   readonly identity: IdentityResolution;
+  readonly telemetryEligibleForMatch: boolean;
 }
 
 export interface ProjectionPublishers {
@@ -267,6 +268,7 @@ export class ProjectionCoordinator {
     if (!binding || (previousMatch !== undefined && previousMatch !== binding.context.matchId)) {
       const runtime = committed.current;
       this.activeLineup = emptyActiveLineup(runtime.programSource.generation, runtime.map.epoch);
+      this.resetObserverAssist();
     }
     return this.refresh(false, committed, true);
   }
@@ -374,7 +376,14 @@ export class ProjectionCoordinator {
         nowMonotonicMs,
       });
       const assist = this.assistance(program, nowMonotonicMs);
-      this.current = { program, radar, operator, assist, identity };
+      this.current = {
+        program,
+        radar,
+        operator,
+        assist,
+        identity,
+        telemetryEligibleForMatch: runtimeSnapshot.telemetryEligibleForMatch,
+      };
       this.scheduleStaleDeadline(
         runtimeView,
         program,
