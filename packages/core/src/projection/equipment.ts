@@ -16,7 +16,9 @@ export interface EquipmentMetadata {
   readonly kind: 'firearm' | 'melee' | 'utility' | 'equipment' | 'objective';
   readonly family: string;
 }
-export type EquipmentCatalog = Readonly<Record<string, EquipmentMetadata>>;
+export type EquipmentCatalog =
+  | Readonly<Record<string, EquipmentMetadata>>
+  | ((weaponName: string) => EquipmentMetadata | undefined);
 export interface UtilityCounts {
   readonly smoke: number;
   readonly fire: number;
@@ -77,9 +79,11 @@ export function projectPlayerEquipment(
       hasC4,
     };
   const sorted = [...weapons].sort((a, b) => a.sourceWeaponId.localeCompare(b.sourceWeaponId));
+  const resolveCatalogItem = (weaponName: string): EquipmentMetadata | undefined =>
+    typeof catalog === 'function' ? catalog(weaponName) : catalog?.[weaponName];
   const known = sorted.map((weapon) => ({
     weapon,
-    item: weapon.name === undefined ? undefined : catalog?.[weapon.name],
+    item: weapon.name === undefined ? undefined : resolveCatalogItem(weapon.name),
   }));
   const available = known.every(({ item }) => item !== undefined);
   const firearms = known.filter(({ item }) => item?.kind === 'firearm' && item.family !== 'pistol');

@@ -13,7 +13,7 @@ export interface Cs2EvidenceReference {
   readonly reference: string;
 }
 
-export interface Cs2ItemCatalogEntry {
+export interface Cs2ItemMetadata {
   readonly canonicalKey: string;
   readonly gameDataId: string | null;
   readonly sourcePath: string;
@@ -24,11 +24,6 @@ export interface Cs2ItemCatalogEntry {
   readonly ammoPresentation: Cs2AmmoPresentation;
   readonly tintMode: Cs2AssetTintMode;
   readonly evidence: readonly Cs2EvidenceReference[];
-}
-
-export interface Cs2ItemMetadata extends Cs2ItemCatalogEntry {
-  readonly gsiWeaponNames: readonly string[];
-  readonly aliases: readonly string[];
 }
 
 export interface Cs2ItemCatalogFile {

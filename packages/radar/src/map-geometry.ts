@@ -1,4 +1,4 @@
-import { classifyMapLayer, worldToNormalized, type MapDefinition } from '@cs2-toolkit/game-data';
+import { classifyMapLayer, worldToNormalized } from '@cs2-toolkit/game-data';
 import type { ObservedVector3 } from '@mizar/core/telemetry';
 
 export type RadarLayer = 'single' | 'upper' | 'lower' | 'unknown';
@@ -68,27 +68,6 @@ function hasUsableCalibration(geometry: MapGeometry): boolean {
   );
 }
 
-function toToolkitMapDefinition(geometry: MapGeometry): MapDefinition {
-  return {
-    id: geometry.mapKey,
-    name: geometry.mapKey,
-    aliases: [],
-    mode: 'defusal',
-    calibration: {
-      posX: geometry.originWorld.x,
-      posY: geometry.originWorld.y,
-      scale: geometry.scaleWorldUnitsPerPixel,
-      referenceSize: geometry.referenceSize.width,
-      splitZ: geometry.layerRule.kind === 'z-threshold' ? geometry.layerRule.splitZ : null,
-      verticalSections: null,
-      calibrationSha256: '',
-    },
-    radarAssets: null,
-    compatibilitySha256: null,
-    sourceRef: geometry.calibrationRevision,
-  };
-}
-
 export function classifyRadarLayer(z: number | null, geometry: MapGeometry): RadarLayer {
   // Mizar host semantics: single-layer maps always classify as 'single' even when Z is missing.
   if (geometry.layerRule.kind === 'single') {
@@ -99,11 +78,8 @@ export function classifyRadarLayer(z: number | null, geometry: MapGeometry): Rad
     return 'unknown';
   }
 
-  const layer = classifyMapLayer(z, toToolkitMapDefinition(geometry));
-  if (layer === 'default') {
-    return 'upper';
-  }
-  return layer;
+  const layer = classifyMapLayer(z, { splitZ: geometry.layerRule.splitZ });
+  return layer === 'default' ? 'upper' : layer;
 }
 
 export function projectWorldPosition(
@@ -121,7 +97,12 @@ export function projectWorldPosition(
 
   const normalized = worldToNormalized(
     { x: position.x, y: position.y },
-    toToolkitMapDefinition(geometry),
+    {
+      posX: geometry.originWorld.x,
+      posY: geometry.originWorld.y,
+      scale: geometry.scaleWorldUnitsPerPixel,
+      referenceSize: geometry.referenceSize.width,
+    },
   );
   const x = normalized.x;
   const y =

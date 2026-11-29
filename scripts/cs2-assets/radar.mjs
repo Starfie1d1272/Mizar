@@ -1,6 +1,8 @@
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { Buffer } from 'node:buffer';
+import { createRequire } from 'node:module';
 import { basename, dirname, join, relative } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   assert,
   PACKAGE_ROOT,
@@ -226,6 +228,13 @@ export async function verifyRadarAssets(generatedRoot = join(PACKAGE_ROOT, 'gene
     JSON.stringify(Object.keys(manifest.maps).sort()) === JSON.stringify([...keys].sort()),
     'Radar map coverage differs from canonical registry',
   );
+  const radarRequire = createRequire(join(REPOSITORY_ROOT, 'packages/radar/package.json'));
+  const gameData = await import(pathToFileURL(radarRequire.resolve('@cs2-toolkit/game-data')).href);
+  const gameDataResolution = gameData.resolveSnapshot({
+    mode: 'realtime',
+    allowRealtimeFallback: true,
+  });
+  assert(gameDataResolution.snapshot !== null, 'Failed to resolve @cs2-toolkit/game-data snapshot');
   const expected = new Set();
   for (const key of keys) {
     const meta = manifest.metadata[key];
@@ -247,6 +256,29 @@ export async function verifyRadarAssets(generatedRoot = join(PACKAGE_ROOT, 'gene
     );
     const assets = manifest.maps[key];
     assert(assets.overview, `Missing overview: ${key}`);
+    const toolkitMap = gameData.getMap(gameDataResolution.snapshot, key);
+    assert(toolkitMap !== null, `Toolkit game-data missing map: ${key}`);
+    const expectedSplitZ = overview.verticalsections
+      ? Number(overview.verticalsections.default.AltitudeMin)
+      : null;
+    assert(
+      toolkitMap.calibration.posX === meta.posX &&
+        toolkitMap.calibration.posY === meta.posY &&
+        toolkitMap.calibration.scale === meta.scale &&
+        toolkitMap.calibration.referenceSize === 1024 &&
+        toolkitMap.calibration.splitZ === expectedSplitZ,
+      `Toolkit calibration drift detected for ${key}; inspect radar asset compatibility before bumping calibrationRevision`,
+    );
+    assert(
+      toolkitMap.radarAssets?.default?.vtexSha256 === assets.overview.sourceSha256,
+      `Toolkit default vtexSha256 drift detected for ${key}`,
+    );
+    if (assets.lower) {
+      assert(
+        toolkitMap.radarAssets?.lower?.vtexSha256 === assets.lower.sourceSha256,
+        `Toolkit lower vtexSha256 drift detected for ${key}`,
+      );
+    }
     if (overview.verticalsections) assert(assets.upper && assets.lower, `Missing floor: ${key}`);
     for (const [layer, asset] of Object.entries(assets)) {
       assert(['overview', 'upper', 'lower'].includes(layer), 'Unknown asset layer');

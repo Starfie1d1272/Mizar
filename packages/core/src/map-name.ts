@@ -9,21 +9,13 @@ if (gameDataResolution.snapshot === null) {
 }
 const gameDataSnapshot = gameDataResolution.snapshot;
 
-/** Host-retained display aliases not yet covered by @cs2-toolkit/game-data. */
-const HOST_MAP_ALIASES: Readonly<Record<string, string>> = Object.freeze({
-  'dust ii': 'de_dust2',
-});
-
 /**
  * Normalizes a CS2 map name via @cs2-toolkit/game-data while retaining
- * Mizar's host semantics: whitespace normalization, Roman-numeral Dust II alias,
- * and passthrough of unknown map names.
+ * Mizar's host semantics: whitespace normalization and passthrough of unknown map names.
  */
 export function canonicalizeCs2MapName(value: string): string | null {
   const normalized = value.trim().toLowerCase().replace(/\s+/g, ' ');
   if (normalized.length === 0) return null;
-  const hostAlias = HOST_MAP_ALIASES[normalized];
-  if (hostAlias !== undefined) return hostAlias;
   return resolveMapId(gameDataSnapshot, normalized) ?? normalized;
 }
 

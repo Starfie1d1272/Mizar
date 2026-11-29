@@ -26,7 +26,8 @@ if (gameDataResolution.snapshot === null) {
 }
 const gameDataSnapshot = gameDataResolution.snapshot;
 
-export const RADAR_CALIBRATION_REVISION: string = gameDataResolution.revision;
+/** Preserved external compatibility revision for the 10-map radar contract (e.g. RivalHub radar-view). */
+export const RADAR_CALIBRATION_REVISION = 'cs2-overview/2026-09-16' as const;
 
 function toMapGeometry(map: MapDefinition, calibrationRevision: string): MapGeometry {
   const { posX, posY, scale, referenceSize, splitZ } = map.calibration;

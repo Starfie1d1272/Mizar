@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@mizar/core": "workspace:*",
-    "@cs2-toolkit/game-data": "file:../../vendor/cs2-toolkit-game-data-0.1.0.tgz"
+    "@cs2-toolkit/game-data": "0.1.1"
   },
   "devDependencies": {
     "@typescript/native": "catalog:"
