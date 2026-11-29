@@ -788,4 +788,97 @@ describe('Direct match switching & source continuity isolation', () => {
     await app.close();
     await runtime.close();
   });
+
+  it('does not mark map as consumed on map_mismatch so switching to the right-map match binds immediately', async () => {
+    const matchA = makeMatch('11111111-1111-4111-8111-111111111119', ['de_inferno'], ROSTER_A);
+    const matchB = makeMatch('22222222-2222-4222-8222-222222222229', ['de_mirage'], ROSTER_A);
+    const runtime = createProgramRuntime('prod-map-mismatch');
+
+    runtime.bindContext(matchA, 'online');
+    runtime.acceptObservation(makeObservation(1, 'de_mirage', ROSTER_A, 4, 2, 'live'));
+    expect(runtime.getSnapshot().seriesProgress?.bindingState).toBe('unbound');
+    expect(runtime.getSnapshot().seriesProgress?.maps[0]?.executionMapEpoch).toBeNull();
+
+    // Match A only emitted a map_mismatch diagnostic without binding mapEpoch -> consumedMap stays null.
+    const snapB = runtime.bindContext(matchB, 'online');
+    expect(snapB.telemetryEligibleForMatch).toBe(true);
+    expect(snapB.seriesProgress?.bindingState).toBe('bound');
+    expect(snapB.seriesProgress?.currentMapOrder).toBe(1);
+    await runtime.close();
+  });
+
+  it('rejects operator confirm-current-map during gameover and leaves SeriesProgress untouched', async () => {
+    const app = Fastify();
+    const matchA = makeMatch('11111111-1111-4111-8111-111111111120', ['de_mirage'], ROSTER_A);
+    const matchB = makeMatch('22222222-2222-4222-8222-222222222230', ['de_mirage'], ROSTER_A);
+    let binding = makeBinding(matchA);
+    const runtime = createProgramRuntime('prod-gameover-reject');
+    const coordinator = createProjectionCoordinator({
+      programRuntime: runtime,
+      cstvSources: createCstvSourceManagers(),
+      matchContextBinding: binding,
+      nowMonotonicMs: () => 2000,
+    });
+    const originPolicy = createLocalWebOriginPolicy({
+      host: '127.0.0.1',
+      allowedOrigins: ['http://127.0.0.1:3000'],
+    });
+    registerOperatorCommandRoutes(app, {
+      originPolicy,
+      execute: (command) => {
+        const result = runtime.executeOperatorCommand(command);
+        coordinator.refresh(false, result.snapshot);
+        return result;
+      },
+      getBindingState: () => {
+        const current = coordinator.getCurrent();
+        return {
+          contextRevision: binding.context.matchId,
+          operator: current.operator,
+          telemetryEligibleForMatch: current.telemetryEligibleForMatch,
+          mapEnded: current.program.map.phase === 'gameover',
+        };
+      },
+    });
+
+    coordinator.setMatchContextBinding(binding, runtime.bindContext(matchA, 'online'));
+    coordinator.afterRuntimeMutation(
+      runtime.acceptObservation(makeObservation(1, 'de_mirage', ROSTER_A, 13, 9, 'gameover')),
+    );
+
+    // Switch to Match B while CS2 is still on gameover: view.canBind is false & command is rejected.
+    binding = makeBinding(matchB);
+    coordinator.setMatchContextBinding(binding, runtime.bindContext(matchB, 'online'));
+    const beforeProgress = structuredClone(runtime.getSnapshot().seriesProgress);
+
+    const viewRes = await app.inject({ method: 'GET', url: '/local/v1/series-binding' });
+    const view = viewRes.json().binding as { canBind: boolean; revision: string };
+    expect(view.canBind).toBe(false);
+
+    const bindRes = await app.inject({
+      method: 'POST',
+      url: '/operator/series/bind',
+      headers: { origin: 'http://127.0.0.1:3000' },
+      payload: {
+        kind: 'bind-current-map-execution-to-series-map',
+        mapOrder: 1,
+        expectedRevision: view.revision,
+        reason: 'Attempt bind on gameover',
+      },
+    });
+    expect(bindRes.statusCode).toBe(409);
+
+    const direct = runtime.executeOperatorCommand({
+      kind: 'bind-current-map-execution-to-series-map',
+      mapOrder: 1,
+      reason: 'Direct attempt on gameover',
+    });
+    expect(direct.ok).toBe(false);
+    expect(direct.code).toBe('operator_bind_rejected');
+    expect(runtime.getSnapshot().seriesProgress).toEqual(beforeProgress);
+
+    await coordinator.close();
+    await app.close();
+    await runtime.close();
+  });
 });

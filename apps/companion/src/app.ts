@@ -662,6 +662,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
         contextRevision: matchContextController.getActiveRevision(),
         operator: current.operator,
         telemetryEligibleForMatch: current.telemetryEligibleForMatch,
+        mapEnded: current.program.map.phase === 'gameover',
       };
     },
   });

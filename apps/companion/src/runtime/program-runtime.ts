@@ -431,8 +431,7 @@ export class ProgramRuntime {
       this.state.map.epoch > 0 &&
       this.state.programSource.lastAccepted?.generation === this.state.programSource.generation &&
       this.identity.state !== 'mismatch' &&
-      (this.seriesProgress.maps.some((map) => map.executionMapEpoch === this.state.map.epoch) ||
-        reduced.changed)
+      this.seriesProgress.maps.some((map) => map.executionMapEpoch === this.state.map.epoch)
     ) {
       this.consumedMap = { matchId: context.matchId, mapEpoch: this.state.map.epoch };
     }
@@ -471,7 +470,8 @@ export class ProgramRuntime {
       return { ok: false, progress: null, code: 'series_unbound' };
     }
 
-    if (command.reason.trim().length === 0) {
+    const observation = this.seriesObservation();
+    if (command.reason.trim().length === 0 || observation.mapEnded) {
       return {
         ok: false,
         progress: this.seriesProgress,
@@ -489,26 +489,31 @@ export class ProgramRuntime {
     };
     const reduced = reduceSeriesProgress(this.seriesProgress, {
       events: [event],
-      observation: this.seriesObservation(),
+      observation,
       sideProof: this.seriesSideProof,
     });
-    this.seriesProgress = reduced.progress;
-    const target = this.seriesProgress.maps.find((map) => map.mapOrder === command.mapOrder);
+    const target = reduced.progress.maps.find((map) => map.mapOrder === command.mapOrder);
     const ok =
       target?.status === 'current' &&
       target.executionMapEpoch === this.state.map.epoch &&
-      this.seriesProgress.currentMapOrder === command.mapOrder &&
-      this.seriesProgress.bindingState === 'bound';
-    if (ok) {
-      this.consumedMap = { matchId: this.seriesContext.matchId, mapEpoch: this.state.map.epoch };
+      reduced.progress.currentMapOrder === command.mapOrder &&
+      reduced.progress.bindingState === 'bound';
+    if (!ok) {
+      return {
+        ok: false,
+        progress: this.seriesProgress,
+        code: 'operator_bind_rejected',
+      };
     }
+    this.seriesProgress = reduced.progress;
+    this.consumedMap = { matchId: this.seriesContext.matchId, mapEpoch: this.state.map.epoch };
     if (reduced.changed && !this.fixtureSeriesProgressActive && this.seriesOrigin !== 'fixture') {
       this.persistSeriesProgress();
     }
     return {
-      ok,
+      ok: true,
       progress: this.seriesProgress,
-      code: ok ? 'operator_bind_applied' : 'operator_bind_rejected',
+      code: 'operator_bind_applied',
     };
   }
 
