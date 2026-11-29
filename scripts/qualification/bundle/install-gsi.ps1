@@ -1,4 +1,4 @@
-﻿param([string]$Cs2Root, [switch]$Product, [switch]$Automatic)
+param([string]$Cs2Root, [switch]$Product, [switch]$Automatic)
 . (Join-Path $PSScriptRoot 'common.ps1')
 trap { Write-Cs2OperationFailure -Failure $_ -Stage 'install'; exit 1 }
 . (Join-Path $PSScriptRoot 'gsi-discovery.ps1')
@@ -41,7 +41,10 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
         Remove-Item -LiteralPath $script:QualificationStateRoot -Recurse -Force
         Write-Output '已清理预发布 RivalHub Broadcast GSI 安装记录，继续安装 Mizar。'
     } else {
-        if ($Cs2Root) { Stop-Cs2Discovery 'restore-before-selection' }
+        if ($Cs2Root) {
+            $requestedCfg = Join-Path (Resolve-CfgDirectory -ExplicitRoot $Cs2Root) $MIZAR_GSI_CFG_NAME
+            if ($requestedCfg -ine $existingCfgPath) { Stop-Cs2Discovery 'restore-before-selection' }
+        }
         if (-not (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) -or
             (Get-FileHash -LiteralPath $existingCfgPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne [string]$existing.cfgFingerprint) {
             if (-not $Product -or $existingCfgName -ine $MIZAR_GSI_CFG_NAME) { Stop-Cs2Discovery 'gsi-file-changed' }
@@ -109,7 +112,7 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
     }
 }
 
-$cfgDirectory = Resolve-CfgDirectory -ExplicitRoot $Cs2Root
+$cfgDirectory = if ($Automatic) { $safeDirectory } else { Resolve-CfgDirectory -ExplicitRoot $Cs2Root }
 $cfgPath = Join-Path $cfgDirectory $MIZAR_GSI_CFG_NAME
 $legacyCfgPath = Join-Path $cfgDirectory $LEGACY_GSI_CFG_NAME
 New-Item -ItemType Directory -Force -Path $script:QualificationStateRoot | Out-Null

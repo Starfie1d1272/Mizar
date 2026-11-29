@@ -53,6 +53,7 @@ $runState = [ordered]@{
     gsiToken = [string]$install.gsiToken
     controlToken = $controlToken
     cfgPath = [string]$install.cfgPath
+    cfgFingerprint = [string]$install.cfgFingerprint
     backupPath = $install.backupPath
     hadExistingConfig = [bool]$install.hadExistingConfig
     artifactSha256 = [string]$artifact.artifactSha256

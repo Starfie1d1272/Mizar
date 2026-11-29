@@ -1,4 +1,4 @@
-﻿# Export only bounded error codes; raw PowerShell errors never cross desktop IPC.
+# Export only bounded error codes; raw PowerShell errors never cross desktop IPC.
 function Write-Cs2OperationFailure {
     param([System.Management.Automation.ErrorRecord]$Failure, [string]$Stage)
     [Console]::Error.WriteLine(($Failure | Format-List * -Force | Out-String))
@@ -215,17 +215,38 @@ function Test-ProcessRunning {
 
 function Restore-InstalledGsiConfig {
     param($State)
-    if ($null -eq $State -or $null -eq $State.cfgPath) { return }
+    if ($null -eq $State -or [string]::IsNullOrWhiteSpace([string]$State.cfgPath)) { return $true }
     $cfgPath = [string]$State.cfgPath
+    if (-not (Test-Path -LiteralPath $cfgPath)) {
+        if ($null -ne $State.backupPath -and (Test-Path -LiteralPath $State.backupPath -PathType Leaf)) {
+            Remove-Item -LiteralPath $State.backupPath -Force
+        }
+        return $true
+    }
+    if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf)) {
+        Write-Warning "当前 GSI 配置路径不是有效文件，已保留现有路径与原始备份：$cfgPath"
+        return $false
+    }
+    $expectedFingerprint = if ($State.PSObject.Properties.Name -contains 'cfgFingerprint') { [string]$State.cfgFingerprint } else { '' }
+    if ($expectedFingerprint -notmatch '^[a-fA-F0-9]{64}$') {
+        Write-Warning "缺少可信的 GSI 配置指纹，已保留当前文件与原始备份：$cfgPath"
+        return $false
+    }
+    $actualFingerprint = (Get-FileHash -LiteralPath $cfgPath -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($actualFingerprint -ine $expectedFingerprint) {
+        Write-Warning "当前 GSI 配置已被外部修改，已保留当前文件与原始备份：$cfgPath"
+        return $false
+    }
     if ([bool]$State.hadExistingConfig) {
         if ($null -eq $State.backupPath -or -not (Test-Path -LiteralPath $State.backupPath -PathType Leaf)) {
             throw "无法恢复原 GSI 配置：备份文件不存在"
         }
         Copy-Item -LiteralPath $State.backupPath -Destination $cfgPath -Force
-    } elseif (Test-Path -LiteralPath $cfgPath -PathType Leaf) {
+    } else {
         Remove-Item -LiteralPath $cfgPath -Force
     }
     if ($null -ne $State.backupPath -and (Test-Path -LiteralPath $State.backupPath -PathType Leaf)) {
         Remove-Item -LiteralPath $State.backupPath -Force
     }
+    return $true
 }

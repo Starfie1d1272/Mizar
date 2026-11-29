@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory = $true)][string]$Cs2Root, [switch]$Product)
+param([Parameter(Mandatory = $true)][string]$Cs2Root, [switch]$Product)
 . (Join-Path $PSScriptRoot 'common.ps1')
 trap { Write-Cs2OperationFailure -Failure $_ -Stage 'selection'; exit 1 }
 . (Join-Path $PSScriptRoot 'gsi-discovery.ps1')
@@ -15,15 +15,5 @@ if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
     try { $journal = Read-JsonFile $journalPath } catch { Stop-Cs2Discovery 'record-unreadable' -Cause $_.Exception }
     if ([string]$journal.cfgDirectory -ine $installation.cfg) { Stop-Cs2Discovery 'restore-before-selection' }
 }
-$selectionPath = Get-Cs2SelectionPath
-$directory = Split-Path -Parent $selectionPath
-New-Item -ItemType Directory -Force -Path $directory | Out-Null
-$temporary = Join-Path $directory ([IO.Path]::GetRandomFileName())
-try {
-    Write-JsonFile $temporary @{ version = 1; root = $installation.root }
-    if (Test-Path -LiteralPath $selectionPath -PathType Leaf) { [IO.File]::Replace($temporary, $selectionPath, [NullString]::Value) }
-    else { [IO.File]::Move($temporary, $selectionPath) }
-} finally {
-    if (Test-Path -LiteralPath $temporary -PathType Leaf) { Remove-Item -LiteralPath $temporary -Force }
-}
+Save-Cs2Selection -Root $installation.root
 Clear-Cs2OperationError
