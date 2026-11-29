@@ -115,9 +115,8 @@ export function reduceObjectiveTiming(
   let explosionDurationSeconds: number | null = null;
   let plantActionDurationSeconds: number | null = null;
   let defuseActionDurationSeconds: number | null = null;
-  const defuseActionSourcePlayerId =
-    !roundOver && state === 'defusing' ? (bomb?.sourcePlayerId ?? null) : null;
-  if (!roundOver && state === 'defusing') {
+  const defuseActionSourcePlayerId = state === 'defusing' ? (bomb?.sourcePlayerId ?? null) : null;
+  if (state === 'defusing') {
     // More than five seconds proves a ten-second action even on late join.
     // Otherwise only a witnessed start supplies a denominator; it does not
     // invent equipment evidence for a player whose kit field is absent.
@@ -148,7 +147,7 @@ export function reduceObjectiveTiming(
       defuseActionDurationSeconds = previous.defuseActionDurationSeconds;
   }
   if (contiguous) {
-    if (!roundOver && state === 'planting') {
+    if (state === 'planting') {
       plantActionDurationSeconds =
         previous.lastBombState === 'planting'
           ? previous.plantActionDurationSeconds
@@ -156,7 +155,7 @@ export function reduceObjectiveTiming(
             ? denominator
             : null;
     }
-    if (state === 'planted' || (!roundOver && state === 'defusing')) {
+    if (state === 'planted' || state === 'defusing') {
       explosionDurationSeconds = previous.explosionDurationSeconds;
       if (state === 'planted' && previous.lastBombState === 'planting')
         explosionDurationSeconds = denominator;

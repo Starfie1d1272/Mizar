@@ -211,17 +211,35 @@ it('keeps explosion countdown and bombDamage across live -> over+planted save ph
     lethal: false,
   });
 
-  const exploded = stepAndProject(
+  const saveOverOmittedCountdown = stepAndProject(
     saveOver.state,
     saveOver.lineup,
     makeObservation({
       seq: 3,
-      nowMs: 13100,
+      nowMs: 4200,
+      roundPhase: 'over',
+      bombState: 'planted',
+      players,
+    }),
+    4250,
+  );
+  expect(saveOverOmittedCountdown.projection.bomb?.explosion?.remainingSeconds).toBeCloseTo(
+    8.75,
+    2,
+  );
+  expect(saveOverOmittedCountdown.projection.bombDamage.status).toBe('available');
+
+  const exploded = stepAndProject(
+    saveOverOmittedCountdown.state,
+    saveOverOmittedCountdown.lineup,
+    makeObservation({
+      seq: 4,
+      nowMs: 5000,
       roundPhase: 'over',
       bombState: 'exploded',
       players,
     }),
-    13150,
+    5050,
   );
   expect(exploded.projection.bomb?.state).toBe('exploded');
   expect(exploded.projection.bomb?.explosion).toBeNull();

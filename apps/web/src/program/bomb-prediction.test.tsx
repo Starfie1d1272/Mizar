@@ -16,11 +16,7 @@ import type {
   TelemetryObservation,
 } from '@mizar/core/telemetry';
 import { getBuiltinResolvedPreset } from '@mizar/hud-config';
-import {
-  PlayerRail,
-  buildMatchHeaderPresentation,
-  buildObjectiveCenterPresentation,
-} from '@mizar/hud-view';
+import { PlayerRail, buildMatchHeaderPresentation } from '@mizar/hud-view';
 import { LOCAL_PROTOCOL_VERSION, PROGRAM_SCHEMA_VERSION } from '@mizar/protocol';
 import { programSnapshotSchema, type ProgramSnapshot } from '@mizar/protocol/program';
 
@@ -203,13 +199,8 @@ describe('Real runtime -> projection -> HUD bomb prediction', () => {
     );
 
     const headerFar = buildMatchHeaderPresentation(s2OverFar.snapshot.payload);
-    const objFar = buildObjectiveCenterPresentation(
-      s2OverFar.snapshot.payload,
-      headerFar.teamA,
-      headerFar.teamB,
-    );
-    expect(objFar.mode).toBe('normal');
-    expect(objFar.danger).toBe(false);
+    expect(headerFar.objective.mode).toBe('normal');
+    expect(headerFar.objective.danger).toBe(false);
 
     act(() => {
       root.render(
@@ -239,13 +230,8 @@ describe('Real runtime -> projection -> HUD bomb prediction', () => {
       15050,
     );
     const headerNear = buildMatchHeaderPresentation(s3OverNear.snapshot.payload);
-    const objNear = buildObjectiveCenterPresentation(
-      s3OverNear.snapshot.payload,
-      headerNear.teamA,
-      headerNear.teamB,
-    );
-    expect(objNear.mode).toBe('normal');
-    expect(objNear.danger).toBe(false);
+    expect(headerNear.objective.mode).toBe('normal');
+    expect(headerNear.objective.danger).toBe(false);
 
     act(() => {
       root.render(

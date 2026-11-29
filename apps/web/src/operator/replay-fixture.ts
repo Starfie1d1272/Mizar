@@ -207,11 +207,49 @@ function legacyProgramV8(value: unknown): unknown {
     lossBonus: null,
     utility: null,
   };
+  const rawBombDamage = (snapshot.payload as { bombDamage?: unknown })?.bombDamage as
+    { status?: unknown; reason?: unknown; players?: unknown } | undefined;
+  const bombDamage =
+    rawBombDamage &&
+    (rawBombDamage.status === 'available' || rawBombDamage.status === 'unavailable') &&
+    Array.isArray(rawBombDamage.players)
+      ? {
+          status: rawBombDamage.status,
+          reason: typeof rawBombDamage.reason === 'string' ? rawBombDamage.reason : null,
+          players: rawBombDamage.players.map(
+            (player: {
+              sourcePlayerId?: unknown;
+              status?: unknown;
+              reason?: unknown;
+              damage?: unknown;
+              hpAfter?: unknown;
+              lethal?: unknown;
+            }) =>
+              player.status === 'predicted'
+                ? {
+                    sourcePlayerId: String(player.sourcePlayerId ?? ''),
+                    status: 'predicted' as const,
+                    damage: Math.max(0, Math.round(Number(player.damage ?? 0))),
+                    hpAfter: Math.max(0, Math.round(Number(player.hpAfter ?? 0))),
+                    lethal: Boolean(player.lethal),
+                  }
+                : {
+                    sourcePlayerId: String(player.sourcePlayerId ?? ''),
+                    status: 'unavailable' as const,
+                    reason:
+                      typeof player.reason === 'string' && player.reason !== 'prediction-loading'
+                        ? player.reason
+                        : 'preview-unavailable',
+                  },
+          ),
+        }
+      : { status: 'unavailable' as const, reason: 'inactive', players: [] };
   return {
     ...snapshot,
     schemaVersion: PROGRAM_SCHEMA_VERSION,
     payload: {
       ...snapshot.payload,
+      bombDamage,
       teamEconomy: { ct: economy, t: economy },
       players: snapshot.payload.players.map(
         (player: {
