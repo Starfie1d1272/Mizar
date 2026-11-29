@@ -70,6 +70,7 @@ export type { BombDamageProjection } from './bomb-damage.js';
 export { projectPlayerEquipment, projectTeamEconomy } from './equipment.js';
 export type {
   EquipmentCatalog,
+  EquipmentLookup,
   EquipmentMetadata,
   PlayerEquipmentContext,
   PlayerEquipmentProjection,

@@ -29,7 +29,7 @@ import {
   RADAR_SCHEMA_VERSION,
 } from '@mizar/protocol/version';
 import { projectRadarFrame, type RadarFrame } from '@mizar/radar';
-import { CS2_ITEM_CATALOG } from '@mizar/cs2-assets';
+import { resolveCs2ItemByGsiName } from '@mizar/cs2-assets';
 
 import type { MatchContextBinding } from '../match-context/index.js';
 import type { CstvSourceManagers } from '../telemetry/cstv-source-manager.js';
@@ -97,11 +97,12 @@ export interface ProjectionScheduler {
 
 const OPERATOR_HEARTBEAT_THROTTLE_MS = 1_000;
 const defaultNowMonotonicMs = (): number => globalThis.performance.now();
-const equipmentCatalog = Object.fromEntries(
-  CS2_ITEM_CATALOG.flatMap(({ canonicalKey, kind, family, gsiWeaponNames, aliases }) =>
-    [...gsiWeaponNames, ...aliases].map((name) => [name, { canonicalKey, kind, family }]),
-  ),
-);
+const equipmentCatalog = (weaponName: string) => {
+  const resolution = resolveCs2ItemByGsiName(weaponName);
+  if (resolution.kind !== 'known') return undefined;
+  const { canonicalKey, kind, family } = resolution.item;
+  return { canonicalKey, kind, family };
+};
 const defaultScheduler: ProjectionScheduler = {
   setTimeout: (callback, delayMs) => setTimeout(callback, delayMs),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),

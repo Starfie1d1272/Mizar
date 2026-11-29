@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { SUPPORTED_RADAR_MAP_KEYS, defaultMapGeometryProvider } from '@mizar/radar';
 import { getRadarArtwork } from '../src/assets.js';
 import { RadarView } from '../src/Radar.js';
 import { RadarPresentation } from '../src/presentation.js';
@@ -242,5 +243,30 @@ describe('WebGL 2 radar renderer and scheduling', () => {
     renderer.handleContextLost();
     expect(renderer.handleContextRestored()).toBe(true);
     renderer.dispose();
+  });
+
+  it('retains cs2-overview/2026-09-16 revision across all 10 supported maps and consumes historical radar frames', () => {
+    expect(SUPPORTED_RADAR_MAP_KEYS).toHaveLength(10);
+    expect(defaultMapGeometryProvider.resolve('de_cbble')).toBeNull();
+
+    for (const mapKey of SUPPORTED_RADAR_MAP_KEYS) {
+      const geometry = defaultMapGeometryProvider.resolve(mapKey);
+      const artwork = getRadarArtwork(mapKey);
+      expect(geometry?.calibrationRevision).toBe('cs2-overview/2026-09-16');
+      expect(artwork?.calibrationRevision).toBe('cs2-overview/2026-09-16');
+    }
+
+    const model = new RadarPresentation();
+    const historicalFrame: RadarViewFrame = {
+      ...makeFrame(1, 0.5),
+      mapName: 'de_nuke',
+      calibrationRevision: 'cs2-overview/2026-09-16',
+      layers: ['upper', 'lower'],
+      activeLayer: 'upper',
+    };
+    model.accept(historicalFrame, 1000);
+    model.tick(1000, false, false);
+    expect(model.diagnosticReason).toBeNull();
+    expect(model.unsupportedMap).toBeNull();
   });
 });

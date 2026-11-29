@@ -1,4 +1,14 @@
+import { getLossBonus, resolveSnapshot } from '@cs2-toolkit/game-data';
 import type { BombState, ObservedWeapon, RoundPhase } from '../telemetry/index.js';
+
+const gameDataResolution = resolveSnapshot({
+  mode: 'realtime',
+  allowRealtimeFallback: true,
+});
+if (gameDataResolution.snapshot === null) {
+  throw new Error('Failed to resolve @cs2-toolkit/game-data snapshot for equipment');
+}
+const gameDataSnapshot = gameDataResolution.snapshot;
 
 /** Semantic catalog only. The adapter supplies these facts without asset paths. */
 export interface EquipmentMetadata {
@@ -7,6 +17,8 @@ export interface EquipmentMetadata {
   readonly family: string;
 }
 export type EquipmentCatalog = Readonly<Record<string, EquipmentMetadata>>;
+export type EquipmentLookup =
+  EquipmentCatalog | ((weaponName: string) => EquipmentMetadata | undefined);
 export interface UtilityCounts {
   readonly smoke: number;
   readonly fire: number;
@@ -52,7 +64,7 @@ function playerHasC4(context: PlayerEquipmentContext): boolean | null {
 
 export function projectPlayerEquipment(
   weapons: readonly ObservedWeapon[] | undefined,
-  catalog: EquipmentCatalog | undefined,
+  catalog: EquipmentLookup | undefined,
   context: PlayerEquipmentContext,
 ): PlayerEquipmentProjection {
   const hasC4 = playerHasC4(context);
@@ -67,9 +79,11 @@ export function projectPlayerEquipment(
       hasC4,
     };
   const sorted = [...weapons].sort((a, b) => a.sourceWeaponId.localeCompare(b.sourceWeaponId));
+  const resolveCatalogItem = (weaponName: string): EquipmentMetadata | undefined =>
+    typeof catalog === 'function' ? catalog(weaponName) : catalog?.[weaponName];
   const known = sorted.map((weapon) => ({
     weapon,
-    item: weapon.name === undefined ? undefined : catalog?.[weapon.name],
+    item: weapon.name === undefined ? undefined : resolveCatalogItem(weapon.name),
   }));
   const available = known.every(({ item }) => item !== undefined);
   const firearms = known.filter(({ item }) => item?.kind === 'firearm' && item.family !== 'pistol');
@@ -163,7 +177,7 @@ export function projectTeamEconomy(
       consecutiveLosses !== null &&
       Number.isSafeInteger(consecutiveLosses) &&
       consecutiveLosses >= 0
-        ? 1400 + Math.min(consecutiveLosses, 4) * 500
+        ? getLossBonus(gameDataSnapshot, consecutiveLosses)
         : null,
     utility: utilityKnown ? utility : null,
   };

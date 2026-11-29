@@ -17,11 +17,11 @@ export type {
   RadarLayerRule,
   RadarProjectedPosition,
 } from './map-geometry.js';
-export { defaultMapGeometryProvider } from './default-map-geometry-provider.js';
 export {
+  defaultMapGeometryProvider,
   RADAR_CALIBRATION_REVISION,
   SUPPORTED_RADAR_MAP_KEYS,
-} from './cs2-overview-calibrations.js';
-export type { SupportedRadarMapKey } from './cs2-overview-calibrations.js';
+} from './default-map-geometry-provider.js';
+export type { SupportedRadarMapKey } from './default-map-geometry-provider.js';
 
 export { projectPublicRadarFrame, selectActiveRadarLayer } from './public-projection.js';

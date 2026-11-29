@@ -58,7 +58,7 @@ export function validateCatalog(catalog) {
 
   const canonicalKeys = new Set();
   const assetIds = new Set();
-  const gsiNames = new Map();
+  const gameDataIds = new Set();
   const validKinds = new Set(['firearm', 'melee', 'utility', 'equipment', 'objective']);
   const validAmmo = new Set([
     'magazine',
@@ -85,12 +85,16 @@ export function validateCatalog(catalog) {
     );
     assert(!canonicalKeys.has(item.canonicalKey), `canonicalKey 重复：${item.canonicalKey}`);
     canonicalKeys.add(item.canonicalKey);
-    assert(Array.isArray(item.gsiWeaponNames), `${label}.gsiWeaponNames 必须是数组`);
-    assert(Array.isArray(item.aliases), `${label}.aliases 必须是数组`);
     assert(
-      item.kind === 'equipment' || item.gsiWeaponNames.length > 0,
-      `${label} 缺少 gsiWeaponNames`,
+      item.gameDataId === null ||
+        (typeof item.gameDataId === 'string' && item.gameDataId.length > 0),
+      `${label}.gameDataId 无效`,
     );
+    assert(item.kind === 'equipment' || item.gameDataId !== null, `${label} 缺少 gameDataId`);
+    if (item.gameDataId !== null) {
+      assert(!gameDataIds.has(item.gameDataId), `gameDataId 重复：${item.gameDataId}`);
+      gameDataIds.add(item.gameDataId);
+    }
     assert(validKinds.has(item.kind), `${label}.kind 无效：${String(item.kind)}`);
     validateSourcePath(item.sourcePath);
     assert(typeof item.family === 'string' && item.family.length > 0, `${label}.family 无效`);
@@ -106,23 +110,6 @@ export function validateCatalog(catalog) {
     assert(Array.isArray(item.evidence), `${label}.evidence 必须是数组`);
     assert(item.evidence.length > 0, `${label} 必须至少包含一条 evidence`);
 
-    for (const key of ['gsiWeaponNames', 'aliases']) {
-      const values = item[key];
-      assert(
-        values.every((value) => typeof value === 'string' && value.length > 0),
-        `${label}.${key} 含无效字符串`,
-      );
-      assertSorted(values, `${label}.${key}`);
-      for (const value of values) {
-        const owner = gsiNames.get(value);
-        assert(
-          owner === undefined || owner === item.canonicalKey,
-          `GSI weapon name/alias 冲突：${value}`,
-        );
-        gsiNames.set(value, item.canonicalKey);
-      }
-    }
-
     for (const evidence of item.evidence) {
       assert(isRecord(evidence), `${label}.evidence 含无效项`);
       assert(validEvidenceKinds.has(evidence.kind), `${label}.evidence.kind 无效`);
@@ -133,7 +120,7 @@ export function validateCatalog(catalog) {
     }
   }
 
-  return { canonicalKeys, assetIds, gsiNames };
+  return { canonicalKeys, assetIds, gameDataIds };
 }
 
 export function validateSourcePath(sourcePath) {
