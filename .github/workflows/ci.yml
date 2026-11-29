@@ -107,7 +107,7 @@ jobs:
             /.github/actions/cargo-cache/
             /.github/actions/save-cargo-cache/
             /scripts/ci/cargo-cache-key.mjs
-            /scripts/qualification/app-version.mjs
+            /scripts/qualification/
             /scripts/architecture/windows-ipc-acl.mjs
             /scripts/web-installer/
             /config/distribution.json
@@ -115,7 +115,6 @@ jobs:
             /apps/desktop/installer/
             /packages/protocol/src/desktop-ipc.generated.ts
             /apps/companion/src/match-context/lifecycle-contract.json
-            /scripts/qualification/bundle/gsi-discovery.ps1
             /config/mizar_observer.cfg
       - name: Compile WebInstaller C# sources
         if: needs.plan.outputs.run_web_installer == 'true'
@@ -127,6 +126,9 @@ jobs:
           $output = Join-Path $env:RUNNER_TEMP 'Mizar-WebInstaller-compile.exe'
           & $compiler /nologo /target:winexe /optimize+ /platform:anycpu "/out:$output" "/resource:$distConfig,distribution.json" /r:System.Net.Http.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll @sources
           if ($LASTEXITCODE -ne 0) { throw 'WebInstaller C# compilation failed' }
+      - name: Verify GSI recovery and discovery regressions
+        if: needs.plan.outputs.run_native_rust == 'true'
+        run: node --test scripts/qualification/gsi-recovery-and-discovery.test.mjs
       - uses: ./.github/actions/cargo-cache
         id: cargo-cache
         if: needs.plan.outputs.run_native_rust == 'true'

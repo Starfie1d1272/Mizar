@@ -243,7 +243,10 @@ function Save-Cs2Selection {
     }
 }
 
-function Get-SavedCs2Input {
+# Returns one validated installation, or $null when no saved evidence can be trusted.
+# A stale selection is reported through the script flag so the caller can heal it
+# only after another source resolves the same installation.
+function Get-SavedCs2Installation {
     $script:Cs2SelectionStale = $false
     $selectionPath = Get-Cs2SelectionPath
     if (Test-Path -LiteralPath $selectionPath -PathType Leaf) {
@@ -252,8 +255,7 @@ function Get-SavedCs2Input {
             if ($selection.version -ne 1 -or $selection.root -isnot [string] -or [string]::IsNullOrWhiteSpace($selection.root)) {
                 throw 'selection-unreadable'
             }
-            $resolved = Resolve-Cs2Input $selection.root
-            return $resolved.root
+            return (Resolve-Cs2Input $selection.root)
         } catch {
             [Console]::Error.WriteLine(($_ | Format-List * -Force | Out-String))
             $script:Cs2SelectionStale = $true
@@ -265,8 +267,7 @@ function Get-SavedCs2Input {
         try {
             $record = Get-Content -LiteralPath $recordPath -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($record.cfgPath -isnot [string] -or -not $record.cfgPath) { throw 'record-unreadable' }
-            $resolved = Resolve-Cs2Input (Split-Path -Parent $record.cfgPath)
-            return $resolved.root
+            return (Resolve-Cs2Input (Split-Path -Parent $record.cfgPath))
         } catch {
             [Console]::Error.WriteLine(($_ | Format-List * -Force | Out-String))
         }
@@ -278,14 +279,13 @@ function Resolve-CfgDirectory {
     param([string]$ExplicitRoot)
     $script:Cs2CandidateCount = 0
     $script:Cs2MetadataFailed = $false
-    $script:Cs2SelectionStale = $false
     # Priority 1: explicit target path for this operation.
     if ($ExplicitRoot) {
         $installation = Resolve-Cs2Input $ExplicitRoot
         $script:Cs2CandidateCount = 1
         return $installation.cfg
     }
-    $savedRoot = Get-SavedCs2Input
+    $saved = Get-SavedCs2Installation
     # Priority 2: reliably identified running or managed cs2.exe installation.
     $running = @(Get-RunningCs2Installations)
     if ($running.Count -eq 1) {
@@ -296,13 +296,12 @@ function Resolve-CfgDirectory {
         return $running[0].cfg
     }
     # Priority 3: valid saved installation path.
-    if ($savedRoot) {
-        $installation = Resolve-Cs2Input $savedRoot
+    if ($saved) {
         if ($script:Cs2SelectionStale) {
-            try { Save-Cs2Selection -Root $installation.root } catch { }
+            try { Save-Cs2Selection -Root $saved.root } catch { }
         }
         $script:Cs2CandidateCount = 1
-        return $installation.cfg
+        return $saved.cfg
     }
     # Priority 4: unique auto-discovered valid installation.
     $libraryRoots = @()

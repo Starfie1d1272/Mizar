@@ -12,28 +12,95 @@ import { restoreGsiConfig } from './supervisor.mjs';
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const BUNDLE_SCRIPTS_DIR = join(ROOT_DIR, 'scripts/qualification/bundle');
+const WINDOWS_POWERSHELL =
+  process.platform === 'win32'
+    ? join(
+        process.env.SystemRoot ?? 'C:\\Windows',
+        'System32/WindowsPowerShell/v1.0/powershell.exe',
+      )
+    : null;
 
 function sha256Hex(content) {
   return createHash('sha256').update(content, 'utf8').digest('hex');
 }
 
-function findWindowsPowerShell() {
-  if (process.platform !== 'win32') return null;
-  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
-  return join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+function psLiteral(value) {
+  return `'${String(value).replaceAll("'", "''")}'`;
 }
 
-test('GSI script contract covers Uninstall Steam App 730, running cs2.exe priority, and recovery fingerprint check', async () => {
+function powershell(script, env) {
+  return execFileSync(
+    WINDOWS_POWERSHELL,
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+    {
+      env: { ...process.env, ...env },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  ).trim();
+}
+
+function resolveCfgDirectory(stateRoot, env = {}) {
+  const script = `. ${psLiteral(join(BUNDLE_SCRIPTS_DIR, 'common.ps1'))}; . ${psLiteral(
+    join(BUNDLE_SCRIPTS_DIR, 'gsi-discovery.ps1'),
+  )}; Resolve-CfgDirectory`;
+  return powershell(script, { MIZAR_STATE_ROOT: stateRoot, ...env });
+}
+
+async function runRestoreGsi(stateRoot) {
+  execFileSync(
+    WINDOWS_POWERSHELL,
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      join(BUNDLE_SCRIPTS_DIR, 'restore-gsi.ps1'),
+      '-Product',
+    ],
+    {
+      env: { ...process.env, MIZAR_STATE_ROOT: stateRoot },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+}
+
+async function makeCs2Installation(root, { withConfig = true } = {}) {
+  await mkdir(join(root, 'game/bin/win64'), { recursive: true });
+  if (withConfig) await mkdir(join(root, 'game/csgo/cfg'), { recursive: true });
+  await writeFile(join(root, 'game/bin/win64/cs2.exe'), 'fixture', 'utf8');
+  return {
+    root,
+    exe: join(root, 'game/bin/win64/cs2.exe'),
+    cfg: join(root, 'game/csgo/cfg'),
+  };
+}
+
+async function writeSelection(stateRoot, root) {
+  const selectionPath = join(stateRoot, 'data/cs2-installation.json');
+  await mkdir(dirname(selectionPath), { recursive: true });
+  await writeFile(selectionPath, JSON.stringify({ version: 1, root }), 'utf8');
+  return selectionPath;
+}
+
+test('GSI scripts keep the discovery and recovery contract', async () => {
   await assertGsiScriptContract(BUNDLE_SCRIPTS_DIR);
-  const [common, discovery, start] = await Promise.all([
+  const [common, discovery, start, restore] = await Promise.all([
     readFile(join(BUNDLE_SCRIPTS_DIR, 'common.ps1'), 'utf8'),
     readFile(join(BUNDLE_SCRIPTS_DIR, 'gsi-discovery.ps1'), 'utf8'),
     readFile(join(BUNDLE_SCRIPTS_DIR, 'start.ps1'), 'utf8'),
+    readFile(join(BUNDLE_SCRIPTS_DIR, 'restore-gsi.ps1'), 'utf8'),
   ]);
+  // Recovery must compare the recorded SHA-256 before overwriting or deleting.
   assert.match(common, /function\s+Restore-InstalledGsiConfig\b/);
   assert.match(common, /Get-FileHash\s+-LiteralPath\s+\$cfgPath\s+-Algorithm\s+SHA256/);
+  assert.match(restore, /Restore-InstalledGsiConfig/);
+  // Discovery sources and priority convergence.
   assert.match(discovery, /Uninstall\\Steam App 730/);
   assert.match(discovery, /function\s+Get-RunningCs2Installations\b/);
+  assert.match(discovery, /function\s+Get-SavedCs2Installation\b/);
   assert.match(discovery, /function\s+Save-Cs2Selection\b/);
   assert.match(start, /cfgFingerprint\s*=/);
 });
@@ -61,16 +128,14 @@ test('supervisor restoreGsiConfig restores matching CFG and deletes Mizar-create
     'utf8',
   );
 
-  const first = await restoreGsiConfig(statePath);
-  assert.deepEqual(first, { preserved: false });
+  assert.deepEqual(await restoreGsiConfig(statePath), { preserved: false });
   assert.equal(await readFile(cfgPath, 'utf8'), originalContent);
   await assert.rejects(access(backupPath));
 
   // Repeat restore is idempotent.
-  const repeat = await restoreGsiConfig(statePath);
-  assert.deepEqual(repeat, { preserved: false });
+  assert.deepEqual(await restoreGsiConfig(statePath), { preserved: false });
 
-  // Newly created Mizar CFG without prior backup is removed when fingerprint matches.
+  // A Mizar-created CFG without a prior file is removed only while it matches.
   await writeFile(cfgPath, installedContent, 'utf8');
   await writeFile(
     statePath,
@@ -82,8 +147,7 @@ test('supervisor restoreGsiConfig restores matching CFG and deletes Mizar-create
     }),
     'utf8',
   );
-  const createdOutcome = await restoreGsiConfig(statePath);
-  assert.deepEqual(createdOutcome, { preserved: false });
+  assert.deepEqual(await restoreGsiConfig(statePath), { preserved: false });
   await assert.rejects(access(cfgPath));
 });
 
@@ -117,23 +181,19 @@ test('supervisor restoreGsiConfig preserves externally modified or unverified CF
   assert.equal(await readFile(cfgPath, 'utf8'), externalEdit);
   assert.equal(await readFile(backupPath, 'utf8'), originalContent);
 
-  // Missing fingerprint is treated as untrusted ownership and preserved.
+  // Missing or malformed ownership evidence is preserved as well.
   await writeFile(
     statePath,
-    JSON.stringify({
-      cfgPath,
-      backupPath,
-      hadExistingConfig: true,
-    }),
+    JSON.stringify({ cfgPath, backupPath, hadExistingConfig: true }),
     'utf8',
   );
-  const missingFpOutcome = await restoreGsiConfig(statePath);
-  assert.equal(missingFpOutcome.preserved, true);
-  assert.equal(missingFpOutcome.reason, 'missing-fingerprint');
+  const missingFingerprintOutcome = await restoreGsiConfig(statePath);
+  assert.equal(missingFingerprintOutcome.preserved, true);
+  assert.equal(missingFingerprintOutcome.reason, 'missing-fingerprint');
   assert.equal(await readFile(cfgPath, 'utf8'), externalEdit);
   assert.equal(await readFile(backupPath, 'utf8'), originalContent);
 
-  // User-deleted CFG is handled idempotently without recreating from backup.
+  // A CFG removed by the user is never recreated from the backup.
   await rm(cfgPath);
   await writeFile(
     statePath,
@@ -145,39 +205,29 @@ test('supervisor restoreGsiConfig preserves externally modified or unverified CF
     }),
     'utf8',
   );
-  const deletedOutcome = await restoreGsiConfig(statePath);
-  assert.deepEqual(deletedOutcome, { preserved: false });
+  assert.deepEqual(await restoreGsiConfig(statePath), { preserved: false });
   await assert.rejects(access(cfgPath));
 });
 
-test('PowerShell Restore-InstalledGsiConfig and Resolve-CfgDirectory regressions (Windows)', async (t) => {
-  const ps = findWindowsPowerShell();
-  if (!ps) {
+test('Windows restore-gsi.ps1 protects external edits and restores matching CFG', async (t) => {
+  if (!WINDOWS_POWERSHELL) {
     t.skip('Windows PowerShell is unavailable on this host');
     return;
   }
-  const dir = await mkdtemp(join(tmpdir(), 'mizar-ps-gsi-'));
+  const dir = await mkdtemp(join(tmpdir(), 'mizar-ps-restore-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-
-  const installA = join(dir, 'cs2-a');
-  const installB = join(dir, 'cs2-b');
-  for (const root of [installA, installB]) {
-    await mkdir(join(root, 'game/bin/win64'), { recursive: true });
-    await mkdir(join(root, 'game/csgo/cfg'), { recursive: true });
-    await writeFile(join(root, 'game/bin/win64/cs2.exe'), 'fixture', 'utf8');
-  }
 
   const stateRoot = join(dir, 'state');
   const gsiInstallDir = join(stateRoot, 'data/gsi-install');
   await mkdir(gsiInstallDir, { recursive: true });
 
-  const cfgPath = join(installA, 'game/csgo/cfg/gamestate_integration_mizar.cfg');
+  const installation = await makeCs2Installation(join(dir, 'cs2'));
+  const cfgPath = join(installation.cfg, 'gamestate_integration_mizar.cfg');
   const backupPath = join(gsiInstallDir, 'gamestate_integration_mizar.cfg.original');
   const installedContent = '"Mizar GSI"\n';
   const externalEdit = '"External Edit"\n';
   const originalContent = '"Original"\n';
 
-  // 1. External modification preserved by restore-gsi.ps1 -Product
   await writeFile(cfgPath, externalEdit, 'utf8');
   await writeFile(backupPath, originalContent, 'utf8');
   await writeFile(
@@ -191,76 +241,111 @@ test('PowerShell Restore-InstalledGsiConfig and Resolve-CfgDirectory regressions
     }),
     'utf8',
   );
-  execFileSync(
-    ps,
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      join(BUNDLE_SCRIPTS_DIR, 'restore-gsi.ps1'),
-      '-Product',
-    ],
-    { env: { ...process.env, MIZAR_STATE_ROOT: stateRoot }, stdio: 'pipe' },
-  );
-  assert.equal(await readFile(cfgPath, 'utf8'), externalEdit);
-  assert.equal(await readFile(backupPath, 'utf8'), originalContent);
 
-  // 2. Matching fingerprint restores original and repeat restore is idempotent
+  await runRestoreGsi(stateRoot);
+  assert.equal(await readFile(cfgPath, 'utf8'), externalEdit, 'external edit was overwritten');
+  assert.equal(await readFile(backupPath, 'utf8'), originalContent, 'original backup was lost');
+
   await writeFile(cfgPath, installedContent, 'utf8');
-  execFileSync(
-    ps,
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      join(BUNDLE_SCRIPTS_DIR, 'restore-gsi.ps1'),
-      '-Product',
-    ],
-    { env: { ...process.env, MIZAR_STATE_ROOT: stateRoot }, stdio: 'pipe' },
-  );
+  await runRestoreGsi(stateRoot);
   assert.equal(await readFile(cfgPath, 'utf8'), originalContent);
-  execFileSync(
-    ps,
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      join(BUNDLE_SCRIPTS_DIR, 'restore-gsi.ps1'),
-      '-Product',
-    ],
-    { env: { ...process.env, MIZAR_STATE_ROOT: stateRoot }, stdio: 'pipe' },
+  await assert.rejects(access(backupPath));
+
+  // Repeating restore after a successful restore stays idempotent.
+  await runRestoreGsi(stateRoot);
+  assert.equal(await readFile(cfgPath, 'utf8'), originalContent);
+});
+
+test('Windows Resolve-CfgDirectory prefers the running cs2.exe and heals a stale selection', async (t) => {
+  if (!WINDOWS_POWERSHELL) {
+    t.skip('Windows PowerShell is unavailable on this host');
+    return;
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'mizar-ps-running-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const stateRoot = join(dir, 'state');
+  const running = await makeCs2Installation(join(dir, 'running'));
+  const staleSelectionPath = await writeSelection(stateRoot, join(dir, 'deleted-installation'));
+
+  const resolved = resolveCfgDirectory(stateRoot, { MIZAR_RUNNING_CS2_EXE: running.exe });
+  assert.equal(resolved.toLowerCase(), running.cfg.toLowerCase());
+  const healed = JSON.parse(await readFile(staleSelectionPath, 'utf8'));
+  assert.equal(healed.root.toLowerCase(), running.root.toLowerCase());
+});
+
+test('Windows Resolve-CfgDirectory uses the Uninstall Steam App 730 InstallLocation source', async (t) => {
+  if (!WINDOWS_POWERSHELL) {
+    t.skip('Windows PowerShell is unavailable on this host');
+    return;
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'mizar-ps-uninstall-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const uninstallKey =
+    'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App 730';
+  t.after(() => {
+    execFileSync(
+      WINDOWS_POWERSHELL,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `if (Test-Path -LiteralPath ${psLiteral(uninstallKey)}) { Remove-Item -LiteralPath ${psLiteral(
+          uninstallKey,
+        )} -Recurse -Force }`,
+      ],
+      { stdio: 'ignore' },
+    );
+  });
+
+  const installation = await makeCs2Installation(join(dir, 'library-cs2'));
+  powershell(
+    `New-Item -Path ${psLiteral(uninstallKey)} -Force | Out-Null; Set-ItemProperty -LiteralPath ${psLiteral(
+      uninstallKey,
+    )} -Name InstallLocation -Value ${psLiteral(installation.root)}`,
+    {},
   );
 
-  // 3. Discovery priority: running cs2.exe overrides stale selection and heals cs2-installation.json
-  const selectionPath = join(stateRoot, 'data/cs2-installation.json');
-  await mkdir(dirname(selectionPath), { recursive: true });
-  await writeFile(selectionPath, '{ "version": 1, "root": "C:\\nonexistent\\cs2" }', 'utf8');
-  const resolved = execFileSync(
-    ps,
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-Command',
-      `. '${join(BUNDLE_SCRIPTS_DIR, 'common.ps1')}'; . '${join(BUNDLE_SCRIPTS_DIR, 'gsi-discovery.ps1')}'; Resolve-CfgDirectory`,
-    ],
-    {
-      env: {
-        ...process.env,
-        MIZAR_STATE_ROOT: stateRoot,
-        MIZAR_RUNNING_CS2_EXE: join(installB, 'game/bin/win64/cs2.exe'),
-      },
-      encoding: 'utf8',
-    },
-  ).trim();
-  assert.equal(resolved.toLowerCase(), join(installB, 'game/csgo/cfg').toLowerCase());
-  const healed = JSON.parse(await readFile(selectionPath, 'utf8'));
-  assert.equal(healed.root.toLowerCase(), installB.toLowerCase());
+  const emptyPrograms = join(dir, 'program-files');
+  await mkdir(emptyPrograms, { recursive: true });
+  const resolved = resolveCfgDirectory(join(dir, 'state'), {
+    ProgramFiles: emptyPrograms,
+    'ProgramFiles(x86)': emptyPrograms,
+    STEAMROOT: join(dir, 'missing-steam'),
+  });
+  assert.equal(resolved.toLowerCase(), installation.cfg.toLowerCase());
+});
+
+test('Windows corrupt libraryfolders.vdf does not block a valid appmanifest candidate', async (t) => {
+  if (!WINDOWS_POWERSHELL) {
+    t.skip('Windows PowerShell is unavailable on this host');
+    return;
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'mizar-ps-metadata-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const steamRoot = join(dir, 'steam');
+  const installation = await makeCs2Installation(
+    join(steamRoot, 'steamapps/common/Counter-Strike Global Offensive'),
+  );
+  await mkdir(join(steamRoot, 'steamapps'), { recursive: true });
+  await writeFile(
+    join(steamRoot, 'steamapps/libraryfolders.vdf'),
+    '"libraryfolders" { "0" {',
+    'utf8',
+  );
+  await writeFile(
+    join(steamRoot, 'steamapps/appmanifest_730.acf'),
+    '"AppState" { "appid" "730" "installdir" "Counter-Strike Global Offensive" }',
+    'utf8',
+  );
+
+  const emptyPrograms = join(dir, 'program-files');
+  await mkdir(emptyPrograms, { recursive: true });
+  const resolved = resolveCfgDirectory(join(dir, 'state'), {
+    ProgramFiles: emptyPrograms,
+    'ProgramFiles(x86)': emptyPrograms,
+    STEAMROOT: steamRoot,
+  });
+  assert.equal(resolved.toLowerCase(), installation.cfg.toLowerCase());
 });

@@ -17,12 +17,13 @@ pub(crate) static GSI_OPERATION_LOCK: Mutex<()> = Mutex::new(());
 fn select_unique_executable(paths: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     let mut unique: Option<PathBuf> = None;
     for candidate in paths {
-        match &unique {
-            None => unique = Some(candidate),
-            Some(existing)
-                if crate::cs2_process::same_executable(existing, &candidate.to_string_lossy()) => {}
-            Some(_) => return None,
+        if let Some(existing) = unique.as_ref() {
+            if !crate::cs2_process::same_executable(existing, &candidate.to_string_lossy()) {
+                return None;
+            }
+            continue;
         }
+        unique = Some(candidate);
     }
     unique
 }

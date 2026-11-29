@@ -17,6 +17,7 @@ const NATIVE_RUST_PATHS = [
   'packages/protocol/src/desktop-ipc.generated.ts',
   'apps/companion/src/match-context/lifecycle-contract.json',
   'scripts/qualification/bundle/gsi-discovery.ps1',
+  'scripts/qualification/gsi-recovery-and-discovery.test.mjs',
   'config/mizar_observer.cfg',
   'scripts/ci/cargo-cache-key.mjs',
   'scripts/qualification/app-version.mjs',
