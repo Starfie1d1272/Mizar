@@ -11,7 +11,6 @@ export function createObservationCommit(input: {
     | 'acceptObservation'
     | 'executeOperatorCommand'
   >;
-  beforeMutation(): void;
   publish(result: ProgramCommitResult): void;
   onIgnored(
     observation: TelemetryObservation,
@@ -30,14 +29,12 @@ export function createObservationCommit(input: {
       observation.receive.receivedMonotonicMs - lastAccepted.receivedMonotonicMs >
         programRuntime.getSnapshot().continuityPolicy.staleAfterMs
     ) {
-      input.beforeMutation();
       const changed = programRuntime.advanceProgramSourceGeneration({
         monotonicMs: observation.receive.receivedMonotonicMs,
         utc: observation.receive.receivedAt,
       });
       input.publish(changed);
     }
-    input.beforeMutation();
     const accepted = programRuntime.acceptObservation(observation);
     let result = accepted;
     if (result.disposition.kind === 'ignored') input.onIgnored(observation, result.disposition);

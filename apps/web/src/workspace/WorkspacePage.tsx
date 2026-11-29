@@ -468,54 +468,6 @@ function WorkspaceLeftContent() {
   );
 }
 
-function FinishProductionDialog({
-  open,
-  production,
-  busy,
-  error,
-  onClose,
-  onConfirm,
-}: {
-  open: boolean;
-  production: Production | null;
-  busy: boolean;
-  error?: string;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  return (
-    <Dialog
-      open={open}
-      title="结束本次制作？"
-      onClose={onClose}
-      actions={
-        <>
-          <Button disabled={busy} onClick={onClose}>
-            继续制作
-          </Button>
-          <Button
-            className="workspace-exit-confirm"
-            disabled={!production || busy}
-            onClick={onConfirm}
-          >
-            结束本次制作
-          </Button>
-        </>
-      }
-    >
-      <p>
-        {window.__TAURI_INTERNALS__ ? '将关闭本次 CS2 并恢复由 Mizar 修改的设置，' : ''}
-        停止自动编排，并尝试将 OBS 切到等待画面。
-      </p>
-      <p>
-        网站同步将收尾，已接收的比赛记录继续等待确认，之后释放本次数据源。OBS
-        的直播和录制不会自动停止，请在 OBS 中确认。
-      </p>
-      {error ? <StatusBanner tone="danger">{error}</StatusBanner> : null}
-    </Dialog>
-  );
-}
-
 function WorkspaceDockContent() {
   const sceneState = useProgramScenes();
   const { snapshot: bp } = useBpSession();
@@ -747,7 +699,9 @@ function WorkspaceDockContent() {
         />
         <RivalHubLiveSourcePanel compact />
         {entryNotice ? (
-          <Button onClick={() => setDockDetail('notices')}>启动准备 · 查看状态</Button>
+          <Button onClick={() => setDockDetail('notices')}>
+            {preparation?.running ? '启动准备 · 查看状态' : '上次准备结果'}
+          </Button>
         ) : null}
         <Button onClick={() => setDockDetail('tools')}>更多工具</Button>
       </section>
@@ -904,21 +858,47 @@ function WorkspaceDockContent() {
           </Button>
         </div>
       </footer>
-      <FinishProductionDialog
+      <Dialog
         open={finishOpen}
-        production={production}
-        busy={busy}
+        title="结束本次制作？"
         onClose={() => {
           if (!busy) setFinishOpen(false);
         }}
-        onConfirm={() =>
-          production &&
-          void action(async () => {
-            await productionAction('finish', production);
-            setFinishOpen(false);
-          }, true)
+        actions={
+          <>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                if (!busy) setFinishOpen(false);
+              }}
+            >
+              继续制作
+            </Button>
+            <Button
+              className="workspace-exit-confirm"
+              disabled={!production || busy}
+              onClick={() =>
+                production &&
+                void action(async () => {
+                  await productionAction('finish', production);
+                  setFinishOpen(false);
+                }, true)
+              }
+            >
+              结束本次制作
+            </Button>
+          </>
         }
-      />
+      >
+        <p>
+          {window.__TAURI_INTERNALS__ ? '将关闭本次 CS2 并恢复由 Mizar 修改的设置，' : ''}
+          停止自动编排，并尝试将 OBS 切到等待画面。
+        </p>
+        <p>
+          网站同步将收尾，已接收的比赛记录继续等待确认，之后释放本次数据源。OBS
+          的直播和录制不会自动停止，请在 OBS 中确认。
+        </p>
+      </Dialog>
       <Dialog
         open={detailsOpen}
         modal={false}

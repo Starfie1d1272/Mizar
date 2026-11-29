@@ -267,6 +267,7 @@ export class ProjectionCoordinator {
     if (!binding || (previousMatch !== undefined && previousMatch !== binding.context.matchId)) {
       const runtime = committed.current;
       this.activeLineup = emptyActiveLineup(runtime.programSource.generation, runtime.map.epoch);
+      this.resetObserverAssist();
     }
     return this.refresh(false, committed, true);
   }

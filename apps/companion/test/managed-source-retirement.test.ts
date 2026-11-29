@@ -24,8 +24,11 @@ async function setup(t: { after: (fn: () => Promise<void>) => void }) {
   } | null = null;
   const runtime = {
     getCurrentState: () => ({
-      programSource: { generation: 0, lastAccepted: null },
+      programSource: { generation: 0, lastAccepted: undefined },
+      map: { epoch: 0 },
     }),
+    advanceProgramSourceGeneration: () => {},
+    resetMapExecution: () => {},
   };
   const managed = registerManagedSourceRoutes(app, {
     controlToken: TOKEN,
@@ -33,7 +36,6 @@ async function setup(t: { after: (fn: () => Promise<void>) => void }) {
     controller: { getActiveBinding: () => binding } as never,
     runtime: runtime as never,
     productionSession: () => productionSession,
-    onRuntimeCommit: () => {},
   });
   t.after(() => app.close());
   return {
@@ -154,7 +156,6 @@ test('rebind covers pending, unactivated active, and GSI-activated active match 
 
   // 2. active (unactivated) -> rebind: match changes before GSI arrives.
   setMatch('match-2');
-  assert.equal(managed.sourceMatchesSelection(p1.sourceId), false);
   const reboundUnactivated = await post(app, {
     action: 'rebind',
     ticket: p1.ticket,
@@ -162,7 +163,7 @@ test('rebind covers pending, unactivated active, and GSI-activated active match 
     managedSessionIdentity: identity,
   });
   assert.equal(reboundUnactivated.statusCode, 200);
-  assert.equal(managed.sourceMatchesSelection(p1.sourceId), true);
+  assert.equal(managed.classify(p1.sourceId), 'managed');
 
   // 3. active (GSI already received) -> rebind to match-3 keeps managed source active.
   managed.confirmFirstObservation(p1.sourceId);
@@ -174,7 +175,7 @@ test('rebind covers pending, unactivated active, and GSI-activated active match 
     managedSessionIdentity: identity,
   });
   assert.equal(reboundActivated.statusCode, 200);
-  assert.equal(managed.sourceMatchesSelection(p1.sourceId), true);
+  assert.equal(managed.classify(p1.sourceId), 'managed');
 
   // prepare reports activeSourceId on 409 so Host can retire a dead old source cleanly.
   const blocked = await post(app, { action: 'prepare', requestId: 'req-b' });

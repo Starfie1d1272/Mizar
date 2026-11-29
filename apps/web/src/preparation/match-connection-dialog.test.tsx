@@ -39,9 +39,10 @@ vi.mock('../realtime', () => ({
 }));
 
 vi.mock('../workspace/client', () => ({
-  desktopInvoke: vi.fn(),
+  desktopInvoke: vi.fn().mockResolvedValue(true),
 }));
 
+import { desktopInvoke } from '../workspace/client';
 import { MatchConnectionDialog } from './MatchConnectionDialog';
 
 function makeView(overrides: Partial<ConnectionPreparationView> = {}): ConnectionPreparationView {
@@ -149,5 +150,32 @@ describe('MatchConnectionDialog return-to-game decoupling', () => {
     expect(labels).not.toContain('恢复提前提示接收');
     expect(labels).not.toContain('开启提前提示接收');
     expect(labels).not.toContain('重试提前提示接收');
+  });
+
+  it('keeps "返回游戏" clickable and invokes restore_cs2_focus in desktop mode', async () => {
+    const win = window as unknown as { __TAURI_INTERNALS__?: unknown };
+    const previous = win.__TAURI_INTERNALS__;
+    win.__TAURI_INTERNALS__ = {};
+    vi.mocked(desktopInvoke).mockResolvedValueOnce(true as never);
+    try {
+      mockView = makeView({ receiverPaused: true });
+      mockRuntime = makeRuntime();
+      mockAssistState = { state: 'connecting', current: null };
+      await renderDialog();
+
+      const returnButton = [...container!.querySelectorAll('button')].find(
+        (button) => button.textContent?.trim() === '返回游戏',
+      );
+      expect(returnButton).toBeDefined();
+      expect(returnButton!.disabled).toBe(false);
+
+      await act(async () => {
+        returnButton!.click();
+      });
+      expect(desktopInvoke).toHaveBeenCalledWith('restore_cs2_focus');
+    } finally {
+      if (previous === undefined) delete win.__TAURI_INTERNALS__;
+      else win.__TAURI_INTERNALS__ = previous;
+    }
   });
 });

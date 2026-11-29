@@ -283,7 +283,6 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
   };
   const commitObservation = createObservationCommit({
     runtime: programRuntime,
-    beforeMutation: () => outputService.beforeRuntimeMutation(),
     publish: publishRuntimeCommit,
     onIgnored: (observation, disposition) =>
       performanceContext?.trigger('observation_ignored', {
@@ -355,7 +354,6 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     originPolicy,
     controlToken,
     tournamentPath: options.localTournamentPath,
-    onRuntimeCommit: refreshRuntimeProjection,
   });
   const readResources: ReturnType<typeof registerResourceRuntime> = options.resources
     ? registerResourceRuntime(app, {
@@ -640,7 +638,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
       replaceRecorder: (next) => {
         recorder = next;
       },
-      beforeRuntimeMutation: () => outputService.beforeRuntimeMutation(),
+
       publishRuntimeCommit,
       recordRuntime: () => debugEvidenceStore.recordRuntime(programRuntime.getSnapshot()),
       clearCurrentTelemetry: () => debugEvidenceStore.clearCurrentTelemetry(),

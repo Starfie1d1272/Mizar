@@ -58,9 +58,7 @@ export async function closeWebsiteOutput(
 export async function startWebsiteOutput(
   connection: RivalHubConnection | undefined,
   output: OutputService,
-  onStartupCleanupFailure?: (error: unknown) => void,
 ): Promise<void> {
-  void onStartupCleanupFailure;
   await output.start();
   connection?.startSourceCleanup?.();
 }
@@ -196,9 +194,7 @@ export function registerWebsiteOutputRuntime(
   const { outputService, businessJournal, sessionJournal } = options;
   app.addHook('onReady', async () => {
     outputService.setCurrent(options.readProjection(), options.readBinding());
-    await startWebsiteOutput(options.connection, outputService, (error) =>
-      app.log.error({ err: error }, '网站启动所有权清理未确认，本机制作继续；修复后重启。'),
-    );
+    await startWebsiteOutput(options.connection, outputService);
     businessJournal?.runtime(
       options.readProjection(),
       options.readBinding(),

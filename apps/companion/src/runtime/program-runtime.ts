@@ -105,6 +105,7 @@ export class ProgramRuntime {
   private readonly pendingSeriesEvents: SeriesProgressEvent[] = [];
   private restorePending = false;
   private deliveryRestoreAwaitingTelemetry = false;
+  private seriesAwaitingLiveObservation = false;
   private fixtureTelemetrySuppressed = false;
 
   constructor(options: ProgramRuntimeOptions | string) {
@@ -200,6 +201,7 @@ export class ProgramRuntime {
     this.recentTransitions.length = 0;
     this.clearFixtureSeriesProgress();
     this.deliveryRestoreAwaitingTelemetry = false;
+    this.seriesAwaitingLiveObservation = false;
     this.restorePending = false;
     this.lastIdentityEvidence = undefined;
     this.commitFacts();
@@ -212,7 +214,6 @@ export class ProgramRuntime {
     readonly programSourceGeneration: number;
     readonly mapEpoch: number;
     readonly mapName: string | null;
-    readonly managedSourceId?: string;
   }): ProgramRuntimeSnapshot {
     if (this.state.runtimeSeq !== 0) throw new Error('runtime_already_started');
     this.deliveryRestoreAwaitingTelemetry = true;
@@ -305,6 +306,7 @@ export class ProgramRuntime {
       this.seriesProgress = undefined;
       this.seriesSideProof = null;
       this.pendingSeriesEvents.length = 0;
+      this.seriesAwaitingLiveObservation = true;
       this.restorePending = false;
       return null;
     }
@@ -314,6 +316,7 @@ export class ProgramRuntime {
       (this.seriesContext.matchId !== context.matchId || this.seriesOrigin !== effectiveOrigin);
     if (matchChanged) {
       this.pendingSeriesEvents.length = 0;
+      this.seriesAwaitingLiveObservation = true;
       if (
         (this.fixtureSeriesProgressActive || this.seriesOrigin === 'fixture') &&
         effectiveOrigin !== 'fixture'
@@ -408,6 +411,16 @@ export class ProgramRuntime {
     }
     const before = this.seriesProgress;
     const events = this.pendingSeriesEvents.splice(0, this.pendingSeriesEvents.length);
+    const foreignRoster =
+      (context.entrants.a.players.length > 0 || context.entrants.b.players.length > 0) &&
+      this.identity.state === 'degraded' &&
+      this.identity.players.length === 0 &&
+      this.identity.unresolved.length > 0;
+    if (this.identity.state === 'mismatch' || foreignRoster || this.seriesAwaitingLiveObservation) {
+      if (shouldPersist && !this.transientSession && effectiveOrigin !== 'fixture')
+        this.persistSeriesProgress();
+      return this.seriesProgress;
+    }
     const observation = this.seriesObservation();
     const restoring = this.restorePending && observation.mapName !== null;
     const reduced = reduceSeriesProgress(before, {
@@ -546,8 +559,12 @@ export class ProgramRuntime {
   private apply(input: Parameters<typeof reduceRuntime>[1]): ProgramCommitResult {
     const result = reduceRuntime(this.state, input, this.continuityPolicy);
     this.state = result.state;
-    if (input.kind === 'program-telemetry' && result.disposition.kind === 'accepted')
+    if (input.kind === 'program-telemetry' && result.disposition.kind === 'accepted') {
       this.deliveryRestoreAwaitingTelemetry = false;
+      if (input.observation.telemetry.map && input.observation.telemetry.map.phase !== 'gameover') {
+        this.seriesAwaitingLiveObservation = false;
+      }
+    }
     this.lastDisposition = result.disposition;
     this.queueSeriesEvents(result.transitions);
     if (result.transitions.length > 0) {

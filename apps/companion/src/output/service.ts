@@ -107,8 +107,6 @@ export class OutputService {
     }
   }
 
-  beforeRuntimeMutation(): void {}
-
   setCurrent(bundle: ProjectionBundle | undefined, binding?: MatchContextBinding): void {
     this.bundle = bundle;
     if (binding !== undefined) this.binding = binding;

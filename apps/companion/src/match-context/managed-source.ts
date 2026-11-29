@@ -1,10 +1,11 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { seriesCheckpointIdentity } from '@mizar/core/series-progress';
 import { preparationCancelled } from '../program-scenes/preparation-cancellation.js';
 import type { MatchContextController } from './controller.js';
-import type { ProgramRuntime, ProgramRuntimeSnapshot } from '../runtime/program-runtime.js';
+import type { ProgramRuntime } from '../runtime/program-runtime.js';
 
 const identitySchema = z.strictObject({
   pid: z.number().int().positive(),
@@ -80,7 +81,6 @@ export function registerManagedSourceRoutes(
     controller: MatchContextController | null;
     runtime: ProgramRuntime;
     productionSession: () => string;
-    onRuntimeCommit: (snapshot: ProgramRuntimeSnapshot) => void;
   },
 ) {
   let slot: (Prepared & { phase: 'pending' | 'active'; activated: boolean }) | undefined;
@@ -91,6 +91,22 @@ export function registerManagedSourceRoutes(
   const activeSlot = () => (slot?.phase === 'active' ? slot : undefined);
   const binding = () => options.controller?.getActiveBinding();
   const source = () => options.runtime.getCurrentState().programSource;
+  const advanceSourceContinuity = () => {
+    const at = { monotonicMs: performance.now(), utc: new Date().toISOString() };
+    options.runtime.advanceProgramSourceGeneration(at);
+    if (options.runtime.getCurrentState().map.epoch > 0) {
+      options.runtime.resetMapExecution('restore', at);
+    }
+  };
+  const advanceIfLiveTelemetrySeen = () => {
+    const current = source();
+    if (
+      current.lastAccepted !== undefined &&
+      current.lastAccepted.generation === current.generation
+    ) {
+      advanceSourceContinuity();
+    }
+  };
   const plan = () =>
     binding() ? JSON.stringify(seriesCheckpointIdentity(binding()!.context)) : null;
   const sameOwnerPlan = (item: Prepared) =>
@@ -182,6 +198,7 @@ export function registerManagedSourceRoutes(
           .code(409)
           .send({ error: 'managed_source_resume_unavailable', ...conflictContext() });
       // The authenticated Host independently verifies PID, creation time, executable and CFG.
+      advanceIfLiveTelemetrySeen();
       slot = makeEntry(body.ticket, body.sourceId, '', 'active', true, identity);
       return { ok: true };
     }
@@ -203,6 +220,7 @@ export function registerManagedSourceRoutes(
           .send({ error: 'managed_source_identity_changed', ...conflictContext() });
       if (pending && pending.sourceId !== body.sourceId)
         return reply.code(409).send({ error: 'managed_source_pending' });
+      if (!active || active.sourceId !== body.sourceId) advanceIfLiveTelemetrySeen();
       slot = makeEntry(
         body.ticket,
         body.sourceId,
@@ -224,6 +242,7 @@ export function registerManagedSourceRoutes(
       const identity = JSON.stringify(body.managedSessionIdentity);
       if (item.identity && item.identity !== identity)
         return reply.code(409).send({ error: 'managed_source_identity_changed' });
+      advanceIfLiveTelemetrySeen();
       item.identity = identity;
       item.phase = 'active';
       return { ok: true };
@@ -312,7 +331,10 @@ export function registerManagedSourceRoutes(
     )
       return reply.code(409).send({ error: 'managed_retirement_changed' });
     const retiredId = active?.sourceId ?? retirement.sourceId;
-    if (retiredId) retiredSources.add(retiredId);
+    if (retiredId) {
+      retiredSources.add(retiredId);
+      advanceSourceContinuity();
+    }
     slot = undefined;
     retirement = undefined;
     completedRetirement = body.ticket;
@@ -327,15 +349,6 @@ export function registerManagedSourceRoutes(
     confirmFirstObservation(sourceId: string): void {
       const active = activeSlot();
       if (active?.sourceId === sourceId) active.activated = true;
-    },
-    sourceMatchesSelection(sourceId: string): boolean {
-      const active = activeSlot();
-      return Boolean(
-        active?.sourceId === sourceId &&
-        active.matchId &&
-        sameOwnerPlan(active) &&
-        (active.activated || !active.preparationId || !preparationCancelled(active.preparationId)),
-      );
     },
   };
 }
