@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   checkMapAssetCompatibility,
-  createAssetProvider,
-  type AssetsManifest,
+  loadAssetProvider,
   type RadarAssetProvider,
 } from '@cs2-toolkit/assets';
 import { getMap, resolveSnapshot } from '@cs2-toolkit/game-data';
 import {
-  RealtimePresenter,
   broadcastTheme,
   cleanTheme,
   createRadarMapInfo,
@@ -15,10 +13,9 @@ import {
   type RadarDiagnostic,
   type RadarFrameRenderedInfo,
   type RadarStatus,
-  type RadarViewFrame,
   type RadarViewSource,
 } from '@cs2-toolkit/radar';
-import { RadarView, type RadarRenderSource } from '@cs2-toolkit/radar/react';
+import { RadarView, useRealtimeRadarSource } from '@cs2-toolkit/radar/react';
 import type { RadarSnapshot } from '@mizar/protocol/radar';
 import { useAssetUrl } from '../../assets.js';
 import { hudDesignForVariant } from '../../hud-design.js';
@@ -31,40 +28,31 @@ const REALTIME_GAME_DATA_SNAPSHOT = resolveSnapshot({
   allowRealtimeFallback: true,
 }).snapshot;
 
-const assetProviderCache = new Map<string, Promise<RadarAssetProvider | null>>();
-
-function loadRadarAssetProvider(manifestUrl: string): Promise<RadarAssetProvider | null> {
-  const cached = assetProviderCache.get(manifestUrl);
-  if (cached) return cached;
-  const baseUrl = manifestUrl.replace(/\/manifest\.json(?:\?.*)?$/, '');
-  const pending =
-    typeof fetch === 'function'
-      ? fetch(manifestUrl)
-          .then(async (response) => {
-            if (!response.ok) return null;
-            const manifest = (await response.json()) as AssetsManifest;
-            return createAssetProvider({ manifest, baseUrl });
-          })
-          .catch(() => null)
-      : Promise.resolve(null);
-  assetProviderCache.set(manifestUrl, pending);
-  return pending;
+function resolveRadarMapInfo(mapId: string) {
+  if (!REALTIME_GAME_DATA_SNAPSHOT) return null;
+  const mapDef = getMap(REALTIME_GAME_DATA_SNAPSHOT, mapId);
+  return mapDef ? createRadarMapInfo(mapDef) : null;
 }
 
 export function useRadarAssetProvider(): RadarAssetProvider | null {
   const resolveAssetUrl = useAssetUrl();
   const manifestUrl = resolveAssetUrl('/assets/cs2-radar/manifest.json');
+  const baseUrl = manifestUrl.replace(/\/manifest\.json(?:\?.*)?$/, '');
   const [provider, setProvider] = useState<RadarAssetProvider | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    void loadRadarAssetProvider(manifestUrl).then((resolved) => {
-      if (!cancelled) setProvider(resolved);
-    });
+    void loadAssetProvider({ baseUrl })
+      .then((resolved) => {
+        if (!cancelled) setProvider(resolved);
+      })
+      .catch(() => {
+        if (!cancelled) setProvider(null);
+      });
     return () => {
       cancelled = true;
     };
-  }, [manifestUrl]);
+  }, [baseUrl]);
 
   return provider;
 }
@@ -114,24 +102,11 @@ export function Radar({
   const assetProvider = useRadarAssetProvider();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [colors, setColors] = useState<RadarColors>(DEFAULT_RADAR_COLORS);
+  const [eslFontVersion, setEslFontVersion] = useState(0);
   const drawnSequenceRef = useRef<number | null>(null);
   const diagnosticRef = useRef<string>('none');
-  const listenersRef = useRef(new Set<() => void>());
-  const lastRevisionRef = useRef(presentationRevision);
 
   const frame = useMemo(() => toRadarViewFrame(snapshot ?? null), [snapshot]);
-
-  const presenter = useMemo(
-    () =>
-      new RealtimePresenter({
-        resolveMap: (mapId) => {
-          if (!REALTIME_GAME_DATA_SNAPSHOT) return null;
-          const mapDef = getMap(REALTIME_GAME_DATA_SNAPSHOT, mapId);
-          return mapDef ? createRadarMapInfo(mapDef) : null;
-        },
-      }),
-    [],
-  );
 
   const subscribedMapId = useSyncExternalStore(
     useCallback((onStoreChange) => (source ? source.subscribe(onStoreChange) : () => {}), [source]),
@@ -140,54 +115,13 @@ export function Radar({
   );
   const activeMapId = source ? subscribedMapId : (frame?.mapId ?? null);
 
-  const syncFrameToPresenter = useCallback(
-    (nextFrame: RadarViewFrame | null) => {
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      presenter.accept(nextFrame, now);
-    },
-    [presenter],
-  );
-
-  useEffect(() => {
-    if (lastRevisionRef.current !== presentationRevision) {
-      lastRevisionRef.current = presentationRevision;
-      presenter.reset();
-    }
-    if (source) {
-      syncFrameToPresenter(source.getSnapshot());
-    } else {
-      syncFrameToPresenter(frame);
-    }
-    for (const listener of listenersRef.current) listener();
-  }, [source, frame, presentationRevision, presenter, syncFrameToPresenter]);
-
-  useEffect(() => {
-    if (!source) return undefined;
-    const unsubscribe = source.subscribe(() => {
-      syncFrameToPresenter(source.getSnapshot());
-      for (const listener of listenersRef.current) listener();
-    });
-    return unsubscribe;
-  }, [source, syncFrameToPresenter]);
-
-  const renderSource = useMemo<RadarRenderSource>(
-    () => ({
-      getState: (now, options) => {
-        if (!source && presenter.snapshot === null && frame !== null) {
-          presenter.accept(frame, now);
-        }
-        presenter.tick(now, zoomMode === 'auto', options?.reducedMotion);
-        return presenter.getRenderState(now, options?.reducedMotion);
-      },
-      subscribe: (listener) => {
-        listenersRef.current.add(listener);
-        return () => {
-          listenersRef.current.delete(listener);
-        };
-      },
-    }),
-    [presenter, source, frame, zoomMode],
-  );
+  const renderSource = useRealtimeRadarSource({
+    source: source ?? null,
+    ...(source ? {} : { frame }),
+    autoZoom: zoomMode === 'auto',
+    revision: presentationRevision ?? null,
+    resolveMap: resolveRadarMapInfo,
+  });
 
   useEffect(() => {
     const host = hostRef.current;
@@ -214,6 +148,7 @@ export function Radar({
       return undefined;
     }
     const eslFonts = document.fonts;
+    let cancelled = false;
     let bundledLegend: FontFace | null = null;
     if (!Array.from(eslFonts).some((face) => face.family === 'ESLLegend')) {
       bundledLegend = new FontFace(
@@ -224,9 +159,10 @@ export function Radar({
       eslFonts.add(bundledLegend);
     }
     void (bundledLegend?.load() ?? eslFonts.load('900 48px ESLLegend')).then(() => {
-      for (const listener of listenersRef.current) listener();
+      if (!cancelled) setEslFontVersion((version) => version + 1);
     });
     return () => {
+      cancelled = true;
       if (bundledLegend) eslFonts.delete(bundledLegend);
     };
   }, [appearance, resolveAssetUrl]);
@@ -241,6 +177,7 @@ export function Radar({
       return resolveTheme({ colors: colorOverrides }, broadcastTheme);
     }
     if (appearance === 'esl') {
+      void eslFontVersion;
       return resolveTheme(
         {
           id: 'esl',
@@ -259,7 +196,7 @@ export function Radar({
       );
     }
     return resolveTheme({ colors: colorOverrides }, cleanTheme);
-  }, [appearance, colors]);
+  }, [appearance, colors, eslFontVersion]);
 
   const verifiedAssets = useMemo(() => {
     if (!activeMapId || !assetProvider || !REALTIME_GAME_DATA_SNAPSHOT) return null;
@@ -286,7 +223,7 @@ export function Radar({
 
   const handleFrameRendered = useCallback(
     (info: RadarFrameRenderedInfo) => {
-      drawnSequenceRef.current = info.sequence;
+      drawnSequenceRef.current = info.sampleSequence ?? info.sequence;
       syncCanvasAttributes();
     },
     [syncCanvasAttributes],

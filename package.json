@@ -23,6 +23,7 @@
     "build": "pnpm -r run build",
     "cs2-assets:import": "node scripts/cs2-assets/import.mjs",
     "cs2-assets:verify": "node scripts/cs2-assets/verify.mjs",
+    "sync:radar-assets": "pnpm --filter @mizar/web exec cs2-assets sync --profile radar --target ../../packages/cs2-assets/generated/public/assets/cs2-radar --clean",
     "dev": "pnpm --parallel --filter @mizar/companion --filter @mizar/web run dev",
     "format:prettier": "prettier --write \"package.json\" \"pnpm-workspace.yaml\" \"tsconfig*.json\" \"eslint.config.js\" \".prettierrc.json\" \"apps/**/*.{ts,tsx,js,jsx,json,css,html}\" \"packages/**/*.{ts,tsx,js,jsx,mjs,json,css,html}\" \"tests/**/*.{ts,tsx,js,jsx,json,css,html}\" \"scripts/**/*.mjs\"",
     "format:prettier:check": "prettier --check \"package.json\" \"pnpm-workspace.yaml\" \"tsconfig*.json\" \"eslint.config.js\" \".prettierrc.json\" \"apps/**/*.{ts,tsx,js,jsx,json,css,html}\" \"packages/**/*.{ts,tsx,js,jsx,mjs,json,css,html}\" \"tests/**/*.{ts,tsx,js,jsx,json,css,html}\" \"scripts/**/*.mjs\"",
