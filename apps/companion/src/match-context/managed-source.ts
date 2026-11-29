@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { seriesCheckpointIdentity } from '@mizar/core/series-progress';
 import { preparationCancelled } from '../program-scenes/preparation-cancellation.js';
 import type { MatchContextController } from './controller.js';
-import type { ProgramRuntime } from '../runtime/program-runtime.js';
+import type { ProgramCommitResult, ProgramRuntime } from '../runtime/program-runtime.js';
 
 const identitySchema = z.strictObject({
   pid: z.number().int().positive(),
@@ -81,6 +81,7 @@ export function registerManagedSourceRoutes(
     controller: MatchContextController | null;
     runtime: ProgramRuntime;
     productionSession: () => string;
+    onRuntimeCommit?: (result: ProgramCommitResult) => void;
   },
 ) {
   let slot: (Prepared & { phase: 'pending' | 'active'; activated: boolean }) | undefined;
@@ -93,9 +94,9 @@ export function registerManagedSourceRoutes(
   const source = () => options.runtime.getCurrentState().programSource;
   const advanceSourceContinuity = () => {
     const at = { monotonicMs: performance.now(), utc: new Date().toISOString() };
-    options.runtime.advanceProgramSourceGeneration(at);
+    options.onRuntimeCommit?.(options.runtime.advanceProgramSourceGeneration(at));
     if (options.runtime.getCurrentState().map.epoch > 0) {
-      options.runtime.resetMapExecution('restore', at);
+      options.onRuntimeCommit?.(options.runtime.resetMapExecution('restore', at));
     }
   };
   const advanceIfLiveTelemetrySeen = () => {
@@ -242,9 +243,11 @@ export function registerManagedSourceRoutes(
       const identity = JSON.stringify(body.managedSessionIdentity);
       if (item.identity && item.identity !== identity)
         return reply.code(409).send({ error: 'managed_source_identity_changed' });
-      advanceIfLiveTelemetrySeen();
-      item.identity = identity;
-      item.phase = 'active';
+      if (item.phase !== 'active') {
+        advanceIfLiveTelemetrySeen();
+        item.identity = identity;
+        item.phase = 'active';
+      }
       return { ok: true };
     }
     if (body.action === 'cancel') {

@@ -4,7 +4,7 @@ import type { LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 import type { OutputService } from '../output/service.js';
 import type { createProduction } from '../program-scenes/production.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
-import type { ProgramRuntime } from '../runtime/program-runtime.js';
+import type { ProgramCommitResult, ProgramRuntime } from '../runtime/program-runtime.js';
 import type { OnlineManifestConfig } from './http-source.js';
 import {
   MatchContextController,
@@ -53,6 +53,7 @@ export function registerMatchControl(
     originPolicy: LocalWebOriginPolicy;
     controlToken: string | undefined;
     tournamentPath: string | undefined;
+    onRuntimeCommit?: (result: ProgramCommitResult) => void;
   },
 ) {
   const {
@@ -82,6 +83,7 @@ export function registerMatchControl(
     controller: matchContextController,
     runtime: programRuntime,
     productionSession: production.sessionId,
+    ...(options.onRuntimeCommit ? { onRuntimeCommit: options.onRuntimeCommit } : {}),
   });
   if (localTournamentStore !== null && matchContextController !== null) {
     registerLocalTournamentRoutes(app, {

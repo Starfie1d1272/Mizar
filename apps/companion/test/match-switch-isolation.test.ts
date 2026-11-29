@@ -1,34 +1,76 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MatchContext } from '@mizar/core/match-context';
-import { seriesCheckpointIdentity } from '@mizar/core/series-progress';
+import {
+  createSeriesProgress,
+  makeSeriesProgressCheckpoint,
+  seriesCheckpointIdentity,
+} from '@mizar/core/series-progress';
 import type { TelemetryObservation } from '@mizar/core/telemetry';
-import type { MatchContextBinding } from '../src/match-context/index.js';
+import {
+  MatchContextController,
+  MatchManifestLkgStore,
+  type MatchContextBinding,
+} from '../src/match-context/index.js';
 import { registerManagedSourceRoutes } from '../src/match-context/managed-source.js';
+import { subscribeRuntimeMatchBinding } from '../src/match-context/runtime-binding.js';
 import { OutputService } from '../src/output/service.js';
 import { ReliableOutbox } from '../src/output/reliable-outbox.js';
 import { createProjectionCoordinator } from '../src/projections/projection-coordinator.js';
-import { createCstvSourceManagers } from '../src/telemetry/cstv-source-manager.js';
 import { createProgramRuntime } from '../src/runtime/program-runtime.js';
 import { JsonSeriesProgressCheckpointStore } from '../src/series-progress/checkpoint-store.js';
+import { createCstvSourceManagers } from '../src/telemetry/cstv-source-manager.js';
+import { ObserverSettingsStore } from '../src/telemetry/observer-settings.js';
 
-function makeContext(
-  matchId: string,
-  mapName: string,
-  teamAIds: readonly string[],
-  teamBIds: readonly string[],
-): MatchContext {
-  const toPlayers = (ids: readonly string[], prefix: string) =>
-    ids.map((steam64, idx) => ({
-      playerId: `${prefix}-p${idx + 1}`,
-      displayName: `${prefix}${idx + 1}`,
-      steam64,
-      avatarUrl: null,
-      isStarter: true,
-    }));
+type Roster = readonly [readonly string[], readonly string[]];
+const ROSTER_A: Roster = [
+  [
+    '76561198000000001',
+    '76561198000000002',
+    '76561198000000003',
+    '76561198000000004',
+    '76561198000000005',
+  ],
+  [
+    '76561198000000006',
+    '76561198000000007',
+    '76561198000000008',
+    '76561198000000009',
+    '76561198000000010',
+  ],
+];
+const ROSTER_B: Roster = [
+  [
+    '76561198000000011',
+    '76561198000000012',
+    '76561198000000013',
+    '76561198000000014',
+    '76561198000000015',
+  ],
+  [
+    '76561198000000016',
+    '76561198000000017',
+    '76561198000000018',
+    '76561198000000019',
+    '76561198000000020',
+  ],
+];
+
+const toPlayers = (ids: readonly string[], prefix: string) =>
+  ids.map((steam64, i) => ({
+    playerId: `${prefix}-p${i + 1}`,
+    displayName: `${prefix}${i + 1}`,
+    steam64,
+    avatarUrl: null,
+    isStarter: true,
+  }));
+
+function makeMatch(matchId: string, maps: readonly string[], [a, b]: Roster): MatchContext {
+  const tag = matchId.slice(0, 35);
   return {
     matchId,
     competition: {
@@ -36,61 +78,68 @@ function makeContext(
       name: 'Test Cup',
       themeColor: null,
     },
-    format: 'bo3',
+    format: maps.length > 1 ? 'bo3' : 'bo1',
     status: 'in_progress',
     scheduledAt: '2026-11-29T00:00:00.000Z',
     entrants: {
       a: {
-        entryId: `${matchId.slice(0, 35)}a`,
-        name: `${matchId} Team A`,
+        entryId: `${tag}a`,
+        name: `${matchId} A`,
         logoUrl: null,
         rosterId: null,
-        players: toPlayers(teamAIds, `${matchId}A`),
+        players: toPlayers(a, `${tag}A`),
       },
       b: {
-        entryId: `${matchId.slice(0, 35)}b`,
-        name: `${matchId} Team B`,
+        entryId: `${tag}b`,
+        name: `${matchId} B`,
         logoUrl: null,
         rosterId: null,
-        players: toPlayers(teamBIds, `${matchId}B`),
+        players: toPlayers(b, `${tag}B`),
       },
     },
-    maps: [
-      {
-        mapId: `${matchId.slice(0, 35)}1`,
-        mapOrder: 1,
-        mapName,
-        pickedByEntryId: `${matchId.slice(0, 35)}a`,
-        teamAStartSide: 'CT',
-        scoreA: null,
-        scoreB: null,
-        completedAt: null,
-      },
-    ],
+    maps: maps.map((mapName, i) => ({
+      mapId: `${tag}${i + 1}`,
+      mapOrder: i + 1,
+      mapName,
+      pickedByEntryId: `${tag}a`,
+      teamAStartSide: 'CT',
+      scoreA: null,
+      scoreB: null,
+      completedAt: null,
+    })),
     veto: [],
   } as unknown as MatchContext;
 }
 
-function makeBinding(context: MatchContext): MatchContextBinding {
-  return {
+const makeBinding = (context: MatchContext): MatchContextBinding =>
+  ({
     origin: 'online',
     freshness: 'fresh',
     context,
     diagnostics: [],
-  } as unknown as MatchContextBinding;
-}
+  }) as unknown as MatchContextBinding;
 
 function makeObservation(
   seq: number,
   mapName: string,
-  ctIds: readonly string[],
-  tIds: readonly string[],
+  [ctIds, tIds]: Roster,
   ctScore = 0,
   tScore = 0,
-  options: { phase?: 'live' | 'gameover' | 'warmup'; kills?: number } = {},
+  phase: 'live' | 'gameover' | 'warmup' = 'live',
 ): TelemetryObservation {
-  const phase = options.phase ?? 'live';
-  const kills = options.kills ?? 0;
+  const toSide = (ids: readonly string[], side: 'CT' | 'T', offset: number) =>
+    ids.map((sourcePlayerId, i) => ({
+      sourcePlayerId,
+      displayName: `${side}${i + 1}`,
+      side,
+      observerSlot: i + offset,
+      activity: 'playing' as const,
+      position: { x: 100, y: 200, z: 0 },
+      forward: { x: 1, y: 0, z: 0 },
+      state: { health: 100 },
+      matchStats: { kills: 0, assists: 0, deaths: 0, mvps: 0, score: 0 },
+      weapons: [],
+    }));
   return {
     receive: {
       sequence: seq,
@@ -113,356 +162,198 @@ function makeObservation(
         name: mapName,
         mode: 'competitive',
         phase,
-        roundNumber: ctScore + tScore + 1,
+        roundNumber: phase === 'warmup' ? 0 : ctScore + tScore + 1,
         sides: { ct: { score: ctScore }, t: { score: tScore } },
       },
       round: { phase: 'live' },
       phaseCountdowns: { phase: 'live', endsInSeconds: 100 },
       player: { sourcePlayerId: ctIds[0]! },
-      allPlayers: [
-        ...ctIds.map((id, idx) => ({
-          sourcePlayerId: id,
-          displayName: `CT${idx + 1}`,
-          side: 'CT' as const,
-          observerSlot: idx + 1,
-          activity: 'playing' as const,
-          position: { x: 100, y: 200, z: 0 },
-          forward: { x: 1, y: 0, z: 0 },
-          state: { health: 100 },
-          matchStats: { kills: idx === 0 ? kills : 0, assists: 0, deaths: 0, mvps: 0, score: 0 },
-          weapons: [],
-        })),
-        ...tIds.map((id, idx) => ({
-          sourcePlayerId: id,
-          displayName: `T${idx + 1}`,
-          side: 'T' as const,
-          observerSlot: idx + 6,
-          activity: 'playing' as const,
-          position: { x: 300, y: 400, z: 0 },
-          forward: { x: -1, y: 0, z: 0 },
-          state: { health: 100 },
-          matchStats: { kills: 0, assists: 0, deaths: 0, mvps: 0, score: 0 },
-          weapons: [],
-        })),
-      ],
+      allPlayers: [...toSide(ctIds, 'CT', 1), ...toSide(tIds, 'T', 6)],
       bomb: { state: 'carried' },
     },
   };
 }
 
 const tempDirs: string[] = [];
+const makeTempDir = (prefix: string) => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+};
 
 afterEach(() => {
-  for (const dir of tempDirs.splice(0, tempDirs.length)) {
+  for (const dir of tempDirs.splice(0, tempDirs.length))
     rmSync(dir, { recursive: true, force: true });
-  }
 });
 
-describe('Direct match switching while CS2 keeps running', () => {
-  it('isolates Match A checkpoints and reliable events, blocks leftover frames, and syncs Match B once live', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'mizar-switch-'));
-    tempDirs.push(dir);
-    const checkpointStore = new JsonSeriesProgressCheckpointStore({
-      filePath: join(dir, 'series-checkpoint.json'),
-    });
-    const outbox = new ReliableOutbox(join(dir, 'outbox.json'));
-    const deliveredMatchIds: string[] = [];
-    const outputService = new OutputService({
-      outbox,
-      sink: {
-        send: async (event) => {
-          deliveredMatchIds.push(event.matchId);
-          return { status: 'accepted' };
+describe('Direct match switching & source continuity isolation', () => {
+  it.each([
+    {
+      label: 'same-map different-roster (live 12:8 -> 13:8)',
+      mapB: 'de_mirage',
+      rosterB: ROSTER_B,
+      resumePhase: 'warmup' as const,
+    },
+    {
+      label: 'same-map same-roster (live 12:8 -> gameover 13:8)',
+      mapB: 'de_mirage',
+      rosterB: ROSTER_A,
+      resumePhase: 'warmup' as const,
+    },
+    {
+      label: 'cross-map (Mirage -> Inferno)',
+      mapB: 'de_inferno',
+      rosterB: ROSTER_B,
+      resumePhase: 'live' as const,
+    },
+  ])(
+    'isolates SeriesProgress, website LIVE, and reliable events on $label until mapEpoch advances',
+    async ({ mapB, rosterB, resumePhase }) => {
+      const dir = makeTempDir('mizar-iso-');
+      const checkpointStore = new JsonSeriesProgressCheckpointStore({
+        filePath: join(dir, 'ckpt.json'),
+      });
+      const delivered: string[] = [];
+      const outputService = new OutputService({
+        outbox: new ReliableOutbox(join(dir, 'outbox.json')),
+        sink: {
+          send: async (e) => {
+            delivered.push(e.matchId);
+            return { status: 'accepted' };
+          },
         },
-      },
-      now: () => new Date('2026-11-29T00:00:00.000Z'),
-    });
-    await outputService.start();
+        now: () => new Date('2026-11-29T00:00:00.000Z'),
+      });
+      await outputService.start();
 
-    const teamA1 = [
-      '76561198000000001',
-      '76561198000000002',
-      '76561198000000003',
-      '76561198000000004',
-      '76561198000000005',
-    ];
-    const teamA2 = [
-      '76561198000000006',
-      '76561198000000007',
-      '76561198000000008',
-      '76561198000000009',
-      '76561198000000010',
-    ];
-    const teamB1 = [
-      '76561198000000011',
-      '76561198000000012',
-      '76561198000000013',
-      '76561198000000014',
-      '76561198000000015',
-    ];
-    const teamB2 = [
-      '76561198000000016',
-      '76561198000000017',
-      '76561198000000018',
-      '76561198000000019',
-      '76561198000000020',
-    ];
+      const matchA = makeMatch('11111111-1111-4111-8111-111111111110', ['de_mirage'], ROSTER_A);
+      const matchB = makeMatch('22222222-2222-4222-8222-222222222220', [mapB], rosterB);
+      let binding = makeBinding(matchA);
+      const runtime = createProgramRuntime('prod-1', {
+        liveSession: { kind: 'bound', liveSessionId: 'live-1' },
+        seriesProgressCheckpointStore: checkpointStore,
+      });
+      let now = 2000;
+      const coordinator = createProjectionCoordinator({
+        programRuntime: runtime,
+        cstvSources: createCstvSourceManagers(),
+        matchContextBinding: binding,
+        nowMonotonicMs: () => now,
+      });
+      const commit = (obs: TelemetryObservation) => {
+        const r = runtime.acceptObservation(obs);
+        now = Math.max(
+          now,
+          r.snapshot.current.programSource.lastAccepted?.receivedMonotonicMs ?? now,
+        );
+        const bundle = coordinator.afterRuntimeMutation(r);
+        outputService.afterRuntimeMutation(r, bundle, binding);
+        return bundle;
+      };
 
-    const matchAId = '11111111-1111-4111-8111-111111111110';
-    const matchBId = '22222222-2222-4222-8222-222222222220';
-    const matchA = makeContext(matchAId, 'de_mirage', teamA1, teamA2);
-    const matchB = makeContext(matchBId, 'de_inferno', teamB1, teamB2);
-    let activeBinding = makeBinding(matchA);
+      coordinator.setMatchContextBinding(binding, runtime.bindContext(matchA, 'online'));
+      commit(makeObservation(1, 'de_mirage', ROSTER_A, 12, 8, 'live'));
+      await vi.waitFor(() => expect(delivered).toContain(matchA.matchId));
 
-    const runtime = createProgramRuntime('prod-1', {
-      liveSession: { kind: 'bound', liveSessionId: 'live-1' },
-      seriesProgressCheckpointStore: checkpointStore,
-    });
-    let now = 2000;
-    const coordinator = createProjectionCoordinator({
-      programRuntime: runtime,
-      cstvSources: createCstvSourceManagers(),
-      matchContextBinding: activeBinding,
-      nowMonotonicMs: () => now,
-    });
-
-    const publishCommit = (result: ReturnType<typeof runtime.acceptObservation>) => {
-      now = Math.max(
-        now,
-        result.snapshot.current.programSource.lastAccepted?.receivedMonotonicMs ?? now,
+      // Switch directly to Match B while CS2 continues sending Match A live & gameover heartbeats.
+      binding = makeBinding(matchB);
+      outputService.setBinding(binding);
+      const switchBundle = coordinator.setMatchContextBinding(
+        binding,
+        runtime.bindContext(matchB, 'online'),
       );
-      const bundle = coordinator.afterRuntimeMutation(result);
-      outputService.afterRuntimeMutation(result, bundle, activeBinding);
-      return bundle;
-    };
+      outputService.setCurrent(switchBundle, binding);
+      expect(outputService.currentStatus().snapshot).toBeNull();
 
-    // 1. Match A receives live CS2 frames and binds + enqueues map_started.
-    coordinator.setMatchContextBinding(activeBinding, runtime.bindContext(matchA, 'online'));
-    const obsA1 = makeObservation(1, 'de_mirage', teamA1, teamA2, 2, 1);
-    const bundleA1 = publishCommit(runtime.acceptObservation(obsA1));
-    expect(bundleA1.program.status.identity).toBe('matched');
-    expect(runtime.getSnapshot().seriesProgress?.matchId).toBe(matchAId);
-    expect(bundleA1.operator.seriesProgress?.currentMapOrder).toBe(1);
-    await vi.waitFor(() => expect(deliveredMatchIds.length).toBeGreaterThan(0));
-    expect(new Set(deliveredMatchIds)).toEqual(new Set([matchAId]));
+      commit(makeObservation(2, 'de_mirage', ROSTER_A, 12, 8, 'live'));
+      commit(makeObservation(3, 'de_mirage', ROSTER_A, 13, 8, 'gameover'));
 
-    // 2. Switch directly to Match B while CS2 is still running and still sending a leftover Match A frame.
-    activeBinding = makeBinding(matchB);
-    coordinator.setMatchContextBinding(activeBinding, runtime.bindContext(matchB, 'online'));
+      const blockedSnap = runtime.getSnapshot();
+      expect(blockedSnap.telemetryEligibleForMatch).toBe(false);
+      expect(blockedSnap.seriesProgress?.bindingState).toBe('unbound');
+      expect(blockedSnap.seriesProgress?.score).toEqual({ a: 0, b: 0 });
+      expect(blockedSnap.seriesProgress?.maps[0]?.roundHistory.rounds).toEqual([]);
+      expect(outputService.currentStatus().snapshot).toBeNull();
+      expect(delivered.filter((id) => id === matchB.matchId)).toEqual([]);
 
-    const obsLeftoverA = makeObservation(2, 'de_mirage', teamA1, teamA2, 3, 1);
-    const bundleLeftover = publishCommit(runtime.acceptObservation(obsLeftoverA));
-    expect(bundleLeftover.program.status.identity).not.toBe('matched');
-    expect(runtime.getSnapshot().seriesProgress?.matchId).toBe(matchBId);
-    expect(bundleLeftover.operator.seriesProgress?.currentMapOrder).toBeNull();
-    expect(new Set(deliveredMatchIds)).toEqual(new Set([matchAId]));
+      // Once CS2 advances mapEpoch (same-map warmup restart or map change), Match B binds & syncs.
+      if (resumePhase === 'warmup') {
+        commit(makeObservation(4, mapB, rosterB, 0, 0, 'warmup'));
+      }
+      const liveBundle = commit(makeObservation(5, mapB, rosterB, 0, 0, 'live'));
+      expect(runtime.getSnapshot().telemetryEligibleForMatch).toBe(true);
+      expect(liveBundle.operator.seriesProgress?.currentMapOrder).toBe(1);
+      expect(outputService.currentStatus().snapshot?.matchId).toBe(matchB.matchId);
+      await outputService.retry();
+      await vi.waitFor(() => expect(delivered).toContain(matchB.matchId), { timeout: 3000 });
 
-    // Match A's checkpoint remains preserved on disk.
-    await runtime.flushSeriesProgressCheckpoint(true);
-    const savedA = checkpointStore.load(seriesCheckpointIdentity(matchA));
-    expect(savedA?.identity.matchId).toBe(matchAId);
-    expect(savedA?.progress.currentMapOrder).toBe(1);
+      await outputService.close();
+      await runtime.close();
+    },
+  );
 
-    // 3. CS2 loads into Match B's map and players: identity matches and Match B syncs cleanly.
-    const obsB1 = makeObservation(3, 'de_inferno', teamB1, teamB2, 0, 0);
-    const bundleB1 = publishCommit(runtime.acceptObservation(obsB1));
-    expect(bundleB1.program.status.identity).toBe('matched');
-    expect(runtime.getSnapshot().seriesProgress?.matchId).toBe(matchBId);
-    expect(bundleB1.operator.seriesProgress?.currentMapOrder).toBe(1);
-    await vi.waitFor(() => expect(deliveredMatchIds).toContain(matchBId));
-    expect(new Set(deliveredMatchIds)).toEqual(new Set([matchAId, matchBId]));
+  it('immediately binds Match B when mis-selected Match A never consumed the live execution', async () => {
+    const matchA = makeMatch('11111111-1111-4111-8111-111111111111', ['de_mirage'], ROSTER_A);
+    const matchB = makeMatch('22222222-2222-4222-8222-222222222221', ['de_mirage'], ROSTER_B);
+    const runtime = createProgramRuntime('prod-misselect');
 
-    await outputService.close();
+    runtime.bindContext(matchA, 'online');
+    runtime.acceptObservation(makeObservation(1, 'de_mirage', ROSTER_B, 5, 3, 'live'));
+    expect(runtime.getSnapshot().telemetryEligibleForMatch).toBe(false);
+    expect(runtime.getSnapshot().seriesProgress?.bindingState).toBe('unbound');
+
+    // Switching to the actual Match B immediately accepts the running execution.
+    const snapB = runtime.bindContext(matchB, 'online');
+    expect(snapB.telemetryEligibleForMatch).toBe(true);
+    expect(snapB.seriesProgress?.bindingState).toBe('bound');
+    expect(snapB.seriesProgress?.currentMapOrder).toBe(1);
     await runtime.close();
   });
 
-  it('isolates same-map different-roster switch (Mirage 12:8 -> Mirage 0:0) without leaking old rounds', async () => {
-    const teamA1 = [
-      '76561198000000001',
-      '76561198000000002',
-      '76561198000000003',
-      '76561198000000004',
-      '76561198000000005',
-    ];
-    const teamA2 = [
-      '76561198000000006',
-      '76561198000000007',
-      '76561198000000008',
-      '76561198000000009',
-      '76561198000000010',
-    ];
-    const teamB1 = [
-      '76561198000000011',
-      '76561198000000012',
-      '76561198000000013',
-      '76561198000000014',
-      '76561198000000015',
-    ];
-    const teamB2 = [
-      '76561198000000016',
-      '76561198000000017',
-      '76561198000000018',
-      '76561198000000019',
-      '76561198000000020',
-    ];
-    const matchA = makeContext('11111111-1111-4111-8111-111111111111', 'de_mirage', teamA1, teamA2);
-    const matchB = makeContext('22222222-2222-4222-8222-222222222221', 'de_mirage', teamB1, teamB2);
-    const runtime = createProgramRuntime('prod-same-map');
+  it('restores Match A on A -> B -> A switchback while keeping B clean', async () => {
+    const dir = makeTempDir('mizar-aba-');
+    const store = new JsonSeriesProgressCheckpointStore({ filePath: join(dir, 'ckpt.json') });
+    const matchA = makeMatch('11111111-1111-4111-8111-111111111112', ['de_mirage'], ROSTER_A);
+    const matchB = makeMatch('22222222-2222-4222-8222-222222222222', ['de_inferno'], ROSTER_B);
+    const runtime = createProgramRuntime('prod-aba', { seriesProgressCheckpointStore: store });
 
     runtime.bindContext(matchA, 'online');
-    runtime.acceptObservation(makeObservation(1, 'de_mirage', teamA1, teamA2, 12, 8));
-    expect(runtime.getSnapshot().seriesProgress?.bindingState).toBe('bound');
-
-    // Switch directly to Match B (same map de_mirage, different roster) while Match A Mirage frames continue.
-    runtime.bindContext(matchB, 'online');
-    expect(runtime.getSnapshot().seriesProgress?.bindingState).toBe('unbound');
-    expect(runtime.getSnapshot().seriesProgress?.currentMapOrder).toBeNull();
-
-    runtime.acceptObservation(makeObservation(2, 'de_mirage', teamA1, teamA2, 12, 9));
-    const snapB = runtime.getSnapshot();
-    expect(['mismatch', 'degraded']).toContain(snapB.identity.state);
-    expect(snapB.identity.players).toEqual([]);
-    expect(snapB.seriesProgress?.bindingState).toBe('unbound');
-    expect(snapB.seriesProgress?.currentMapOrder).toBeNull();
-    expect(snapB.seriesProgress?.maps[0]?.roundHistory.rounds).toEqual([]);
-    await runtime.close();
-  });
-
-  it('prevents stale gameover (13:9) on same-map same-roster switch until live frame arrives', async () => {
-    const team1 = [
-      '76561198000000001',
-      '76561198000000002',
-      '76561198000000003',
-      '76561198000000004',
-      '76561198000000005',
-    ];
-    const team2 = [
-      '76561198000000006',
-      '76561198000000007',
-      '76561198000000008',
-      '76561198000000009',
-      '76561198000000010',
-    ];
-    const matchA = makeContext('11111111-1111-4111-8111-111111111112', 'de_mirage', team1, team2);
-    const matchB = makeContext('22222222-2222-4222-8222-222222222222', 'de_mirage', team1, team2);
-    const runtime = createProgramRuntime('prod-gameover');
-
-    runtime.bindContext(matchA, 'online');
-    runtime.acceptObservation(
-      makeObservation(1, 'de_mirage', team1, team2, 12, 9, { phase: 'live' }),
-    );
-    runtime.acceptObservation(
-      makeObservation(2, 'de_mirage', team1, team2, 13, 9, { phase: 'gameover' }),
-    );
-    expect(runtime.getSnapshot().seriesProgress?.score).toEqual({ a: 1, b: 0 });
-
-    // Switch to Match B (same map, same roster) while CS2 is still sitting on Match A's gameover screen.
-    runtime.bindContext(matchB, 'online');
-    expect(runtime.getSnapshot().seriesProgress?.bindingState).toBe('unbound');
-    expect(runtime.getSnapshot().seriesProgress?.score).toEqual({ a: 0, b: 0 });
-
-    // Repeated gameover heartbeat does not bind or end Match B's map.
-    runtime.acceptObservation(
-      makeObservation(3, 'de_mirage', team1, team2, 13, 9, { phase: 'gameover' }),
-    );
-    expect(runtime.getSnapshot().seriesProgress?.bindingState).toBe('unbound');
-    expect(runtime.getSnapshot().seriesProgress?.score).toEqual({ a: 0, b: 0 });
-    expect(runtime.getSnapshot().seriesProgress?.maps[0]?.status).toBe('pending');
-
-    // Once a live frame arrives for Match B, it binds and advances normally.
-    runtime.acceptObservation(
-      makeObservation(4, 'de_mirage', team1, team2, 0, 0, { phase: 'live' }),
-    );
-    expect(runtime.getSnapshot().seriesProgress?.bindingState).toBe('bound');
-    expect(runtime.getSnapshot().seriesProgress?.currentMapOrder).toBe(1);
-    await runtime.close();
-  });
-
-  it('restores Match A progress on A -> B -> A switchback while keeping B clean', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'mizar-aba-'));
-    tempDirs.push(dir);
-    const checkpointStore = new JsonSeriesProgressCheckpointStore({
-      filePath: join(dir, 'series-checkpoint.json'),
-    });
-    const teamA1 = [
-      '76561198000000001',
-      '76561198000000002',
-      '76561198000000003',
-      '76561198000000004',
-      '76561198000000005',
-    ];
-    const teamA2 = [
-      '76561198000000006',
-      '76561198000000007',
-      '76561198000000008',
-      '76561198000000009',
-      '76561198000000010',
-    ];
-    const teamB1 = [
-      '76561198000000011',
-      '76561198000000012',
-      '76561198000000013',
-      '76561198000000014',
-      '76561198000000015',
-    ];
-    const teamB2 = [
-      '76561198000000016',
-      '76561198000000017',
-      '76561198000000018',
-      '76561198000000019',
-      '76561198000000020',
-    ];
-    const matchA = makeContext('11111111-1111-4111-8111-111111111113', 'de_mirage', teamA1, teamA2);
-    const matchB = makeContext(
-      '22222222-2222-4222-8222-222222222223',
-      'de_inferno',
-      teamB1,
-      teamB2,
-    );
-    const runtime = createProgramRuntime('prod-aba', {
-      seriesProgressCheckpointStore: checkpointStore,
-    });
-
-    runtime.bindContext(matchA, 'online');
-    runtime.acceptObservation(makeObservation(1, 'de_mirage', teamA1, teamA2, 4, 2));
-    expect(runtime.getSnapshot().seriesProgress?.currentMapOrder).toBe(1);
-
+    runtime.acceptObservation(makeObservation(1, 'de_mirage', ROSTER_A, 4, 2));
     runtime.bindContext(matchB, 'online');
     expect(runtime.getSnapshot().seriesProgress?.bindingState).toBe('unbound');
 
-    runtime.bindContext(matchA, 'online');
-    expect(runtime.getSnapshot().seriesProgress?.matchId).toBe(matchA.matchId);
-    expect(runtime.getSnapshot().seriesProgress?.currentMapOrder).toBe(1);
+    const restoredA = runtime.bindContext(matchA, 'online');
+    expect(restoredA.seriesProgress?.matchId).toBe(matchA.matchId);
+    expect(restoredA.seriesProgress?.currentMapOrder).toBe(1);
+    expect(restoredA.telemetryEligibleForMatch).toBe(true);
 
     await runtime.flushSeriesProgressCheckpoint(true);
-    const savedB = checkpointStore.load(seriesCheckpointIdentity(matchB));
-    expect(savedB?.progress.bindingState).toBe('unbound');
-    expect(savedB?.progress.currentMapOrder).toBeNull();
+    expect(store.load(seriesCheckpointIdentity(matchB))?.progress.bindingState).toBe('unbound');
     await runtime.close();
   });
 
-  it('delivers in-flight un-ACKed Match A reliable event with matchAId after switching to Match B', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'mizar-inflight-'));
-    tempDirs.push(dir);
-    const outbox = new ReliableOutbox(join(dir, 'outbox.json'));
-    let releaseFirstSend: (() => void) | undefined;
-    const delivered: { matchId: string; kind: string; mapName: string | null }[] = [];
-    let sendCount = 0;
+  it('delivers in-flight un-ACKed Match A reliable event with original matchId/mapName after switching', async () => {
+    const dir = makeTempDir('mizar-inflight-');
+    let releaseFirst: (() => void) | undefined;
+    const delivered: {
+      matchId: string;
+      kind: string;
+      mapName: string | null;
+    }[] = [];
+    let sends = 0;
 
     const outputService = new OutputService({
-      outbox,
+      outbox: new ReliableOutbox(join(dir, 'outbox.json')),
       sink: {
-        send: async (event) => {
-          sendCount += 1;
-          if (sendCount === 1) {
-            await new Promise<void>((resolve) => {
-              releaseFirstSend = resolve;
+        send: async (e) => {
+          if (++sends === 1)
+            await new Promise<void>((r) => {
+              releaseFirst = r;
             });
-          }
           delivered.push({
-            matchId: event.matchId,
-            kind: event.kind,
-            mapName: 'mapName' in event ? (event.mapName ?? null) : null,
+            matchId: e.matchId,
+            kind: e.kind,
+            mapName: e.mapName ?? null,
           });
           return { status: 'accepted' };
         },
@@ -471,118 +362,84 @@ describe('Direct match switching while CS2 keeps running', () => {
     });
     await outputService.start();
 
-    const teamA1 = [
-      '76561198000000001',
-      '76561198000000002',
-      '76561198000000003',
-      '76561198000000004',
-      '76561198000000005',
-    ];
-    const teamA2 = [
-      '76561198000000006',
-      '76561198000000007',
-      '76561198000000008',
-      '76561198000000009',
-      '76561198000000010',
-    ];
-    const teamB1 = [
-      '76561198000000011',
-      '76561198000000012',
-      '76561198000000013',
-      '76561198000000014',
-      '76561198000000015',
-    ];
-    const teamB2 = [
-      '76561198000000016',
-      '76561198000000017',
-      '76561198000000018',
-      '76561198000000019',
-      '76561198000000020',
-    ];
-    const matchA = makeContext('11111111-1111-4111-8111-111111111114', 'de_mirage', teamA1, teamA2);
-    const matchB = makeContext(
-      '22222222-2222-4222-8222-222222222224',
-      'de_inferno',
-      teamB1,
-      teamB2,
-    );
-    let activeBinding = makeBinding(matchA);
-
+    const matchA = makeMatch('11111111-1111-4111-8111-111111111113', ['de_mirage'], ROSTER_A);
+    const matchB = makeMatch('22222222-2222-4222-8222-222222222223', ['de_inferno'], ROSTER_B);
+    let binding = makeBinding(matchA);
     const runtime = createProgramRuntime('prod-inflight', {
-      liveSession: { kind: 'bound', liveSessionId: 'live-inflight' },
+      liveSession: { kind: 'bound', liveSessionId: 'live-1' },
     });
     let now = 2000;
     const coordinator = createProjectionCoordinator({
       programRuntime: runtime,
       cstvSources: createCstvSourceManagers(),
-      matchContextBinding: activeBinding,
+      matchContextBinding: binding,
       nowMonotonicMs: () => now,
     });
-    const publishCommit = (result: ReturnType<typeof runtime.acceptObservation>) => {
+    const commit = (obs: TelemetryObservation) => {
+      const r = runtime.acceptObservation(obs);
       now = Math.max(
         now,
-        result.snapshot.current.programSource.lastAccepted?.receivedMonotonicMs ?? now,
+        r.snapshot.current.programSource.lastAccepted?.receivedMonotonicMs ?? now,
       );
-      const bundle = coordinator.afterRuntimeMutation(result);
-      outputService.afterRuntimeMutation(result, bundle, activeBinding);
+      outputService.afterRuntimeMutation(r, coordinator.afterRuntimeMutation(r), binding);
     };
 
-    coordinator.setMatchContextBinding(activeBinding, runtime.bindContext(matchA, 'online'));
-    publishCommit(runtime.acceptObservation(makeObservation(1, 'de_mirage', teamA1, teamA2, 1, 0)));
-    await vi.waitFor(() => expect(releaseFirstSend).toBeTypeOf('function'), { timeout: 3000 });
+    coordinator.setMatchContextBinding(binding, runtime.bindContext(matchA, 'online'));
+    commit(makeObservation(1, 'de_mirage', ROSTER_A, 3, 1));
+    await vi.waitFor(() => expect(releaseFirst).toBeTypeOf('function'));
 
-    // Switch to Match B while Match A's send is still in-flight (not ACKed).
-    activeBinding = makeBinding(matchB);
-    coordinator.setMatchContextBinding(activeBinding, runtime.bindContext(matchB, 'online'));
-    publishCommit(
-      runtime.acceptObservation(makeObservation(2, 'de_inferno', teamB1, teamB2, 0, 0)),
+    binding = makeBinding(matchB);
+    outputService.setBinding(binding);
+    coordinator.setMatchContextBinding(binding, runtime.bindContext(matchB, 'online'));
+    commit(makeObservation(2, 'de_inferno', ROSTER_B, 0, 0));
+
+    releaseFirst!();
+    await outputService.retry();
+    await vi.waitFor(
+      () =>
+        expect(
+          delivered.some((d) => d.matchId === matchB.matchId && d.kind === 'map_started'),
+        ).toBe(true),
+      { timeout: 3000 },
     );
 
-    releaseFirstSend!();
-    await vi.waitFor(() => expect(delivered.some((d) => d.matchId === matchB.matchId)).toBe(true), {
-      timeout: 3000,
-    });
+    const matchAMapStarted = delivered.filter(
+      (d) => d.matchId === matchA.matchId && d.kind === 'map_started',
+    );
+    const matchBMapStarted = delivered.filter(
+      (d) => d.matchId === matchB.matchId && d.kind === 'map_started',
+    );
+    expect(matchAMapStarted).toHaveLength(1);
+    expect(matchAMapStarted[0]).toMatchObject({ matchId: matchA.matchId, mapName: 'de_mirage' });
+    expect(matchBMapStarted).toHaveLength(1);
+    expect(matchBMapStarted[0]).toMatchObject({ matchId: matchB.matchId, mapName: 'de_inferno' });
 
-    expect(
-      delivered
-        .filter((d) => d.matchId === matchA.matchId && d.kind === 'map_started')
-        .every((d) => d.mapName === 'de_mirage'),
-    ).toBe(true);
-    expect(
-      delivered
-        .filter((d) => d.matchId === matchB.matchId && d.kind === 'map_started')
-        .every((d) => d.mapName === 'de_inferno'),
-    ).toBe(true);
     await outputService.close();
     await runtime.close();
   });
 
-  it('advances source generation and mapEpoch on managed source replacement with same map', async () => {
+  it('keeps repeat active commits idempotent and preserves completed map history on crash-reconnect', async () => {
     const app = Fastify();
     const token = 'a'.repeat(64);
-    const runtime = createProgramRuntime('prod-source-replace');
-    const team1 = [
-      '76561198000000001',
-      '76561198000000002',
-      '76561198000000003',
-      '76561198000000004',
-      '76561198000000005',
-    ];
-    const team2 = [
-      '76561198000000006',
-      '76561198000000007',
-      '76561198000000008',
-      '76561198000000009',
-      '76561198000000010',
-    ];
-    const match = makeContext('11111111-1111-4111-8111-111111111115', 'de_mirage', team1, team2);
-
+    const match = makeMatch(
+      '11111111-1111-4111-8111-111111111114',
+      ['de_mirage', 'de_inferno'],
+      ROSTER_A,
+    );
+    const runtime = createProgramRuntime('prod-source');
+    const coordinator = createProjectionCoordinator({
+      programRuntime: runtime,
+      cstvSources: createCstvSourceManagers(),
+      matchContextBinding: makeBinding(match),
+      nowMonotonicMs: () => 5000,
+    });
     registerManagedSourceRoutes(app, {
       controlToken: token,
       loopback: true,
       controller: { getActiveBinding: () => makeBinding(match) } as never,
       runtime,
       productionSession: () => 'session-1',
+      onRuntimeCommit: (r) => void coordinator.afterRuntimeMutation(r),
     });
 
     const post = (payload: Record<string, unknown>) =>
@@ -597,20 +454,24 @@ describe('Direct match switching while CS2 keeps running', () => {
       ticket: string;
       sourceId: string;
     };
-    await post({
-      action: 'commit',
-      ticket: p1.ticket,
-      managedSessionIdentity: { pid: 101, created: '1', executable: 'cs2.exe' },
-    });
+    const id1 = { pid: 101, created: '1', executable: 'cs2.exe' };
+    await post({ action: 'commit', ticket: p1.ticket, managedSessionIdentity: id1 });
 
-    runtime.bindContext(match, 'online');
-    runtime.acceptObservation(makeObservation(1, 'de_mirage', team1, team2, 2, 1, { kills: 7 }));
-    const before = runtime.getCurrentState();
-    expect(before.programSource.generation).toBe(0);
-    expect(before.map.epoch).toBe(1);
-    expect(before.playerStats.mapEpoch).toBe(1);
+    coordinator.setMatchContextBinding(makeBinding(match), runtime.bindContext(match, 'online'));
+    coordinator.afterRuntimeMutation(
+      runtime.acceptObservation(makeObservation(1, 'de_mirage', ROSTER_A, 13, 9, 'gameover')),
+    );
+    expect(runtime.getSnapshot().seriesProgress?.score).toEqual({ a: 1, b: 0 });
 
-    // Retire source 1 and commit source 2 on the same map de_mirage.
+    // Repeat commit on already-active source is strictly idempotent.
+    const beforeRepeat = runtime.getCurrentState();
+    await post({ action: 'commit', ticket: p1.ticket, managedSessionIdentity: id1 });
+    expect(runtime.getCurrentState().programSource.generation).toBe(
+      beforeRepeat.programSource.generation,
+    );
+    expect(runtime.getCurrentState().map.epoch).toBe(beforeRepeat.map.epoch);
+
+    // Retire dead CS2 and reconnect a new managed source on map 2 (de_inferno).
     const ret = (
       await post({ action: 'retire', phase: 'prepare', expectedSourceId: p1.sourceId })
     ).json() as { ticket: string };
@@ -628,124 +489,173 @@ describe('Direct match switching while CS2 keeps running', () => {
     });
 
     const afterReplace = runtime.getCurrentState();
-    expect(afterReplace.programSource.generation).toBeGreaterThan(before.programSource.generation);
-    expect(afterReplace.map.epoch).toBeGreaterThan(before.map.epoch);
-    expect(afterReplace.playerStats.mapEpoch).toBe(afterReplace.map.epoch);
-    expect(afterReplace.playerStats.currentRound).toBeNull();
+    expect(afterReplace.programSource.generation).toBeGreaterThan(
+      beforeRepeat.programSource.generation,
+    );
+    expect(afterReplace.map.epoch).toBeGreaterThan(beforeRepeat.map.epoch);
+    expect(coordinator.getCurrent().program.cursor.programSourceGeneration).toBe(
+      afterReplace.programSource.generation,
+    );
+    expect(runtime.getSnapshot().seriesProgress?.score).toEqual({ a: 1, b: 0 });
 
-    runtime.acceptObservation(makeObservation(1, 'de_mirage', team1, team2, 2, 1, { kills: 1 }));
-    expect(runtime.getCurrentState().playerStats.mapEpoch).toBe(afterReplace.map.epoch);
+    await coordinator.close();
     await app.close();
     await runtime.close();
   });
 
-  it('loads legacy 1.14.0 checkpoint containing executionOwner and unverifiedProgress without error', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'mizar-legacy-ckpt-'));
-    tempDirs.push(dir);
-    const ckptPath = join(dir, 'series-checkpoint.json');
-    const team1 = [
-      '76561198000000001',
-      '76561198000000002',
-      '76561198000000003',
-      '76561198000000004',
-      '76561198000000005',
-    ];
-    const team2 = [
-      '76561198000000006',
-      '76561198000000007',
-      '76561198000000008',
-      '76561198000000009',
-      '76561198000000010',
-    ];
-    const match = makeContext('11111111-1111-4111-8111-111111111116', 'de_mirage', team1, team2);
+  it('loads legacy 1.14.0 checkpoint from actual history path with executionOwner & unverifiedProgress', async () => {
+    const dir = makeTempDir('mizar-legacy-');
+    const ckptPath = join(dir, 'ckpt.json');
+    const match = makeMatch('11111111-1111-4111-8111-111111111115', ['de_mirage'], ROSTER_A);
+    const identity = seriesCheckpointIdentity(match);
+    const key = createHash('sha256')
+      .update(
+        JSON.stringify([
+          identity.matchId,
+          identity.format,
+          identity.entryAId,
+          identity.entryBId,
+          identity.mapPlanFingerprint,
+        ]),
+      )
+      .digest('hex');
 
-    const bootstrapRuntime = createProgramRuntime('prod-seed', {
-      seriesProgressCheckpointStore: new JsonSeriesProgressCheckpointStore({ filePath: ckptPath }),
-    });
-    bootstrapRuntime.bindContext(match, 'online');
-    bootstrapRuntime.acceptObservation(makeObservation(1, 'de_mirage', team1, team2, 3, 2));
-    await bootstrapRuntime.close();
+    const progress = createSeriesProgress(match);
+    const boundProgress = {
+      ...progress,
+      currentMapOrder: 1,
+      bindingState: 'bound' as const,
+      maps: progress.maps.map((m) =>
+        m.mapOrder === 1 ? { ...m, status: 'current' as const, executionMapEpoch: 1 } : m,
+      ),
+    };
+    const legacyCheckpoint = {
+      ...makeSeriesProgressCheckpoint(boundProgress),
+      executionOwner: {
+        managedSourceId: 'legacy-source-id',
+        producerInstanceId: 'legacy-producer',
+        liveSessionId: 'legacy-live-session',
+        sourceGeneration: 1,
+      },
+      unverifiedProgress: progress,
+    };
+    writeFileSync(`${ckptPath}.history-${key}.json`, JSON.stringify(legacyCheckpoint));
 
-    // Inject legacy 1.14.0 executionOwner & unverifiedProgress fields into the persisted checkpoint JSON.
-    const store = new JsonSeriesProgressCheckpointStore({ filePath: ckptPath });
-    const existing = store.load(seriesCheckpointIdentity(match))!;
-    writeFileSync(
-      ckptPath,
-      JSON.stringify({
-        ...existing,
-        executionOwner: { matchId: match.matchId, managedSourceId: 'legacy-source' },
-        unverifiedProgress: true,
-      }),
-    );
-
-    const reloadStore = new JsonSeriesProgressCheckpointStore({ filePath: ckptPath });
     const runtime = createProgramRuntime('prod-reload', {
-      seriesProgressCheckpointStore: reloadStore,
+      seriesProgressCheckpointStore: new JsonSeriesProgressCheckpointStore({ filePath: ckptPath }),
     });
     const snap = runtime.bindContext(match, 'online');
     expect(snap.seriesProgress?.matchId).toBe(match.matchId);
     expect(snap.seriesProgress?.currentMapOrder).toBe(1);
+    expect(snap.seriesProgress?.bindingState).toBe('bound');
     await runtime.close();
   });
 
-  it('resets observer assist timeline hints when switching matches on the same map', async () => {
-    const teamA1 = [
-      '76561198000000001',
-      '76561198000000002',
-      '76561198000000003',
-      '76561198000000004',
-      '76561198000000005',
-    ];
-    const teamA2 = [
-      '76561198000000006',
-      '76561198000000007',
-      '76561198000000008',
-      '76561198000000009',
-      '76561198000000010',
-    ];
-    const teamB1 = [
-      '76561198000000011',
-      '76561198000000012',
-      '76561198000000013',
-      '76561198000000014',
-      '76561198000000015',
-    ];
-    const teamB2 = [
-      '76561198000000016',
-      '76561198000000017',
-      '76561198000000018',
-      '76561198000000019',
-      '76561198000000020',
-    ];
-    const matchA = makeContext('11111111-1111-4111-8111-111111111117', 'de_mirage', teamA1, teamA2);
-    const matchB = makeContext('22222222-2222-4222-8222-222222222227', 'de_mirage', teamB1, teamB2);
-
-    const runtime = createProgramRuntime('prod-assist-isolation');
+  it('disconnects old observer assist source and blocks old hints on same-map match switch', async () => {
+    const matchA = makeMatch('11111111-1111-4111-8111-111111111116', ['de_mirage'], ROSTER_A);
+    const matchB = makeMatch('22222222-2222-4222-8222-222222222226', ['de_mirage'], ROSTER_B);
+    const dir = makeTempDir('mizar-assist-');
+    const controller = new MatchContextController({
+      lkgStore: new MatchManifestLkgStore({ filePath: join(dir, 'lkg.json') }),
+      initialBinding: makeBinding(matchA),
+    });
+    const runtime = createProgramRuntime('prod-assist');
     const cstv = createCstvSourceManagers();
+    const settings = new ObserverSettingsStore(undefined);
+    settings.setConnection({
+      earlyEndpoint: '127.0.0.1:27025',
+      programEndpoint: '127.0.0.1:27026',
+      password: 'secret',
+    });
     const coordinator = createProjectionCoordinator({
       programRuntime: runtime,
       cstvSources: cstv,
-      matchContextBinding: makeBinding(matchA),
       observerSettings: () => ({
+        ...settings.settings,
         enabled: true,
         leadSeconds: 5,
         delaySeconds: 120,
-        nicknameSource: 'game',
       }),
       nowMonotonicMs: () => 5000,
     });
-    const resetSpy = vi.spyOn(coordinator, 'resetObserverAssist');
+    const unsub = subscribeRuntimeMatchBinding(controller, {
+      rehearseEnded: () => {},
+      onMatchChanged: () => settings.clearConnection(),
+      connection: undefined,
+      readStatsActive: () => false,
+      publishBinding: (b) =>
+        coordinator.setMatchContextBinding(b, runtime.bindContext(b?.context, b?.origin)),
+      refreshCues: () => {},
+    });
 
-    coordinator.setMatchContextBinding(makeBinding(matchA), runtime.bindContext(matchA, 'online'));
-    expect(resetSpy).not.toHaveBeenCalled();
+    expect(settings.configured()).toBeDefined();
 
-    // Switch directly to Match B on the same map: observer assist must reset cleanly.
-    const bundleB = coordinator.setMatchContextBinding(
+    let emitKill: Parameters<typeof cstv.lookahead.subscribeLiveGameEvents>[0] | undefined;
+    const realSubscribe = cstv.lookahead.subscribeLiveGameEvents.bind(cstv.lookahead);
+    vi.spyOn(cstv.lookahead, 'subscribeLiveGameEvents').mockImplementation((listener) => {
+      emitKill = listener;
+      return realSubscribe(listener);
+    });
+    const coordinatorWithSource = createProjectionCoordinator({
+      programRuntime: runtime,
+      cstvSources: cstv,
+      matchContextBinding: controller.getActiveBinding()!,
+      observerSettings: () => ({
+        ...settings.settings,
+        enabled: true,
+        leadSeconds: 5,
+        delaySeconds: 120,
+      }),
+      nowMonotonicMs: () => 5000,
+    });
+    const unsubSource = subscribeRuntimeMatchBinding(controller, {
+      rehearseEnded: () => {},
+      onMatchChanged: () => settings.clearConnection(),
+      connection: undefined,
+      readStatsActive: () => false,
+      publishBinding: (b) =>
+        coordinatorWithSource.setMatchContextBinding(b, runtime.bindContext(b?.context, b?.origin)),
+      refreshCues: () => {},
+    });
+
+    // Simulate an observer-assist kill candidate queued during Match A, then switch to Match B.
+    emitKill?.({
+      kind: 'player-death',
+      receivedAt: '2026-11-29T00:00:05.000Z',
+      receivedMonotonicMs: 5000,
+      mapName: 'de_mirage',
+      roundNumber: 1,
+      weapon: 'ak47',
+      assistedFlash: false,
+      headshot: true,
+      penetratedObjects: 0,
+      noScope: false,
+      throughSmoke: false,
+      attackerBlind: false,
+      attackerInAir: false,
+      victim: { steam64: ROSTER_A[1][0]!, name: 'T1' },
+      attacker: { steam64: ROSTER_A[0][0]!, name: 'CT1' },
+      cursor: {
+        role: 'lookahead',
+        generation: 1,
+        sequence: 1,
+        receivedAt: '2026-11-29T00:00:05.000Z',
+        receivedMonotonicMs: 5000,
+      },
+    } as never);
+
+    controller.clearActive();
+    coordinatorWithSource.setMatchContextBinding(
       makeBinding(matchB),
       runtime.bindContext(matchB, 'online'),
     );
-    expect(resetSpy).toHaveBeenCalledTimes(1);
-    expect(bundleB.assist.observer?.hints ?? []).toEqual([]);
+    expect(settings.configured()).toBeUndefined();
+    expect(coordinatorWithSource.getCurrent().assist.observer?.hints ?? []).toEqual([]);
+
+    unsubSource?.();
+    await coordinatorWithSource.close();
+
+    unsub?.();
     await coordinator.close();
     await runtime.close();
   });

@@ -67,6 +67,7 @@ export interface ProgramRuntimeSnapshot {
   readonly current: RuntimeState;
   readonly seriesProgress: SeriesProgress | null;
   readonly identity: IdentityResolution;
+  readonly telemetryEligibleForMatch: boolean;
   readonly lastDisposition?: RuntimeDisposition;
   readonly recentTransitions: readonly RuntimeTransition[];
 }
@@ -105,7 +106,14 @@ export class ProgramRuntime {
   private readonly pendingSeriesEvents: SeriesProgressEvent[] = [];
   private restorePending = false;
   private deliveryRestoreAwaitingTelemetry = false;
-  private seriesAwaitingLiveObservation = false;
+  private priorMatchExecution: {
+    readonly sourceGeneration: number;
+    readonly mapEpoch: number;
+  } | null = null;
+  private consumedExecution: {
+    readonly sourceGeneration: number;
+    readonly mapEpoch: number;
+  } | null = null;
   private fixtureTelemetrySuppressed = false;
 
   constructor(options: ProgramRuntimeOptions | string) {
@@ -201,7 +209,8 @@ export class ProgramRuntime {
     this.recentTransitions.length = 0;
     this.clearFixtureSeriesProgress();
     this.deliveryRestoreAwaitingTelemetry = false;
-    this.seriesAwaitingLiveObservation = false;
+    this.priorMatchExecution = null;
+    this.consumedExecution = null;
     this.restorePending = false;
     this.lastIdentityEvidence = undefined;
     this.commitFacts();
@@ -295,8 +304,24 @@ export class ProgramRuntime {
   ): SeriesProgress | null {
     const effectiveOrigin =
       origin ?? (this.fixtureSeriesProgressActive ? 'fixture' : this.seriesOrigin);
+    const currentExecution = {
+      sourceGeneration: this.state.programSource.generation,
+      mapEpoch: this.state.map.epoch,
+    };
+    const previousConsumedCurrent =
+      (this.consumedExecution !== null &&
+        this.consumedExecution.sourceGeneration === currentExecution.sourceGeneration &&
+        this.consumedExecution.mapEpoch === currentExecution.mapEpoch) ||
+      (this.seriesProgress?.maps.some(
+        (map) => map.executionMapEpoch === currentExecution.mapEpoch,
+      ) ??
+        false);
 
     if (context === undefined) {
+      if (this.seriesContext !== undefined) {
+        this.priorMatchExecution = previousConsumedCurrent ? currentExecution : null;
+      }
+      this.consumedExecution = null;
       if (this.fixtureSeriesProgressActive || this.seriesOrigin === 'fixture') {
         this.fixtureTelemetrySuppressed = false;
       }
@@ -306,7 +331,6 @@ export class ProgramRuntime {
       this.seriesProgress = undefined;
       this.seriesSideProof = null;
       this.pendingSeriesEvents.length = 0;
-      this.seriesAwaitingLiveObservation = true;
       this.restorePending = false;
       return null;
     }
@@ -316,7 +340,8 @@ export class ProgramRuntime {
       (this.seriesContext.matchId !== context.matchId || this.seriesOrigin !== effectiveOrigin);
     if (matchChanged) {
       this.pendingSeriesEvents.length = 0;
-      this.seriesAwaitingLiveObservation = true;
+      this.priorMatchExecution = previousConsumedCurrent ? currentExecution : null;
+      this.consumedExecution = null;
       if (
         (this.fixtureSeriesProgressActive || this.seriesOrigin === 'fixture') &&
         effectiveOrigin !== 'fixture'
@@ -411,15 +436,17 @@ export class ProgramRuntime {
     }
     const before = this.seriesProgress;
     const events = this.pendingSeriesEvents.splice(0, this.pendingSeriesEvents.length);
-    const foreignRoster =
-      (context.entrants.a.players.length > 0 || context.entrants.b.players.length > 0) &&
-      this.identity.state === 'degraded' &&
-      this.identity.players.length === 0 &&
-      this.identity.unresolved.length > 0;
-    if (this.identity.state === 'mismatch' || foreignRoster || this.seriesAwaitingLiveObservation) {
+    if (!this.isTelemetryEligibleForMatch()) {
       if (shouldPersist && !this.transientSession && effectiveOrigin !== 'fixture')
         this.persistSeriesProgress();
       return this.seriesProgress;
+    }
+    if (
+      this.state.programSource.lastAccepted?.generation === currentExecution.sourceGeneration &&
+      currentExecution.mapEpoch > 0 &&
+      this.state.programTelemetry?.telemetry.map?.name
+    ) {
+      this.consumedExecution = currentExecution;
     }
     const observation = this.seriesObservation();
     const restoring = this.restorePending && observation.mapName !== null;
@@ -494,6 +521,13 @@ export class ProgramRuntime {
       target.executionMapEpoch === this.state.map.epoch &&
       this.seriesProgress.currentMapOrder === command.mapOrder &&
       this.seriesProgress.bindingState === 'bound';
+    if (ok) {
+      this.priorMatchExecution = null;
+      this.consumedExecution = {
+        sourceGeneration: this.state.programSource.generation,
+        mapEpoch: this.state.map.epoch,
+      };
+    }
     if (reduced.changed && !this.fixtureSeriesProgressActive && this.seriesOrigin !== 'fixture') {
       this.persistSeriesProgress();
     }
@@ -543,6 +577,28 @@ export class ProgramRuntime {
     return getProgramSourceFreshness(this.state, nowMonotonicMs, this.continuityPolicy);
   }
 
+  private isTelemetryEligibleForMatch(): boolean {
+    if (
+      this.priorMatchExecution !== null &&
+      this.priorMatchExecution.sourceGeneration === this.state.programSource.generation &&
+      this.priorMatchExecution.mapEpoch === this.state.map.epoch
+    ) {
+      return false;
+    }
+    if (this.identity.state === 'mismatch') return false;
+    const context = this.identityContext;
+    if (
+      context !== undefined &&
+      (context.entrants.a.players.length > 0 || context.entrants.b.players.length > 0) &&
+      this.identity.state === 'degraded' &&
+      this.identity.players.length === 0 &&
+      this.identity.unresolved.length > 0
+    ) {
+      return false;
+    }
+    return true;
+  }
+
   getSnapshot(): ProgramRuntimeSnapshot {
     return {
       producerInstanceId: this.state.producerInstanceId,
@@ -551,6 +607,7 @@ export class ProgramRuntime {
       current: this.state,
       seriesProgress: this.seriesProgress ?? null,
       identity: this.identity,
+      telemetryEligibleForMatch: this.isTelemetryEligibleForMatch(),
       ...(this.lastDisposition === undefined ? {} : { lastDisposition: this.lastDisposition }),
       recentTransitions: this.recentTransitions.slice(),
     };
@@ -559,11 +616,15 @@ export class ProgramRuntime {
   private apply(input: Parameters<typeof reduceRuntime>[1]): ProgramCommitResult {
     const result = reduceRuntime(this.state, input, this.continuityPolicy);
     this.state = result.state;
+    if (
+      this.priorMatchExecution !== null &&
+      (this.state.programSource.generation !== this.priorMatchExecution.sourceGeneration ||
+        this.state.map.epoch !== this.priorMatchExecution.mapEpoch)
+    ) {
+      this.priorMatchExecution = null;
+    }
     if (input.kind === 'program-telemetry' && result.disposition.kind === 'accepted') {
       this.deliveryRestoreAwaitingTelemetry = false;
-      if (input.observation.telemetry.map && input.observation.telemetry.map.phase !== 'gameover') {
-        this.seriesAwaitingLiveObservation = false;
-      }
     }
     this.lastDisposition = result.disposition;
     this.queueSeriesEvents(result.transitions);
