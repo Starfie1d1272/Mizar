@@ -265,7 +265,6 @@ describe('ProjectionCoordinator projection sharing and propagation', () => {
       programRuntime: runtime,
       cstvSources,
       nowMonotonicMs: () => now,
-      predictionPublishCoalescing: true,
       scheduler: {
         setTimeout: (cb) => {
           scheduled.push(cb);

@@ -101,7 +101,7 @@ export function BombPredictionBar({
       <i
         className="player-rail__bomb-prediction"
         data-bomb-prediction={prediction.lethal ? 'lethal' : 'surviving'}
-        aria-label={`C4 standing estimate: ${prediction.damage} damage, ${prediction.hpAfter} HP remaining`}
+        aria-label={`C4 HP preview: ${prediction.damage} damage, ${prediction.hpAfter} HP remaining`}
         style={style(Math.max(0, Math.min(100, prediction.hpAfter)))}
       />
     );
@@ -113,16 +113,6 @@ export function BombPredictionBar({
         data-bomb-estimate-echo={echo.lethal ? 'lethal' : 'surviving'}
         aria-label="Pre-explosion estimate handoff"
         style={style(echo.start)}
-      />
-    );
-  }
-  if (prediction?.status === 'unavailable' && prediction.reason === 'prediction-loading') {
-    return (
-      <i
-        className="player-rail__bomb-prediction player-rail__bomb-prediction--pending"
-        data-bomb-prediction="updating"
-        aria-label="C4 estimate updating"
-        style={style(0)}
       />
     );
   }

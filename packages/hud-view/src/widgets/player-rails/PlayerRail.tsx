@@ -24,8 +24,6 @@ export function PlayerRail({
     snapshot.payload.status.telemetry === 'fresh' &&
     snapshot.payload.bombDamage?.status === 'available' &&
     (snapshot.payload.bomb?.state === 'planted' || snapshot.payload.bomb?.state === 'defusing') &&
-    snapshot.payload.round?.phase !== 'over' &&
-    snapshot.payload.clock?.phase !== 'over' &&
     snapshot.payload.clock?.phase !== 'paused' &&
     remaining != null &&
     Number.isFinite(remaining) &&
@@ -90,7 +88,7 @@ export function PlayerRail({
                 ? snapshot.payload.bombDamage.players.find(
                     (entry) =>
                       entry.sourcePlayerId === player.sourcePlayerId &&
-                      (entry.status === 'predicted' || entry.reason === 'prediction-loading'),
+                      entry.status === 'predicted',
                   )
                 : undefined
             }

@@ -21,6 +21,7 @@ export interface ObservedPlayerState {
   readonly roundKills?: number;
   readonly roundKillHeadshots?: number;
   readonly equipValue?: number;
+  readonly healthC4Preview?: number;
 }
 
 export interface ObservedMatchStats {

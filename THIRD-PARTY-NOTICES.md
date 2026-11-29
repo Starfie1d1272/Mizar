@@ -16,7 +16,6 @@
 | `@types/ws`                              |   8.18.2 | WebSocket 类型声明               | MIT                                    |
 | `@typescript/native` → `typescript`      |    7.0.2 | TypeScript 7 编译与类型检查      | Apache-2.0                             |
 | `@vitejs/plugin-react`                   |    6.1.1 | Vite React 插件                  | MIT                                    |
-| `cs2-c4-damage`                          |    0.1.0 | C4 站立伤害估算与十图数值资源    | Apache-2.0（项目代码）；资源边界见下节 |
 | `eslint`                                 |  10.12.0 | 静态检查                         | MIT                                    |
 | `eslint-plugin-react-hooks`              |    7.1.1 | React Hooks 规则                 | MIT                                    |
 | `fastify`                                |   5.12.5 | Companion HTTP 组合层            | MIT                                    |
@@ -35,14 +34,6 @@
 ## 自解压分发工具
 
 Windows Setup 使用 NSIS 3.11 封装完整便携 payload，不属于 Mizar 的运行依赖。NSIS 安装器使用 zlib/libpng 许可，编译工具及所含第三方组件的具体许可见同一 Release 提供的官方 `NSIS-LICENSE.txt`（NSIS COPYING）。精确版本、编译器、安装脚本、许可及安装包摘要记录于 `distribution-manifest.json`。安装包内的 Mizar 与第三方资源沿用各自原有许可证。历史 7-Zip 自解压发行版的许可与源码资产保留在对应历史 Release。
-
-## C4 数值地图与上游说明
-
-固定依赖 [`cs2-c4-damage@0.1.0`](https://github.com/Starfie1d1272/cs2-c4-damage) 的项目代码使用 Apache-2.0。Mizar 生产依赖同时携带包内 `LICENSE`、`NOTICE`、`CREDITS.md` 和 `maps/manifest.json`；portable 构建使用现有资源验证器确认这些文件与十图资源可加载。
-
-上游 NOTICE 明确区分项目代码与 CS2 来源材料：内置 `maps/` 是从 CS2 资源生成的紧凑数值伤害表；源游戏材料权利仍归 Valve 和相应权利人，不能据代码许可证认定 Valve 资源全部使用 Apache-2.0。资源与提取身份记录在上游 manifest，原始 VPK、纹理、模型、声音和 vdata 二进制不随该 npm 包交付。
-
-上游 CREDITS 记录 unicbm 的当前 CS2 原生 C4 研究贡献和授权记录；原始研究文本的版权仍归作者，未使用项目 Apache-2.0 许可，且不进入 npm 包。Source 2 Viewer / ValveResourceFormat 作为公开资源格式与提取工具研究来源保留署名。随附说明不表示 Valve、Counter-Strike、Steam 或研究作者为 Mizar 的估算背书；完整原文以固定 npm 包的 NOTICE / CREDITS 为准。
 
 ## 设计系统开发依赖
 

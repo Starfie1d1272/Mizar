@@ -92,7 +92,6 @@ export function createProductionReplayComposition(options: ProductionReplayCompo
   });
   runtime.bindContext(options.context, 'fixture');
   const coordinator = createProjectionCoordinator({
-    predictionPublishCoalescing: false,
     programRuntime: runtime,
     cstvSources: options.cstvSources,
     matchContextBinding: {

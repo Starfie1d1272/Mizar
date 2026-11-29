@@ -322,9 +322,6 @@ importers:
       '@mizar/telemetry-gsi':
         specifier: workspace:*
         version: link:../../packages/telemetry-gsi
-      cs2-c4-damage:
-        specifier: 0.1.1
-        version: 0.1.1
       fastify:
         specifier: 'catalog:'
         version: 5.12.8
@@ -549,10 +546,6 @@ importers:
         version: typescript@7.0.2
 
   packages/core:
-    dependencies:
-      cs2-c4-damage:
-        specifier: 0.1.1
-        version: 0.1.1
     devDependencies:
       '@typescript/native':
         specifier: 'catalog:'
@@ -2346,11 +2339,6 @@ packages:
   crypto-js@4.2.0:
     resolution: {integrity: sha512-KALDyEYgpY+Rlob/iriUtjV6d5Eq+Y191A5g4UqLAi8CyGP9N1+FdVbkc1SxKc2r4YAYqG8JzO2KGL+AizD70Q==}
     deprecated: Active development of CryptoJS has been discontinued. This library is no longer maintained.
-
-  cs2-c4-damage@0.1.1:
-    resolution: {integrity: sha512-AnUh2p315T7ZZpUKI3H3vsDXVRPSYSmd2Rxp1gvCBVcvA8kBruvYEtvC3g22Vme++g/MxJtGDwGFCTqutX/GHg==}
-    engines: {node: '>=22'}
-    hasBin: true
 
   css-tree@3.2.1:
     resolution: {integrity: sha512-X7sjQzceUhu1u7Y/ylrRZFU2FS6LRiFVp6rKLPg23y3x3c3DOKAwuXGDp+PAGjh6CSnCjYeAul8pcT8bAl+lSA==}
@@ -5010,8 +4998,6 @@ snapshots:
       which: 2.0.2
 
   crypto-js@4.2.0: {}
-
-  cs2-c4-damage@0.1.1: {}
 
   css-tree@3.2.1:
     dependencies:

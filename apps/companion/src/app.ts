@@ -270,7 +270,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     options.matchContextBinding,
   );
   const refreshRuntimeProjection = (snapshot?: ReturnType<typeof programRuntime.getSnapshot>) => {
-    projectionCoordinator.refresh(false, snapshot);
+    projectionCoordinator.refresh(snapshot);
     programCueCoordinator.afterRuntimeMutation();
   };
   const publishRuntimeCommit = (

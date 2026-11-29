@@ -545,12 +545,6 @@
 .player-rail--right .player-rail__bomb-prediction {
   transform: scaleX(-1);
 }
-.hud-widget-design[data-hud-design]
-  .player-rail__bomb-prediction.player-rail__bomb-prediction--pending {
-  background: color-mix(in srgb, var(--mizar-hud-text-primary) 24%, transparent);
-  opacity: 0.6;
-  height: 2px;
-}
 /* IEM and ESL keep the reference's whole-card estimate sweep. Its contrast drops
  * so the card's own reading order survives, and the identity, health and economy
  * rows sit on a dark scrim that never moves them. */

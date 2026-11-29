@@ -30,15 +30,7 @@ export function mapProgramProjection(projection: ProgramProjection): ProgramPayl
     status: projection.status,
     bombDamage: {
       ...projection.bombDamage,
-      players: projection.bombDamage.players.map((player) =>
-        player.status === 'predicted'
-          ? {
-              ...player,
-              assumptions: [...player.assumptions],
-              unknownInputs: [...player.unknownInputs],
-            }
-          : { ...player },
-      ),
+      players: projection.bombDamage.players.map((player) => ({ ...player })),
     },
     match: projection.match,
     teams: projection.teams,

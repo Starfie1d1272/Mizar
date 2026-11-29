@@ -729,7 +729,7 @@ describe('Direct match switching & source continuity isolation', () => {
       originPolicy,
       execute: (command) => {
         const result = runtime.executeOperatorCommand(command);
-        const bundle = coordinator.refresh(false, result.snapshot);
+        const bundle = coordinator.refresh(result.snapshot);
         outputService.setCurrent(bundle, binding);
         return result;
       },
@@ -827,7 +827,7 @@ describe('Direct match switching & source continuity isolation', () => {
       originPolicy,
       execute: (command) => {
         const result = runtime.executeOperatorCommand(command);
-        coordinator.refresh(false, result.snapshot);
+        coordinator.refresh(result.snapshot);
         return result;
       },
       getBindingState: () => {

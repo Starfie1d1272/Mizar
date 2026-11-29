@@ -65,12 +65,8 @@ export { DEFAULT_LOCAL_BP_MAP_POOL, LOCAL_BP_MAP_CATALOG, localBpSequence } from
 export { DEFAULT_BO3_BP_RULES, type Bo3BpRules } from './bp-sequence.js';
 export type { BpSequenceAction } from './bp-sequence.js';
 
-export { prepareBombDamage, projectBombDamage } from './bomb-damage.js';
-export type {
-  PreparedBombDamage,
-  BombDamageResource,
-  BombDamageProjection,
-} from './bomb-damage.js';
+export { projectBombDamage } from './bomb-damage.js';
+export type { BombDamageProjection } from './bomb-damage.js';
 export { projectPlayerEquipment, projectTeamEconomy } from './equipment.js';
 export type {
   EquipmentCatalog,

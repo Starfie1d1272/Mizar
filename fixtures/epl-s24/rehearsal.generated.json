@@ -1961,6 +1961,7 @@
         "scoreB": 2,
         "resultDisposition": null,
         "isForfeit": false,
+        "isTest": false,
         "entrantA": {
           "entryId": "epl-spirit",
           "name": "Spirit",
@@ -2007,6 +2008,7 @@
         "scoreB": 2,
         "resultDisposition": null,
         "isForfeit": false,
+        "isTest": false,
         "entrantA": {
           "entryId": "epl-furia",
           "name": "FURIA",
@@ -2053,6 +2055,7 @@
         "scoreB": null,
         "resultDisposition": null,
         "isForfeit": false,
+        "isTest": false,
         "entrantA": {
           "entryId": "epl-falcons",
           "name": "Falcons",
@@ -2099,6 +2102,7 @@
         "scoreB": null,
         "resultDisposition": null,
         "isForfeit": false,
+        "isTest": false,
         "entrantA": {
           "entryId": "epl-parivision",
           "name": "PARIVISION",
@@ -2150,7 +2154,8 @@
         "scoreA": 0,
         "scoreB": 2,
         "resultDisposition": null,
-        "isForfeit": false
+        "isForfeit": false,
+        "isTest": false
       },
       "entrants": {
         "a": {
@@ -2244,7 +2249,8 @@
         "scoreA": 1,
         "scoreB": 2,
         "resultDisposition": null,
-        "isForfeit": false
+        "isForfeit": false,
+        "isTest": false
       },
       "entrants": {
         "a": {
@@ -2338,7 +2344,8 @@
         "scoreA": 2,
         "scoreB": 1,
         "resultDisposition": null,
-        "isForfeit": false
+        "isForfeit": false,
+        "isTest": false
       },
       "entrants": {
         "a": {
@@ -2568,7 +2575,8 @@
         "scoreA": null,
         "scoreB": null,
         "resultDisposition": null,
-        "isForfeit": false
+        "isForfeit": false,
+        "isTest": false
       },
       "entrants": {
         "a": {

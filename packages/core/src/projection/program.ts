@@ -5,11 +5,7 @@ import {
   type PlayerEquipmentProjection,
   type TeamEconomyProjection,
 } from './equipment.js';
-import {
-  projectBombDamage,
-  type BombDamageProjection,
-  type BombDamageResource,
-} from './bomb-damage.js';
+import { projectBombDamage, type BombDamageProjection } from './bomb-damage.js';
 import { livePlayerDisplayName, matchPlayerDisplayName } from './player-display-name.js';
 import {
   type ActiveLineupPlayer,
@@ -278,7 +274,6 @@ export interface ProgramProjectionInput {
   readonly equipmentCatalog?: EquipmentCatalog;
   readonly preferCanonicalPlayerNames?: boolean;
   readonly presentationRole?: 'gameplay';
-  readonly bombDamageResource?: BombDamageResource;
   readonly runtime: ProgramSafeRuntimeView;
   readonly context?: MatchContext;
   readonly contextFreshness?: 'fresh' | 'stale';
