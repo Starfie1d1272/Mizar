@@ -17,7 +17,7 @@ export function SeriesBindingControls() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   if (view?.canBind && review === null) setReview(view);
-  if (view?.bindingState !== 'needs_operator')
+  if (view?.bindingState !== 'needs_operator' && !view?.canBind)
     return message ? <StatusBanner tone="info">{message}</StatusBanner> : null;
   const selected = review?.targets.length === 1 ? String(review.targets[0]!.mapOrder) : mapOrder;
   const expired = review?.revision !== view.revision;

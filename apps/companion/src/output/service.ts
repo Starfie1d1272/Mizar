@@ -194,7 +194,7 @@ export class OutputService {
       binding.context.competition === null ||
       bundle.program.match?.matchId !== binding.context.matchId ||
       bundle.program.status.identity === 'mismatch' ||
-      bundle.telemetryEligibleForMatch === false ||
+      !bundle.telemetryEligibleForMatch ||
       bundle.program.status.telemetry !== 'fresh' ||
       (bundle.program.map.phase !== 'live' && bundle.program.map.phase !== 'gameover')
     )
@@ -236,7 +236,7 @@ export class OutputService {
       binding.context.competition === null ||
       bundle.program.match?.matchId !== binding.context.matchId ||
       bundle.program.status.identity === 'mismatch' ||
-      bundle.telemetryEligibleForMatch === false ||
+      !bundle.telemetryEligibleForMatch ||
       bundle.program.cursor.liveSessionId === null
     )
       return;
@@ -275,7 +275,7 @@ export class OutputService {
     if (bundle.program.match?.matchId !== binding.context.matchId) return false;
     if (bundle.program.status.telemetry !== 'fresh') return false;
     if (bundle.program.status.identity === 'mismatch') return false;
-    if (bundle.telemetryEligibleForMatch === false) return false;
+    if (!bundle.telemetryEligibleForMatch) return false;
     if (this.options.isActiveOnlineBinding && !this.options.isActiveOnlineBinding(binding))
       return false;
     return true;

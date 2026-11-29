@@ -53,7 +53,7 @@ export function registerMatchControl(
     originPolicy: LocalWebOriginPolicy;
     controlToken: string | undefined;
     tournamentPath: string | undefined;
-    onRuntimeCommit?: (result: ProgramCommitResult) => void;
+    onRuntimeCommit: (result: ProgramCommitResult) => void;
   },
 ) {
   const {
@@ -83,7 +83,7 @@ export function registerMatchControl(
     controller: matchContextController,
     runtime: programRuntime,
     productionSession: production.sessionId,
-    ...(options.onRuntimeCommit ? { onRuntimeCommit: options.onRuntimeCommit } : {}),
+    onRuntimeCommit: options.onRuntimeCommit,
   });
   if (localTournamentStore !== null && matchContextController !== null) {
     registerLocalTournamentRoutes(app, {

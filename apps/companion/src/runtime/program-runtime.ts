@@ -106,14 +106,7 @@ export class ProgramRuntime {
   private readonly pendingSeriesEvents: SeriesProgressEvent[] = [];
   private restorePending = false;
   private deliveryRestoreAwaitingTelemetry = false;
-  private priorMatchExecution: {
-    readonly sourceGeneration: number;
-    readonly mapEpoch: number;
-  } | null = null;
-  private consumedExecution: {
-    readonly sourceGeneration: number;
-    readonly mapEpoch: number;
-  } | null = null;
+  private consumedMap: { readonly matchId: string; mapEpoch: number } | null = null;
   private fixtureTelemetrySuppressed = false;
 
   constructor(options: ProgramRuntimeOptions | string) {
@@ -209,8 +202,7 @@ export class ProgramRuntime {
     this.recentTransitions.length = 0;
     this.clearFixtureSeriesProgress();
     this.deliveryRestoreAwaitingTelemetry = false;
-    this.priorMatchExecution = null;
-    this.consumedExecution = null;
+    this.consumedMap = null;
     this.restorePending = false;
     this.lastIdentityEvidence = undefined;
     this.commitFacts();
@@ -304,24 +296,8 @@ export class ProgramRuntime {
   ): SeriesProgress | null {
     const effectiveOrigin =
       origin ?? (this.fixtureSeriesProgressActive ? 'fixture' : this.seriesOrigin);
-    const currentExecution = {
-      sourceGeneration: this.state.programSource.generation,
-      mapEpoch: this.state.map.epoch,
-    };
-    const previousConsumedCurrent =
-      (this.consumedExecution !== null &&
-        this.consumedExecution.sourceGeneration === currentExecution.sourceGeneration &&
-        this.consumedExecution.mapEpoch === currentExecution.mapEpoch) ||
-      (this.seriesProgress?.maps.some(
-        (map) => map.executionMapEpoch === currentExecution.mapEpoch,
-      ) ??
-        false);
 
     if (context === undefined) {
-      if (this.seriesContext !== undefined) {
-        this.priorMatchExecution = previousConsumedCurrent ? currentExecution : null;
-      }
-      this.consumedExecution = null;
       if (this.fixtureSeriesProgressActive || this.seriesOrigin === 'fixture') {
         this.fixtureTelemetrySuppressed = false;
       }
@@ -340,8 +316,6 @@ export class ProgramRuntime {
       (this.seriesContext.matchId !== context.matchId || this.seriesOrigin !== effectiveOrigin);
     if (matchChanged) {
       this.pendingSeriesEvents.length = 0;
-      this.priorMatchExecution = previousConsumedCurrent ? currentExecution : null;
-      this.consumedExecution = null;
       if (
         (this.fixtureSeriesProgressActive || this.seriesOrigin === 'fixture') &&
         effectiveOrigin !== 'fixture'
@@ -441,13 +415,6 @@ export class ProgramRuntime {
         this.persistSeriesProgress();
       return this.seriesProgress;
     }
-    if (
-      this.state.programSource.lastAccepted?.generation === currentExecution.sourceGeneration &&
-      currentExecution.mapEpoch > 0 &&
-      this.state.programTelemetry?.telemetry.map?.name
-    ) {
-      this.consumedExecution = currentExecution;
-    }
     const observation = this.seriesObservation();
     const restoring = this.restorePending && observation.mapName !== null;
     const reduced = reduceSeriesProgress(before, {
@@ -458,6 +425,17 @@ export class ProgramRuntime {
       restore: restoring,
     });
     this.seriesProgress = reduced.progress;
+    if (
+      !this.transientSession &&
+      effectiveOrigin !== 'fixture' &&
+      this.state.map.epoch > 0 &&
+      this.state.programSource.lastAccepted?.generation === this.state.programSource.generation &&
+      this.identity.state !== 'mismatch' &&
+      (this.seriesProgress.maps.some((map) => map.executionMapEpoch === this.state.map.epoch) ||
+        reduced.changed)
+    ) {
+      this.consumedMap = { matchId: context.matchId, mapEpoch: this.state.map.epoch };
+    }
     if (restoring) this.restorePending = false;
     if (reduced.changed && !this.transientSession && effectiveOrigin !== 'fixture')
       shouldPersist = true;
@@ -522,11 +500,7 @@ export class ProgramRuntime {
       this.seriesProgress.currentMapOrder === command.mapOrder &&
       this.seriesProgress.bindingState === 'bound';
     if (ok) {
-      this.priorMatchExecution = null;
-      this.consumedExecution = {
-        sourceGeneration: this.state.programSource.generation,
-        mapEpoch: this.state.map.epoch,
-      };
+      this.consumedMap = { matchId: this.seriesContext.matchId, mapEpoch: this.state.map.epoch };
     }
     if (reduced.changed && !this.fixtureSeriesProgressActive && this.seriesOrigin !== 'fixture') {
       this.persistSeriesProgress();
@@ -578,15 +552,15 @@ export class ProgramRuntime {
   }
 
   private isTelemetryEligibleForMatch(): boolean {
+    const context = this.identityContext;
     if (
-      this.priorMatchExecution !== null &&
-      this.priorMatchExecution.sourceGeneration === this.state.programSource.generation &&
-      this.priorMatchExecution.mapEpoch === this.state.map.epoch
+      this.consumedMap !== null &&
+      this.consumedMap.mapEpoch === this.state.map.epoch &&
+      this.consumedMap.matchId !== context?.matchId
     ) {
       return false;
     }
     if (this.identity.state === 'mismatch') return false;
-    const context = this.identityContext;
     if (
       context !== undefined &&
       (context.entrants.a.players.length > 0 || context.entrants.b.players.length > 0) &&
@@ -616,12 +590,18 @@ export class ProgramRuntime {
   private apply(input: Parameters<typeof reduceRuntime>[1]): ProgramCommitResult {
     const result = reduceRuntime(this.state, input, this.continuityPolicy);
     this.state = result.state;
-    if (
-      this.priorMatchExecution !== null &&
-      (this.state.programSource.generation !== this.priorMatchExecution.sourceGeneration ||
-        this.state.map.epoch !== this.priorMatchExecution.mapEpoch)
-    ) {
-      this.priorMatchExecution = null;
+    if (this.consumedMap !== null) {
+      for (const transition of result.transitions) {
+        if (transition.kind !== 'map_execution_changed') continue;
+        if (transition.reason === 'explicit-reset' && transition.resetReason === 'restore') {
+          if (this.consumedMap.mapEpoch === transition.previousMapEpoch) {
+            this.consumedMap.mapEpoch = transition.mapEpoch;
+          }
+        } else if (transition.mapEpoch !== this.consumedMap.mapEpoch) {
+          this.consumedMap = null;
+          break;
+        }
+      }
     }
     if (input.kind === 'program-telemetry' && result.disposition.kind === 'accepted') {
       this.deliveryRestoreAwaitingTelemetry = false;

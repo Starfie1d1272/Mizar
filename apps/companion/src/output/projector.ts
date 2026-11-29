@@ -45,7 +45,7 @@ export function liveSnapshotBlockedReason(
       ? 'telemetry_stale'
       : 'telemetry_unavailable';
   if (bundle.program.status.identity === 'mismatch') return 'identity_mismatch';
-  if (bundle.telemetryEligibleForMatch === false) return 'telemetry_unavailable';
+  if (!bundle.telemetryEligibleForMatch) return 'telemetry_unavailable';
   if (bundle.program.status.context !== 'fresh') return 'context_stale';
   return null;
 }

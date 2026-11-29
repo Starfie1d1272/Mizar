@@ -16,7 +16,9 @@ import {
   MatchManifestLkgStore,
   type MatchContextBinding,
 } from '../src/match-context/index.js';
+import { createLocalWebOriginPolicy } from '../src/local-web/origin-policy.js';
 import { registerManagedSourceRoutes } from '../src/match-context/managed-source.js';
+import { registerOperatorCommandRoutes } from '../src/operator/controller.js';
 import { subscribeRuntimeMatchBinding } from '../src/match-context/runtime-binding.js';
 import { OutputService } from '../src/output/service.js';
 import { ReliableOutbox } from '../src/output/reliable-outbox.js';
@@ -532,10 +534,11 @@ describe('Direct match switching & source continuity isolation', () => {
     const legacyCheckpoint = {
       ...makeSeriesProgressCheckpoint(boundProgress),
       executionOwner: {
-        managedSourceId: 'legacy-source-id',
-        producerInstanceId: 'legacy-producer',
         liveSessionId: 'legacy-live-session',
-        sourceGeneration: 1,
+        programSourceGeneration: 1,
+        mapEpoch: 1,
+        mapName: 'de_mirage',
+        managedSourceId: 'legacy-source-id',
       },
       unverifiedProgress: progress,
     };
@@ -657,6 +660,132 @@ describe('Direct match switching & source continuity isolation', () => {
 
     unsub?.();
     await coordinator.close();
+    await runtime.close();
+  });
+
+  it('keeps A isolated across A -> B -> C chained switches and brief disconnect/restore, then restores on A', async () => {
+    const matchA = makeMatch('11111111-1111-4111-8111-111111111117', ['de_mirage'], ROSTER_A);
+    const matchB = makeMatch('22222222-2222-4222-8222-222222222227', ['de_mirage'], ROSTER_A);
+    const matchC = makeMatch('33333333-3333-4333-8333-333333333337', ['de_mirage'], ROSTER_A);
+    const runtime = createProgramRuntime('prod-chain');
+
+    runtime.bindContext(matchA, 'online');
+    runtime.acceptObservation(makeObservation(1, 'de_mirage', ROSTER_A, 6, 4, 'live'));
+    expect(runtime.getSnapshot().seriesProgress?.currentMapOrder).toBe(1);
+
+    // Chained switches A -> B -> C keep A's execution isolated.
+    runtime.bindContext(matchB, 'online');
+    const snapC = runtime.bindContext(matchC, 'online');
+    expect(snapC.telemetryEligibleForMatch).toBe(false);
+    expect(snapC.seriesProgress?.bindingState).toBe('unbound');
+
+    // Brief disconnect (sourceGeneration advance) and crash-restore (resetMapExecution('restore')) do NOT lift isolation.
+    runtime.advanceProgramSourceGeneration({
+      monotonicMs: 30_000,
+      utc: '2026-11-29T00:00:30.000Z',
+    });
+    runtime.resetMapExecution('restore', { monotonicMs: 30_100, utc: '2026-11-29T00:00:30.100Z' });
+    const afterRestore = runtime.acceptObservation(
+      makeObservation(2, 'de_mirage', ROSTER_A, 6, 4, 'live'),
+    );
+    expect(afterRestore.snapshot.telemetryEligibleForMatch).toBe(false);
+    expect(afterRestore.snapshot.seriesProgress?.bindingState).toBe('unbound');
+
+    // Switching back to A restores eligibility immediately.
+    const backToA = runtime.bindContext(matchA, 'online');
+    expect(backToA.telemetryEligibleForMatch).toBe(true);
+    expect(backToA.seriesProgress?.currentMapOrder).toBe(1);
+    await runtime.close();
+  });
+
+  it('allows operator confirm-current-map to unblock same-map switch isolation without restarting CS2', async () => {
+    const dir = makeTempDir('mizar-opbind-');
+    const app = Fastify();
+    const matchA = makeMatch('11111111-1111-4111-8111-111111111118', ['de_mirage'], ROSTER_A);
+    const matchB = makeMatch('22222222-2222-4222-8222-222222222228', ['de_mirage'], ROSTER_A);
+    let binding = makeBinding(matchA);
+    const runtime = createProgramRuntime('prod-opbind', {
+      liveSession: { kind: 'bound', liveSessionId: 'live-opbind' },
+    });
+    const outputService = new OutputService({
+      outbox: new ReliableOutbox(join(dir, 'outbox.json')),
+      sink: { send: async () => ({ status: 'accepted' }) },
+      now: () => new Date('2026-11-29T00:00:00.000Z'),
+    });
+    await outputService.start();
+
+    let now = 2000;
+    const coordinator = createProjectionCoordinator({
+      programRuntime: runtime,
+      cstvSources: createCstvSourceManagers(),
+      matchContextBinding: binding,
+      nowMonotonicMs: () => now,
+    });
+    const originPolicy = createLocalWebOriginPolicy({
+      host: '127.0.0.1',
+      allowedOrigins: ['http://127.0.0.1:3000'],
+    });
+    registerOperatorCommandRoutes(app, {
+      originPolicy,
+      execute: (command) => {
+        const result = runtime.executeOperatorCommand(command);
+        const bundle = coordinator.refresh(false, result.snapshot);
+        outputService.setCurrent(bundle, binding);
+        return result;
+      },
+      getBindingState: () => {
+        const current = coordinator.getCurrent();
+        return {
+          contextRevision: binding.context.matchId,
+          operator: current.operator,
+          telemetryEligibleForMatch: current.telemetryEligibleForMatch,
+        };
+      },
+    });
+
+    coordinator.setMatchContextBinding(binding, runtime.bindContext(matchA, 'online'));
+    const r1 = runtime.acceptObservation(makeObservation(1, 'de_mirage', ROSTER_A, 2, 1, 'live'));
+    now = 2100;
+    outputService.afterRuntimeMutation(r1, coordinator.afterRuntimeMutation(r1), binding);
+
+    // Switch to Match B on the same map & roster: isolated until operator confirms current map.
+    binding = makeBinding(matchB);
+    outputService.setBinding(binding);
+    const switchBundle = coordinator.setMatchContextBinding(
+      binding,
+      runtime.bindContext(matchB, 'online'),
+    );
+    outputService.setCurrent(switchBundle, binding);
+    expect(outputService.currentStatus().snapshot).toBeNull();
+
+    const viewRes = await app.inject({ method: 'GET', url: '/local/v1/series-binding' });
+    const view = viewRes.json().binding as {
+      canBind: boolean;
+      revision: string;
+      targets: { mapOrder: number }[];
+    };
+    expect(view.canBind).toBe(true);
+    expect(view.targets).toEqual([{ mapOrder: 1, mapName: 'de_mirage' }]);
+
+    const bindRes = await app.inject({
+      method: 'POST',
+      url: '/operator/series/bind',
+      headers: { origin: 'http://127.0.0.1:3000' },
+      payload: {
+        kind: 'bind-current-map-execution-to-series-map',
+        mapOrder: 1,
+        expectedRevision: view.revision,
+        reason: 'Operator confirmed Match B map 1',
+      },
+    });
+    expect(bindRes.statusCode).toBe(200);
+    expect(bindRes.json().ok).toBe(true);
+    expect(runtime.getSnapshot().telemetryEligibleForMatch).toBe(true);
+    expect(outputService.currentStatus().snapshot?.matchId).toBe(matchB.matchId);
+
+    await coordinator.close();
+    await outputService.close();
+    await app.close();
     await runtime.close();
   });
 });

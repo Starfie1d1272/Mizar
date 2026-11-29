@@ -14,6 +14,7 @@ export interface OperatorCommandControllerOptions {
   readonly getBindingState?: () => {
     readonly contextRevision: string;
     readonly operator: OperatorProjection;
+    readonly telemetryEligibleForMatch?: boolean;
   } | null;
 }
 
@@ -89,18 +90,23 @@ export function registerOperatorCommandRoutes(
           sourceGeneration: operator.cursor.programSourceGeneration,
           mapEpoch: operator.cursor.mapEpoch,
           bindingState: progress.bindingState,
+          telemetryEligibleForMatch: state.telemetryEligibleForMatch ?? true,
           score: progress.score,
           maps: progress.maps,
           blockedReason,
         }),
       )
       .digest('hex');
+    const canBind =
+      blockedReason === null &&
+      (progress.bindingState === 'needs_operator' ||
+        (progress.bindingState === 'unbound' && state.telemetryEligibleForMatch === false));
     return {
       revision,
       matchId,
       mapName,
       bindingState: progress.bindingState,
-      canBind: blockedReason === null && progress.bindingState === 'needs_operator',
+      canBind,
       blockedReason,
       targets,
     };

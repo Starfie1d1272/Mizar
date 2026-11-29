@@ -81,7 +81,7 @@ export function registerManagedSourceRoutes(
     controller: MatchContextController | null;
     runtime: ProgramRuntime;
     productionSession: () => string;
-    onRuntimeCommit?: (result: ProgramCommitResult) => void;
+    onRuntimeCommit: (result: ProgramCommitResult) => void;
   },
 ) {
   let slot: (Prepared & { phase: 'pending' | 'active'; activated: boolean }) | undefined;
@@ -94,9 +94,11 @@ export function registerManagedSourceRoutes(
   const source = () => options.runtime.getCurrentState().programSource;
   const advanceSourceContinuity = () => {
     const at = { monotonicMs: performance.now(), utc: new Date().toISOString() };
-    options.onRuntimeCommit?.(options.runtime.advanceProgramSourceGeneration(at));
+    const genResult = options.runtime.advanceProgramSourceGeneration(at);
+    options.onRuntimeCommit(genResult);
     if (options.runtime.getCurrentState().map.epoch > 0) {
-      options.onRuntimeCommit?.(options.runtime.resetMapExecution('restore', at));
+      const mapResult = options.runtime.resetMapExecution('restore', at);
+      options.onRuntimeCommit(mapResult);
     }
   };
   const advanceIfLiveTelemetrySeen = () => {

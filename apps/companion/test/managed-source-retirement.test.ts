@@ -36,6 +36,7 @@ async function setup(t: { after: (fn: () => Promise<void>) => void }) {
     controller: { getActiveBinding: () => binding } as never,
     runtime: runtime as never,
     productionSession: () => productionSession,
+    onRuntimeCommit: () => {},
   });
   t.after(() => app.close());
   return {

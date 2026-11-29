@@ -55,7 +55,7 @@ export interface ProjectionBundle {
   readonly operator: OperatorProjection;
   readonly assist: ObserverAssistProjection;
   readonly identity: IdentityResolution;
-  readonly telemetryEligibleForMatch?: boolean;
+  readonly telemetryEligibleForMatch: boolean;
 }
 
 export interface ProjectionPublishers {

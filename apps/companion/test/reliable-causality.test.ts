@@ -184,6 +184,7 @@ function makeBundle(overrides: {
       },
       runtime: { lastAccepted: { receiveSequence: overrides.runtimeSeq ?? 10 } },
     },
+    telemetryEligibleForMatch: true,
     identity: { issues: [], players: [], unresolved: [] },
   } as unknown as ProjectionBundle;
 }

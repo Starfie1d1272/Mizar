@@ -655,13 +655,15 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
       refreshRuntimeProjection(result.snapshot);
       return result;
     },
-    getBindingState: () =>
-      matchContextController?.getActiveBinding()
-        ? {
-            contextRevision: matchContextController.getActiveRevision(),
-            operator: projectionCoordinator.getCurrent().operator,
-          }
-        : null,
+    getBindingState: () => {
+      if (!matchContextController?.getActiveBinding()) return null;
+      const current = projectionCoordinator.getCurrent();
+      return {
+        contextRevision: matchContextController.getActiveRevision(),
+        operator: current.operator,
+        telemetryEligibleForMatch: current.telemetryEligibleForMatch,
+      };
+    },
   });
 
   registerCompanionShutdown(app, {
