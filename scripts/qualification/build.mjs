@@ -18,7 +18,7 @@ import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { OBSERVER_COMPONENTS, renderGsiCfg } from '@cs2-toolkit/gsi';
+import { renderGsiCfg } from '@cs2-toolkit/gsi';
 import productionGsiConfig from '../../packages/telemetry-gsi/src/production-config.json' with { type: 'json' };
 import qualificationContract from '../../apps/companion/src/qualification/contract.json' with { type: 'json' };
 import { QUALIFICATION_NODE_VERSION } from './runtime-config.mjs';
@@ -560,7 +560,7 @@ async function assemble({
         precisionTime: productionGsiConfig.precision_time,
         precisionPosition: productionGsiConfig.precision_position,
         precisionVector: productionGsiConfig.precision_vector,
-        components: OBSERVER_COMPONENTS,
+        components: productionGsiConfig.components,
       }),
       'utf8',
     );

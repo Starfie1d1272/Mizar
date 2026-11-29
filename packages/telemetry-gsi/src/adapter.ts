@@ -54,7 +54,7 @@ function compareSourceKeys(left: string, right: string): number {
 }
 
 function mapDiagnostic(diagnostic: ToolkitGsiDiagnostic): GsiDiagnostic {
-  const path = diagnostic.path === '$' ? '$' : `$.${diagnostic.path}`;
+  const path = diagnostic.path === '' || diagnostic.path === '$' ? '$' : `$.${diagnostic.path}`;
   switch (diagnostic.code) {
     case 'invalid_root':
       return { code: 'INVALID_ROOT', severity: 'fatal', path };
@@ -69,7 +69,7 @@ function mapDiagnostic(diagnostic: ToolkitGsiDiagnostic): GsiDiagnostic {
 
 function toDiagnosticBatch(
   entries: readonly ToolkitGsiDiagnostic[],
-  truncated: boolean,
+  suppressedCount: number,
   extraEntries: readonly GsiDiagnostic[] = [],
 ): GsiDiagnosticBatch {
   const mapped = entries.map(mapDiagnostic);
@@ -78,7 +78,7 @@ function toDiagnosticBatch(
   const overflowCount = Math.max(0, combined.length - MAX_GSI_DIAGNOSTICS);
   return {
     entries: capped,
-    suppressedCount: truncated ? Math.max(1, overflowCount) : overflowCount,
+    suppressedCount: suppressedCount + overflowCount,
   };
 }
 
@@ -297,7 +297,7 @@ export function adaptGsiPayload(
   if (!parsed.ok) {
     return {
       ok: false,
-      diagnostics: toDiagnosticBatch(parsed.diagnostics, parsed.truncated),
+      diagnostics: toDiagnosticBatch(parsed.diagnostics, parsed.suppressedCount),
     };
   }
 
@@ -380,6 +380,6 @@ export function adaptGsiPayload(
       coverage,
       telemetry,
     },
-    diagnostics: toDiagnosticBatch(parsed.diagnostics, parsed.truncated, extraDiagnostics),
+    diagnostics: toDiagnosticBatch(parsed.diagnostics, parsed.suppressedCount, extraDiagnostics),
   };
 }
