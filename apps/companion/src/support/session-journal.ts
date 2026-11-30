@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import type { Stats } from 'node:fs';
 import { appendFile, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDocumentDiagnosticEvent } from '@mizar/protocol';
@@ -164,26 +165,55 @@ export class SessionJournal {
           'performance-pending',
         ].includes(entry)
       )
-        await rm(join(this.directory, entry), { recursive: true, force: true });
+        await rm(join(this.directory, entry), { recursive: true, force: true }).catch(
+          (error: unknown) => {
+            this.writeError = diagnosticValue(error);
+          },
+        );
     }
-    await this.prune(5);
+    await this.prune(5).catch(() => undefined);
   }
-  private async prune(keep: number): Promise<void> {
-    const files = await Promise.all(
-      (await readdir(this.directory))
-        .filter((name) => /^session-.*\.ndjson$/.test(name))
-        .map(async (name) => ({ name, info: await stat(join(this.directory, name)) })),
-    );
+  /** Returns the bytes still on disk; one undeletable old file never stops the rest. */
+  private async prune(keep: number): Promise<number> {
+    const files = (
+      await Promise.all(
+        (await readdir(this.directory))
+          .filter((name) => /^session-.*\.ndjson$/.test(name))
+          .map(async (name) => ({
+            name,
+            info: await stat(join(this.directory, name)).catch(() => undefined),
+          })),
+      )
+    ).filter((file): file is { name: string; info: Stats } => file.info !== undefined);
     files.sort((a, b) => b.info.mtimeMs - a.info.mtimeMs);
     let retained = 0;
+    let remaining = 0;
     for (const file of files) {
-      if (file.info.isFile() && file.info.size <= SESSION_LIMITS.segmentBytes && retained++ < keep)
+      if (
+        file.info.isFile() &&
+        file.info.size <= SESSION_LIMITS.segmentBytes &&
+        retained++ < keep
+      ) {
+        remaining += file.info.size;
         continue;
-      await rm(join(this.directory, file.name), { force: true });
+      }
+      try {
+        await rm(join(this.directory, file.name), { force: true });
+      } catch (error) {
+        remaining += file.info.size;
+        this.writeError = diagnosticValue(error);
+      }
     }
+    return remaining;
   }
   private async rotate(): Promise<void> {
-    await this.prune(SESSION_LIMITS.segments - 1);
+    const remaining = await this.prune(SESSION_LIMITS.segments - 1);
+    // Over budget (for example an undeletable old file): skip this write, keep running.
+    if (
+      remaining + SESSION_LIMITS.segmentBytes >
+      SESSION_LIMITS.segments * SESSION_LIMITS.segmentBytes
+    )
+      throw new Error('session_journal_disk_budget');
     this.name = `session-${Date.now()}-${randomUUID().slice(0, 8)}.ndjson`;
     this.size = 0;
   }

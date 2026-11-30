@@ -33,6 +33,7 @@ interface Entry {
   data: Uint8Array;
   mtimeMs: number;
   source: SourceName;
+  rawBytes: number;
   stored?: boolean;
 }
 
@@ -173,6 +174,7 @@ async function collectLogGroup(
         data: strToU8(sanitizeLogText(text, cutoff)),
         mtimeMs,
         source,
+        rawBytes: raw.length,
       });
       remaining -= raw.length;
       stats.files++;
@@ -197,7 +199,11 @@ async function collectIncidents(
   let names: string[];
   try {
     names = (await readdir(directory)).filter((name) => /^incident-[\w.-]+\.json\.gz$/.test(name));
-  } catch {
+  } catch (error) {
+    if (errorCode(error) !== 'ENOENT') {
+      warnings.push('incidents:directory_unavailable:' + errorCode(error));
+      stats.status = 'unavailable';
+    }
     return { entries, stats };
   }
   const candidates: { name: string; size: number; mtimeMs: number }[] = [];
@@ -221,7 +227,14 @@ async function collectIncidents(
     }
     try {
       const data = await readRange(join(directory, name), 0, size);
-      entries.push({ path: 'incidents/' + name, data, mtimeMs, source: 'incidents', stored: true });
+      entries.push({
+        path: 'incidents/' + name,
+        data,
+        mtimeMs,
+        source: 'incidents',
+        rawBytes: data.length,
+        stored: true,
+      });
       remaining -= data.length;
       stats.files++;
       stats.bytes += data.length;
@@ -244,7 +257,11 @@ async function collectObserverReports(
   let names: string[];
   try {
     names = (await readdir(root)).filter((name) => /^[A-Za-z0-9-]{1,64}$/.test(name));
-  } catch {
+  } catch (error) {
+    if (errorCode(error) !== 'ENOENT') {
+      warnings.push('observer:directory_unavailable:' + errorCode(error));
+      stats.status = 'unavailable';
+    }
     return { entries, stats };
   }
   const reports: { name: string; text: string; mtimeMs: number; failed: boolean }[] = [];
@@ -282,6 +299,7 @@ async function collectObserverReports(
       data,
       mtimeMs: report.mtimeMs,
       source: 'observer',
+      rawBytes: report.text.length,
     });
     remaining -= report.text.length;
     stats.files++;
@@ -291,6 +309,17 @@ async function collectObserverReports(
   return { entries, stats: finishStats(stats) };
 }
 
+/** 64-bit identifiers such as `created` exceed Number precision; keep their source digits. */
+function preserveLargeIntegers(
+  key: string,
+  value: unknown,
+  context?: { source?: string },
+): unknown {
+  return key === 'created' && typeof value === 'number' && /^-?\d+$/.test(context?.source ?? '')
+    ? context!.source
+    : value;
+}
+
 async function readFrameRateLive(stateRoot: string): Promise<unknown> {
   const path = join(stateRoot, 'data', 'frame-rate-live.json');
   try {
@@ -298,7 +327,9 @@ async function readFrameRateLive(stateRoot: string): Promise<unknown> {
     if (!info.isFile() || info.size > FRAME_RATE_LIVE_BYTES) return { status: 'unavailable' };
     return {
       status: 'available',
-      value: diagnosticEvidence(JSON.parse((await readRange(path, 0, info.size)).toString('utf8'))),
+      value: diagnosticEvidence(
+        JSON.parse((await readRange(path, 0, info.size)).toString('utf8'), preserveLargeIntegers),
+      ),
     };
   } catch (error) {
     return {
@@ -423,6 +454,7 @@ async function buildBundle(
           data: strToU8(redacted),
           mtimeMs,
           source: 'obs',
+          rawBytes: raw.length,
         });
         obsRemaining -= raw.length;
         obsStats.files++;
@@ -442,6 +474,18 @@ async function buildBundle(
     sources.obs.status = 'unavailable';
   take('observer', await collectObserverReports(stateRoot, cutoff, warnings));
 
+  let runtime: unknown;
+
+  try {
+    runtime = await options.snapshot?.();
+  } catch (error) {
+    runtime = { collectionStatus: 'failed' };
+
+    warnings.push(
+      'snapshot_failed:' + (error instanceof Error ? error.message : String(error)).slice(0, 200),
+    );
+  }
+
   const snapshot = diagnosticEvidence({
     generatedAt: new Date().toISOString(),
     platform: {
@@ -454,7 +498,7 @@ async function buildBundle(
     memory: process.memoryUsage(),
     obsNative: nativeObs,
     frameRateLive: await readFrameRateLive(stateRoot),
-    runtime: await options.snapshot?.(),
+    runtime,
   });
   const directories: [string, string][] = [
     ['Application', process.env.MIZAR_BUNDLE_ROOT ?? dirname(process.execPath)],
@@ -485,7 +529,7 @@ async function buildBundle(
       'storage-summary.txt': strToU8(sizes.join('\n') + '\n'),
       'manifest.json': strToU8(
         JSON.stringify(
-          {
+          diagnosticEvidence({
             schema: 'mizar-support-bundle/4',
             generatedAt,
             appVersion: options.appVersion ?? process.env.MIZAR_APP_VERSION ?? null,
@@ -493,7 +537,7 @@ async function buildBundle(
             sources,
             journalHealth,
             warnings,
-          },
+          }),
           null,
           2,
         ),
@@ -517,6 +561,7 @@ async function buildBundle(
       entries.splice(entries.indexOf(entry), 1);
       const stats = sources[entry.source];
       stats.files--;
+      stats.bytes -= entry.rawBytes;
       stats.truncated = true;
       finishStats(stats);
     }

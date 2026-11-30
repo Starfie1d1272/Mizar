@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import type { SessionJournal } from './session-journal.js';
-import { diagnosticValue } from './diagnostic-value.js';
+import { diagnosticEvidence, diagnosticValue } from './diagnostic-value.js';
 
 /** A fixed technical selection; never copy auth, player names, chat or unknown payload fields. */
 export function selectedGsiContext(payload: Record<string, unknown>) {
@@ -48,19 +48,22 @@ export const PERFORMANCE_WINDOW_LIMITS = {
   maxIncidentMs: 30000,
   postBytes: 1024 * 1024,
   incidentDirectoryBytes: 16 * 1024 * 1024,
+  maxReasons: 32,
+  maxQueuedWrites: 4,
 };
 const gzipAsync = promisify(gzip);
+type Sample = { time: string; monotonicMs: number; sequence: number; evidence: unknown };
 type Incident = {
+  path: string;
   startedAt: string;
-  firstTriggerMs: number;
   endMs: number;
   hardEndMs: number;
   reasons: { reason: string; correlation: unknown; monotonicMs: number; time: string }[];
+  omittedReasons: number;
   pre: Sample[];
   post: Sample[];
   postBytes: number;
 };
-type Sample = { time: string; monotonicMs: number; sequence: number; evidence: unknown };
 
 export class PerformanceWindow {
   private readonly ring: { sample: Sample; bytes: number }[] = [];
@@ -69,6 +72,8 @@ export class PerformanceWindow {
   private closed = false;
   private incident: Incident | undefined;
   private writes: Promise<void> = Promise.resolve();
+  private queuedWrites = 0;
+  private droppedWrites = 0;
   private writeError: string | null = null;
   constructor(
     private readonly journal: SessionJournal,
@@ -93,7 +98,7 @@ export class PerformanceWindow {
         incident.post.push(sample);
         incident.postBytes += bytes;
       }
-      if (value.monotonicMs >= incident.endMs) this.finishIncident();
+      if (value.monotonicMs >= incident.endMs) this.finishIncident(true);
     }
   }
   private prune(now: number): void {
@@ -109,15 +114,11 @@ export class PerformanceWindow {
     this.journal.record('performance_anomaly', { reason, correlation });
     if (!this.logsDirectory) return;
     const now = this.now();
-    const entry = {
-      reason,
-      correlation: diagnosticValue(correlation),
-      monotonicMs: now,
-      time: new Date().toISOString(),
-    };
     const incident = this.incident;
     if (incident) {
-      incident.reasons.push(entry);
+      if (incident.reasons.length < PERFORMANCE_WINDOW_LIMITS.maxReasons)
+        incident.reasons.push(this.reasonEntry(reason, correlation, now));
+      else incident.omittedReasons++;
       incident.endMs = Math.min(
         incident.hardEndMs,
         Math.max(incident.endMs, now + PERFORMANCE_WINDOW_LIMITS.postMs),
@@ -125,48 +126,85 @@ export class PerformanceWindow {
       return;
     }
     this.prune(now);
-    this.incident = {
+    const entry = this.reasonEntry(reason, correlation, now);
+    const created: Incident = {
+      path: join(
+        this.logsDirectory,
+        'incidents',
+        'incident-' +
+          entry.time.replace(/[:.]/g, '-') +
+          '-' +
+          randomUUID().slice(0, 8) +
+          '.json.gz',
+      ),
       startedAt: entry.time,
-      firstTriggerMs: now,
       endMs: now + PERFORMANCE_WINDOW_LIMITS.postMs,
       hardEndMs: now + PERFORMANCE_WINDOW_LIMITS.maxIncidentMs,
       reasons: [entry],
+      omittedReasons: 0,
       pre: this.ring.map(({ sample }) => sample),
       post: [],
       postBytes: 0,
     };
+    this.incident = created;
+    // Crash evidence: the pre-trigger context is durable immediately, then overwritten when complete.
+    this.enqueue(created, true);
   }
-  private finishIncident(): void {
+  private reasonEntry(reason: string, correlation: unknown, monotonicMs: number) {
+    return {
+      reason,
+      correlation: diagnosticValue(correlation),
+      monotonicMs,
+      time: new Date().toISOString(),
+    };
+  }
+  private finishIncident(complete: boolean): void {
     const incident = this.incident;
-    const directory = this.logsDirectory;
     this.incident = undefined;
-    if (!incident || !directory) return;
-    this.writes = this.writes.then(() =>
-      this.persist(directory, incident).catch((error: unknown) => {
-        this.writeError = error instanceof Error ? error.message : String(error);
-      }),
-    );
+    if (incident) this.enqueue(incident, !complete);
   }
-  private async persist(logsDirectory: string, incident: Incident): Promise<void> {
-    const directory = join(logsDirectory, 'incidents');
+  /** Freeze the content now; compression and disk work run later in order. */
+  private enqueue(incident: Incident, postIncomplete: boolean): void {
+    if (this.queuedWrites >= PERFORMANCE_WINDOW_LIMITS.maxQueuedWrites) {
+      this.droppedWrites++;
+      return;
+    }
+    const samples = [...incident.pre, ...incident.post];
+    const payload = {
+      schema: 'mizar-performance-incident/1',
+      startedAt: incident.startedAt,
+      endedAt: new Date().toISOString(),
+      postIncomplete,
+      sampleInterval: {
+        firstMonotonicMs: samples[0]?.monotonicMs ?? null,
+        lastMonotonicMs: samples.at(-1)?.monotonicMs ?? null,
+      },
+      reasons: [...incident.reasons],
+      omittedReasons: incident.omittedReasons,
+      preSamples: incident.pre,
+      postSamples: [...incident.post],
+    };
+    const path = incident.path;
+    this.queuedWrites++;
+    this.writes = this.writes
+      .then(() => this.persist(path, payload))
+      .catch((error: unknown) => {
+        this.writeError = error instanceof Error ? error.message : String(error);
+      })
+      .finally(() => {
+        this.queuedWrites--;
+      });
+  }
+  private async persist(path: string, payload: unknown): Promise<void> {
+    const directory = dirname(path);
     await mkdir(directory, { recursive: true });
-    const data = await gzipAsync(
-      JSON.stringify({
-        schema: 'mizar-performance-incident/1',
-        startedAt: incident.startedAt,
-        endedAt: new Date().toISOString(),
-        reasons: incident.reasons,
-        preSamples: incident.pre,
-        postSamples: incident.post,
-      }),
-      { level: 6 },
-    );
+    const data = await gzipAsync(JSON.stringify(diagnosticEvidence(payload)), { level: 6 });
     const files: { path: string; size: number; mtimeMs: number }[] = [];
     for (const name of await readdir(directory)) {
-      if (!name.endsWith('.json.gz')) continue;
-      const path = join(directory, name);
-      const info = await stat(path).catch(() => undefined);
-      if (info?.isFile()) files.push({ path, size: info.size, mtimeMs: info.mtimeMs });
+      const file = join(directory, name);
+      if (!name.endsWith('.json.gz') || file === path) continue;
+      const info = await stat(file).catch(() => undefined);
+      if (info?.isFile()) files.push({ path: file, size: info.size, mtimeMs: info.mtimeMs });
     }
     files.sort((a, b) => a.mtimeMs - b.mtimeMs);
     let total = files.reduce((sum, file) => sum + file.size, 0) + data.length;
@@ -179,17 +217,18 @@ export class PerformanceWindow {
         /* A locked old file is skipped; the remaining files are still pruned. */
       }
     }
-    const stamp = incident.startedAt.replace(/[:.]/g, '-');
-    await writeFile(
-      join(directory, `incident-${stamp}-${randomUUID().slice(0, 8)}.json.gz`),
-      data,
-      { mode: 0o600, flag: 'wx' },
-    );
+    if (total > PERFORMANCE_WINDOW_LIMITS.incidentDirectoryBytes) {
+      this.droppedWrites++;
+      return;
+    }
+    const temporary = path + '.tmp';
+    await writeFile(temporary, data, { mode: 0o600 });
+    await rename(temporary, path);
   }
   tick(): void {
     const now = this.now();
     this.prune(now);
-    if (this.incident && now >= this.incident.endMs) this.finishIncident();
+    if (this.incident && now >= this.incident.endMs) this.finishIncident(true);
   }
   snapshot() {
     this.tick();
@@ -202,12 +241,14 @@ export class PerformanceWindow {
       bytes: this.bytes,
       pendingRecords: 0,
       writeError: this.writeError,
+      droppedWrites: this.droppedWrites,
+      queuedWrites: this.queuedWrites,
       activeIncident: this.incident !== undefined,
       closed: this.closed,
     };
   }
   async flush(): Promise<void> {
-    this.finishIncident();
+    this.finishIncident(false);
     await this.writes;
   }
   async close(): Promise<void> {

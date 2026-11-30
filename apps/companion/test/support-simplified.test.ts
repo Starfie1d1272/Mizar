@@ -13,6 +13,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import Fastify from 'fastify';
 import { unzipSync } from 'fflate';
@@ -20,6 +21,7 @@ import { createDemoMutationGuard } from '../src/demo-test/mutation-guard.js';
 import { createLocalWebOriginPolicy } from '../src/local-web/origin-policy.js';
 import { PerformanceWindow } from '../src/support/performance-window.js';
 import { registerSupportRoutes } from '../src/support/routes.js';
+import { ProgramChatNativeInput } from '../src/program-chat/native-input.js';
 import { SessionJournal } from '../src/support/session-journal.js';
 import { createSupportBundle } from '../src/support/support-bundle.js';
 
@@ -282,4 +284,188 @@ test('demo trial still allows feedback and local bundle; same-origin browser dow
     payload: JSON.stringify({ description: 'x', contact: '', hasBundle: true }),
   });
   assert.equal(feedback.statusCode, 200);
+});
+test('incident pre-window is durable immediately, redacted, and writes are dropped when the directory cannot shrink', async (t) => {
+  const { logsDirectory } = await logsRoot(t, 'mizar-incident-early-');
+  const journal = new SessionJournal(logsDirectory);
+  t.after(() => journal.close());
+  let now = 0;
+  const window = new PerformanceWindow(journal, () => now, logsDirectory);
+  for (let n = 0; n < 8; n++) {
+    now = n * 250;
+    window.sample({
+      ...sample(n),
+      evidence: {
+        token: 'incident-token-1',
+        note: 'Bearer incident-bearer-2',
+        kind: 'program_all_chat',
+        body: 'chat-body-3',
+      },
+    });
+  }
+  window.trigger('early');
+  const directory = join(logsDirectory, 'incidents');
+  let name: string | undefined;
+  for (let i = 0; i < 100 && !name; i++) {
+    name = (await readdir(directory).catch(() => [])).find((entry) => entry.endsWith('.json.gz'));
+    if (!name) await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.ok(name, 'pre-window must be written before the post window ends');
+  const early = JSON.parse(gunzipSync(await readFile(join(directory, name!))).toString());
+  assert.equal(early.postIncomplete, true);
+  assert.equal(early.preSamples.length, 8);
+  // Completing the window overwrites the same file.
+  for (let n = 8; n <= 50; n++) {
+    now = n * 250;
+    window.sample(sample(n));
+  }
+  await window.flush();
+  assert.deepEqual(await readdir(directory), [name]);
+  const done = JSON.parse(gunzipSync(await readFile(join(directory, name!))).toString());
+  assert.equal(done.postIncomplete, false);
+  assert.ok(done.postSamples.length > 30);
+  const bundle = await createSupportBundle({ logsDirectory });
+  const embedded = gunzipSync(
+    unzipSync(await readFile(bundle.path))['incidents/' + name]!,
+  ).toString();
+  for (const secret of ['incident-token-1', 'incident-bearer-2', 'chat-body-3'])
+    assert.ok(!embedded.includes(secret), secret);
+
+  // Reasons are bounded; extra reasons are only counted.
+  now = 20_000;
+  for (let i = 0; i < 40; i++) window.trigger('burst-' + i);
+  await window.flush();
+  const burstName = (await readdir(directory)).find((entry) => entry !== name)!;
+  const burst = JSON.parse(gunzipSync(await readFile(join(directory, burstName))).toString());
+  assert.equal(burst.reasons.length, 32);
+  assert.equal(burst.omittedReasons, 8);
+
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    for (const old of await readdir(directory))
+      await writeFile(join(directory, old), Buffer.alloc(9 * 1024 * 1024));
+    await chmod(directory, 0o500);
+    try {
+      const before = window.health().droppedWrites;
+      now = 40_000;
+      window.trigger('blocked');
+      await window.flush();
+      assert.ok(window.health().droppedWrites > before);
+      assert.equal(window.health().writeError, null);
+    } finally {
+      await chmod(directory, 0o700);
+    }
+  }
+  await window.close();
+});
+
+test('evidence export never blocks starting a trial and manifest matches a trimmed ZIP', async (t) => {
+  const guard = createDemoMutationGuard();
+  const app = Fastify();
+  t.after(() => app.close());
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  guard.register(app, { get: () => ({ active: false }) } as never, () => false);
+  app.post('/operator/feedback', async () => (await gate, { ok: true }));
+  app.post('/operator/support-bundle', async () => (await gate, { ok: true }));
+  const pending = ['/operator/feedback', '/operator/support-bundle'].map((url) =>
+    app.inject({ method: 'POST', url, payload: {} }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(guard.canBegin(), true);
+  release();
+  assert.deepEqual(
+    (await Promise.all(pending)).map((response) => response.statusCode),
+    [200, 200],
+  );
+
+  const { logsDirectory } = await logsRoot(t, 'mizar-trim-');
+  const sizes = new Map<string, number>();
+  for (const [index, name] of [
+    'session-a.ndjson',
+    'session-b.ndjson',
+    'session-c.ndjson',
+  ].entries()) {
+    let text = '';
+    for (let i = 0; i < 800; i++) text += 'x' + randomBytes(48).toString('hex') + '\n';
+    await writeFile(join(logsDirectory, name), text);
+    await utimes(join(logsDirectory, name), 1_900_000_000 + index, 1_900_000_000 + index);
+    sizes.set('logs/' + name, Buffer.byteLength(text));
+  }
+  const result = await createSupportBundle({ logsDirectory, maxZipBytes: 70 * 1024 });
+  const zip = unzipSync(await readFile(result.path));
+  const kept = Object.keys(zip).filter((name) => name.startsWith('logs/'));
+  assert.ok(kept.length >= 1 && kept.length < 3);
+  const manifest = JSON.parse(Buffer.from(zip['manifest.json']!).toString()) as {
+    sources: Record<string, { files: number; bytes: number }>;
+    warnings: string[];
+  };
+  assert.equal(manifest.sources.companion!.files, kept.length);
+  assert.equal(
+    manifest.sources.companion!.bytes,
+    kept.reduce((sum, name) => sum + sizes.get(name)!, 0),
+  );
+  assert.ok(manifest.warnings.includes('trimmed_for_size'));
+});
+
+test('a snapshot failure is isolated and large frame-rate identifiers keep precision', async (t) => {
+  const { root, logsDirectory } = await logsRoot(t, 'mizar-snapshot-');
+  await mkdir(join(root, 'data'));
+  await writeFile(
+    join(root, 'data', 'frame-rate-live.json'),
+    '{"created":18446744073709551615,"pid":7}',
+  );
+  const result = await createSupportBundle({
+    logsDirectory,
+    snapshot: () => Promise.reject(new Error('snapshot down Bearer snap-secret-9')),
+  });
+  const zip = unzipSync(await readFile(result.path));
+  const snapshot = JSON.parse(Buffer.from(zip['snapshot.json']!).toString()) as {
+    runtime: unknown;
+    frameRateLive: { value: { created: string } };
+  };
+  assert.deepEqual(snapshot.runtime, { collectionStatus: 'failed' });
+  assert.equal(snapshot.frameRateLive.value.created, '18446744073709551615');
+  const manifest = Buffer.from(zip['manifest.json']!).toString();
+  assert.match(manifest, /snapshot_failed/);
+  assert.ok(!manifest.includes('snap-secret-9'));
+});
+
+test('Host-shaped desktop logs are consumed by ProgramChatNativeInput', async (t) => {
+  const { logsDirectory } = await logsRoot(t, 'mizar-native-');
+  const journalDirectory = await mkdtemp(join(tmpdir(), 'mizar-native-journal-'));
+  t.after(() => rm(journalDirectory, { recursive: true, force: true }));
+  const journal = new SessionJournal(journalDirectory);
+  t.after(() => journal.close());
+  const uuid = '3f2b8c1e-0d4a-4b6e-8a1c-9d7e5f402b13';
+  const time = new Date().toISOString();
+  // Mirrors DesktopLog::write_event: identity, schemaVersion 1 and time.
+  const entry = {
+    schemaVersion: 1,
+    startupSessionId: uuid,
+    appVersion: '1',
+    os: 'windows',
+    pid: 1,
+    schema: 'mizar-diagnostic-event/2',
+    producerKind: 'host',
+    producerRunId: uuid,
+    sequence: 1,
+    eventId: uuid + ':1',
+    kind: 'program_all_chat',
+    stage: 'program_all_chat',
+    result: 'success',
+    time,
+    observedAt: time,
+    recordedAt: time,
+    monotonicMs: 1,
+    evidence: { text: 'hello' },
+  };
+  await writeFile(join(logsDirectory, 'desktop-' + uuid + '.ndjson'), JSON.stringify(entry) + '\n');
+  const records: unknown[] = [];
+  const input = new ProgramChatNativeInput(logsDirectory, journal, (record) =>
+    records.push(record),
+  );
+  await input.poll();
+  assert.equal(records.length, 1);
+  assert.equal(input.health().invalidRecords, 0);
+  await input.close();
 });

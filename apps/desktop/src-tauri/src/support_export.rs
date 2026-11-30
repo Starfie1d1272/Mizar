@@ -2,7 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-const MAX_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_BYTES: u64 = 32 * 1024 * 1024;
 pub(crate) fn save_cli_logs(
     root: &Path,
     state_root: &Path,
@@ -154,5 +154,37 @@ impl PreparedExport {
         }
         fs::copy(self.source, destination).map_err(|error| format!("诊断包保存失败：{error}"))?;
         Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_export_accepts_up_to_32_mib() -> Result<(), String> {
+        let root = std::env::temp_dir().join(format!(
+            "mizar-support-export-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let io = |error: std::io::Error| error.to_string();
+        fs::create_dir_all(root.join("logs")).map_err(io)?;
+        fs::create_dir_all(root.join("support-export")).map_err(io)?;
+        let id = "3f2b8c1e-0d4a-4b6e-8a1c-9d7e5f402b13";
+        let source = root.join("support-export").join(format!("{id}.zip"));
+        fs::File::create(&source)
+            .and_then(|file| file.set_len(11 * 1024 * 1024))
+            .map_err(io)?;
+        let output = root.join("saved.zip");
+        prepare_generated(&root, id)?.save(&output)?;
+        assert_eq!(fs::metadata(&output).map_err(io)?.len(), 11 * 1024 * 1024);
+        fs::File::create(&source)
+            .and_then(|file| file.set_len(32 * 1024 * 1024 + 1))
+            .map_err(io)?;
+        assert!(prepare_generated(&root, id).is_err());
+        fs::remove_dir_all(root).map_err(io)
     }
 }
