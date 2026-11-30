@@ -7,7 +7,7 @@ import {
 } from '@mizar/resource-pack-contract/attestation';
 import { boundedBytes, fetchHttps, fetchJson, type FetchLike } from '../distribution/http.js';
 import { diagnosticValue } from '../support/diagnostic-value.js';
-import { MULNX_REPOSITORY, type MulnxRelease } from './tool-release.js';
+import { MULNX_REPOSITORY, isCompatibleMulnxRelease, type MulnxRelease } from './tool-release.js';
 
 // Public distribution credential: the Mizar library contains public releases only,
 // and the server grants this dedicated token read permission (r). It is not a signing key.
@@ -149,6 +149,7 @@ export async function readMulnxMirror(cachePath: string): Promise<MulnxMirror> {
     if (indexBytes.length > 64 * 1024 || indexBytes.toString('base64') !== envelope.indexBase64)
       throw new Error('mulnx_mirror_invalid');
     const index = indexSchema.parse(JSON.parse(indexBytes.toString('utf8')));
+    if (!isCompatibleMulnxRelease(index.release)) throw new Error('mulnx_mirror_unsupported');
     if (
       index.release.url !==
         `https://github.com/${MULNX_REPOSITORY}/releases/download/${index.release.tag}/MulNX.7z` ||

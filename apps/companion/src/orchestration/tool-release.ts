@@ -6,6 +6,7 @@ import { join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 export const MULNX_REPOSITORY = 'Co1Swet/MulNX_CS2';
+export const MULNX_COMPATIBLE_TAG = 'Beta2.2.1';
 export const SEVEN_ZIP = {
   version: '26.04',
   url: 'https://github.com/ip7z/7zip/releases/download/26.04/7zr.exe',
@@ -19,6 +20,9 @@ export interface MulnxRelease {
   url: string;
   size: number;
   sha256: string;
+}
+export function isCompatibleMulnxRelease(release: Pick<MulnxRelease, 'tag'>) {
+  return release.tag === MULNX_COMPATIBLE_TAG;
 }
 const execute = promisify(execFile);
 export const MULNX_MAX_ARCHIVE = 64 * 1024 * 1024;
@@ -51,7 +55,13 @@ export async function latestMulnxRelease(
       }),
     )
     .parse(data)
-    .filter((r) => !r.draft && r.published_at && Number.isFinite(Date.parse(r.published_at)))
+    .filter(
+      (r) =>
+        !r.draft &&
+        r.published_at &&
+        Number.isFinite(Date.parse(r.published_at)) &&
+        r.tag_name === MULNX_COMPATIBLE_TAG,
+    )
     .sort((a, b) => Date.parse(b.published_at!) - Date.parse(a.published_at!));
   const release = releases[0];
   const asset = release?.assets.find((a) => a.name === 'MulNX.7z');
