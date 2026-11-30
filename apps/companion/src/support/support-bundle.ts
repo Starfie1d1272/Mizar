@@ -142,11 +142,11 @@ async function buildBundle(
   });
   files['snapshot.json'] = strToU8(JSON.stringify(snapshot, null, 2));
   const directories: [string, string][] = [
-    ['Application', dirname(process.execPath)],
+    ['Application', process.env.MIZAR_BUNDLE_ROOT ?? dirname(process.execPath)],
     ['Resources', join(stateRoot, 'assets')],
     ['Logs', options.logsDirectory],
     ['Cache', join(stateRoot, 'cache')],
-    ['Capture', join(stateRoot, 'data', 'recordings')],
+    ['Capture', process.env.CAPTURE_DIR ?? join(stateRoot, 'data', 'capture')],
     ['Temporary', join(stateRoot, 'tmp')],
     ['User Data', join(stateRoot, 'data')],
   ];
