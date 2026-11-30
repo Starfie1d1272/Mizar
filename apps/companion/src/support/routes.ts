@@ -67,7 +67,7 @@ export function registerSupportRoutes(
         .send(createReadStream(path));
     },
   );
-  app.post('/operator/feedback', { bodyLimit: 8192 }, async (request, reply) => {
+  app.post('/operator/feedback', { bodyLimit: 32768 }, async (request, reply) => {
     if (!allowed(request.headers.origin))
       return reply.code(403).send({ error: 'operator_origin_forbidden' });
     const body = request.body as Record<string, unknown> | null;

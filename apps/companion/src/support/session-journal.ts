@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readdir, rm, stat } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { isDocumentDiagnosticEvent } from '@mizar/protocol';
 import { diagnosticValue } from './diagnostic-value.js';
 export { diagnosticValue } from './diagnostic-value.js';
@@ -166,8 +166,6 @@ export class SessionJournal {
       )
         await rm(join(this.directory, entry), { recursive: true, force: true });
     }
-    for (const name of ['diagnostic-outbox', 'performance-pending'])
-      await rm(join(dirname(this.directory), name), { recursive: true, force: true });
     await this.prune(5);
   }
   private async prune(keep: number): Promise<void> {

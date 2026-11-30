@@ -4,7 +4,7 @@ use chrono::{SecondsFormat, Utc};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
@@ -53,6 +53,9 @@ fn checked(path: &Path) -> io::Result<(File, String)> {
     }
     let id = identity(&file)?;
     Ok((file, id))
+}
+fn state_directory(log: &DesktopLog) -> PathBuf {
+    log.state_root.join("diagnostics")
 }
 fn read_state(path: &Path) -> Result<Option<Value>, String> {
     let (mut file, _) = match checked(path) {
@@ -245,12 +248,26 @@ pub fn path(executable: &Path) -> Result<PathBuf, String> {
     {
         return Err("CS2 技术日志来源程序无效。".into());
     }
-    executable
+    let game = executable
         .parent()
         .and_then(Path::parent)
         .and_then(Path::parent)
-        .map(|game| game.join("csgo/console.log"))
-        .ok_or_else(|| "CS2 技术日志目录无法核实。".into())
+        .ok_or("CS2 技术日志目录无法核实。")?;
+    let candidate = game.join("csgo/console.log");
+    if candidate.exists() {
+        let expected = fs::canonicalize(game)
+            .map_err(failure)?
+            .join("csgo/console.log");
+        let actual = fs::canonicalize(&candidate).map_err(failure)?;
+        if !actual
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&expected.to_string_lossy())
+        {
+            return Err("CS2 技术日志路径不在游戏目录内。".into());
+        }
+        return Ok(actual);
+    }
+    Ok(candidate)
 }
 fn encoding(file: &mut File) -> io::Result<&'static str> {
     file.seek(SeekFrom::Start(0))?;
