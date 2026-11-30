@@ -9,6 +9,8 @@ if ($Product) {
 }
 $LEGACY_GSI_CFG_NAME = 'gamestate_integration_rivalhub_broadcast.cfg'
 $MIZAR_GSI_CFG_NAME = 'gamestate_integration_mizar.cfg'
+$previousBackupPath = $null
+$migrating = $false
 $safeDirectory = Resolve-CfgDirectory -ExplicitRoot $Cs2Root
 $safePath = Join-Path $safeDirectory $MIZAR_GSI_CFG_NAME
 # Automatic preparation repairs only Mizar's canonical sender and leaves other senders alone.
@@ -54,11 +56,15 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
                     if (-not (Restore-InstalledGsiConfig -State $existing)) { throw '无法安全恢复旧目录 GSI 配置。' }
                 }
             }
-            if ([bool]$existing.hadExistingConfig -and $existing.backupPath -and (Test-Path -LiteralPath $existing.backupPath -PathType Leaf)) {
-                throw '旧目录的原始 GSI 备份仍由当前安装记录管理；请先保存并处理该备份，再安装到新目录。'
+            if ($existing.PSObject.Properties.Name -contains 'previousBackupPath' -and $existing.previousBackupPath) {
+                $previousBackupPath = [string]$existing.previousBackupPath
             }
-            Remove-Item -LiteralPath $script:InstallStatePath -Force
-            Write-Output '已清理旧 CS2 目录的安装记录，继续安装到新目录。'
+            if ([bool]$existing.hadExistingConfig -and $existing.backupPath -and (Test-Path -LiteralPath $existing.backupPath -PathType Leaf)) {
+                if ($previousBackupPath) { throw '存在多个待处理的原始 GSI 备份，请先保存并处理旧备份。' }
+                $previousBackupPath = [string]$existing.backupPath
+            }
+            $migrating = $true
+            Write-Output '已核对旧 CS2 目录的安装记录，继续安装到新目录。'
         } else {
             if (-not (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) -or
                 (Get-FileHash -LiteralPath $existingCfgPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne [string]$existing.cfgFingerprint) {
@@ -72,7 +78,7 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
                 if (-not (Test-Path -LiteralPath $tokenPath -PathType Leaf) -or
                     (Get-Content -LiteralPath $tokenPath -Raw -Encoding UTF8).Trim() -cne [string]$existing.gsiToken) { Stop-Cs2Discovery 'record-unreadable' }
                 if ([bool]$existing.hadExistingConfig) {
-                    $expectedBackup = Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.original"
+                    $expectedBackup = if ($existing.PSObject.Properties.Name -contains 'previousBackupPath' -and $existing.previousBackupPath) { Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.new.original" } else { Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.original" }
                     if ([string]$existing.backupPath -ine $expectedBackup -or
                         -not (Test-Path -LiteralPath $expectedBackup -PathType Leaf)) { Stop-Cs2Discovery 'record-unreadable' }
                 }
@@ -132,6 +138,9 @@ $cfgPath = Join-Path $cfgDirectory $MIZAR_GSI_CFG_NAME
 $legacyCfgPath = Join-Path $cfgDirectory $LEGACY_GSI_CFG_NAME
 New-Item -ItemType Directory -Force -Path $script:QualificationStateRoot | Out-Null
 $backupPath = Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.original"
+if ($previousBackupPath -and $backupPath -ieq $previousBackupPath) {
+    $backupPath = Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.new.original"
+}
 $hadExisting = Test-Path -LiteralPath $cfgPath -PathType Leaf
 $beforeFingerprint = $null
 if ($hadExisting) {
@@ -188,6 +197,7 @@ $state = [ordered]@{
     schemaVersion = 1
     cfgPath = $cfgPath
     backupPath = $(if ($hadExisting) { $backupPath } else { $null })
+    previousBackupPath = $previousBackupPath
     hadExistingConfig = $hadExisting
     gsiToken = $token
     cs2Version = $cs2Version
@@ -201,7 +211,8 @@ $pendingCfg = $cfgPath + '.mizar-install-' + [Guid]::NewGuid().ToString('N')
 try {
     Write-Utf8NoBom -Path $pendingCfg -Content $materialized
     Write-JsonFile -Path $pendingState -Value $state
-    [IO.File]::Move($pendingState, $script:InstallStatePath)
+    if ($migrating) { [IO.File]::Replace($pendingState, $script:InstallStatePath, [NullString]::Value) }
+    else { [IO.File]::Move($pendingState, $script:InstallStatePath) }
     if ($hadExisting) {
         if ((Get-FileHash -LiteralPath $cfgPath -Algorithm SHA256).Hash -ne $beforeFingerprint) {
             throw 'GSI 配置在安装期间发生变化，现有配置与备份保留'

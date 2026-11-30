@@ -327,9 +327,16 @@ test('Windows automatic installation follows the discovered migration target', a
   await mkdir(installDir, { recursive: true });
   const installation = await makeCs2Installation(join(dir, 'new'));
   const oldCfg = join(dir, 'old/game/csgo/cfg/gamestate_integration_mizar.cfg');
+  const oldBackup = join(installDir, 'gamestate_integration_mizar.cfg.original');
+  await writeFile(oldBackup, 'old original');
   await writeFile(
     join(installDir, 'install.json'),
-    JSON.stringify({ schemaVersion: 1, cfgPath: oldCfg, hadExistingConfig: false }),
+    JSON.stringify({
+      schemaVersion: 1,
+      cfgPath: oldCfg,
+      backupPath: oldBackup,
+      hadExistingConfig: true,
+    }),
   );
   const env = {
     ...WINDOWS_ENV,
@@ -380,6 +387,17 @@ test('Windows automatic installation follows the discovered migration target', a
     canonicalPath(JSON.parse(await readFile(join(installDir, 'install.json'), 'utf8')).cfgPath),
     canonicalPath(cfgPath),
   );
+  assert.equal(await readFile(oldBackup, 'utf8'), 'old original');
+  assert.equal(
+    canonicalPath(
+      JSON.parse(await readFile(join(installDir, 'install.json'), 'utf8')).previousBackupPath,
+    ),
+    canonicalPath(oldBackup),
+  );
+  await runRestoreGsi(stateRoot);
+  await assert.rejects(access(cfgPath));
+  assert.equal(await readFile(oldBackup, 'utf8'), 'old original');
+  await access(join(installDir, 'install.json'));
 });
 
 test('Windows Resolve-CfgDirectory prefers the running cs2.exe and heals a stale selection', async (t) => {

@@ -7,6 +7,7 @@ if ($Product) {
     $script:InstallStatePath = Join-Path $script:QualificationStateRoot 'install.json'
 }
 $restored = $true
+$state = $null
 if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
     $state = Read-InstallState
     Restore-GsiEndpointConflicts -CfgDirectory (Split-Path -Parent ([string]$state.cfgPath))
@@ -14,6 +15,10 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
 } elseif (Test-Path -LiteralPath (Join-Path $script:QualificationStateRoot 'conflicts.json') -PathType Leaf) {
     $journal = Read-JsonFile (Join-Path $script:QualificationStateRoot 'conflicts.json')
     Restore-GsiEndpointConflicts -CfgDirectory ([string]$journal.cfgDirectory)
+}
+if ($restored -and $null -ne $state -and $state.PSObject.Properties.Name -contains 'previousBackupPath' -and $state.previousBackupPath -and (Test-Path -LiteralPath $state.previousBackupPath -PathType Leaf)) {
+    $restored = $false
+    Write-Warning "旧目录的原始 GSI 备份仍保存在：$($state.previousBackupPath)"
 }
 if ($restored) {
     if (Test-Path -LiteralPath $script:QualificationStateRoot) {
