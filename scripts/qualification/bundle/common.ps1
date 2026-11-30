@@ -189,6 +189,16 @@ function Restore-GsiEndpointConflicts {
             [System.IO.File]::Copy([string]$entry.backupPath, [string]$entry.originalPath, $false)
         }
     }
+    $journalPath = Join-Path $script:QualificationStateRoot 'conflicts.json'
+    if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
+        $null = @(Read-GsiConflictJournal -CfgDirectory $CfgDirectory)
+        foreach ($entry in $entries) {
+            if (-not (Test-Path -LiteralPath $entry.originalPath -PathType Leaf)) { throw 'GSI 冲突配置尚未恢复，已保留备份与记录' }
+        }
+        Remove-Item -LiteralPath $journalPath -Force
+        $backupDirectory = Join-Path $script:QualificationStateRoot 'conflict-backups'
+        if (Test-Path -LiteralPath $backupDirectory) { Remove-Item -LiteralPath $backupDirectory -Recurse -Force }
+    }
 }
 
 function Invoke-QualificationApi {

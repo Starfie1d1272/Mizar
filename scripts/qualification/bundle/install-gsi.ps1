@@ -9,7 +9,6 @@ if ($Product) {
 }
 $LEGACY_GSI_CFG_NAME = 'gamestate_integration_rivalhub_broadcast.cfg'
 $MIZAR_GSI_CFG_NAME = 'gamestate_integration_mizar.cfg'
-$previousBackupPath = $null
 $migrating = $false
 $safeDirectory = Resolve-CfgDirectory -ExplicitRoot $Cs2Root
 $safePath = Join-Path $safeDirectory $MIZAR_GSI_CFG_NAME
@@ -41,6 +40,7 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
     } else {
         if ($existingCfgName -ine $MIZAR_GSI_CFG_NAME) { Stop-Cs2Discovery 'record-unreadable' }
         if ($existingCfgPath -ine $safePath) {
+            Restore-GsiEndpointConflicts -CfgDirectory (Split-Path -Parent $existingCfgPath)
             if (Test-Path -LiteralPath $existingCfgPath) {
                 if (-not (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) -or
                     (Get-Sha256Fingerprint -Path $existingCfgPath) -ine [string]$existing.cfgFingerprint) {
@@ -52,16 +52,15 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
                     if (-not $Cs2Root -and $selectedPath -ine $safePath) { Stop-Cs2Discovery 'gsi-previous-file-changed' }
                     Write-Warning '旧目录 GSI 配置已被外部修改，已保留该文件。'
                 } else {
-                    Restore-GsiEndpointConflicts -CfgDirectory (Split-Path -Parent $existingCfgPath)
                     if (-not (Restore-InstalledGsiConfig -State $existing)) { throw '无法安全恢复旧目录 GSI 配置。' }
                 }
             }
-            if ($existing.PSObject.Properties.Name -contains 'previousBackupPath' -and $existing.previousBackupPath) {
-                $previousBackupPath = [string]$existing.previousBackupPath
-            }
             if ([bool]$existing.hadExistingConfig -and $existing.backupPath -and (Test-Path -LiteralPath $existing.backupPath -PathType Leaf)) {
-                if ($previousBackupPath) { throw '存在多个待处理的原始 GSI 备份，请先保存并处理旧备份。' }
-                $previousBackupPath = [string]$existing.backupPath
+                $preservedDirectory = Join-Path $script:StateRoot 'data\gsi-preserved-originals'
+                New-Item -ItemType Directory -Force -Path $preservedDirectory | Out-Null
+                $preservedPath = Join-Path $preservedDirectory (([Guid]::NewGuid().ToString('N')) + '-' + $MIZAR_GSI_CFG_NAME + '.original')
+                [IO.File]::Move([string]$existing.backupPath, $preservedPath)
+                Write-Output "旧目录的原始 GSI 备份已保留：$preservedPath"
             }
             $migrating = $true
             Write-Output '已核对旧 CS2 目录的安装记录，继续安装到新目录。'
@@ -78,7 +77,7 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
                 if (-not (Test-Path -LiteralPath $tokenPath -PathType Leaf) -or
                     (Get-Content -LiteralPath $tokenPath -Raw -Encoding UTF8).Trim() -cne [string]$existing.gsiToken) { Stop-Cs2Discovery 'record-unreadable' }
                 if ([bool]$existing.hadExistingConfig) {
-                    $expectedBackup = if ($existing.PSObject.Properties.Name -contains 'previousBackupPath' -and $existing.previousBackupPath) { Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.new.original" } else { Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.original" }
+                    $expectedBackup = Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.original"
                     if ([string]$existing.backupPath -ine $expectedBackup -or
                         -not (Test-Path -LiteralPath $expectedBackup -PathType Leaf)) { Stop-Cs2Discovery 'record-unreadable' }
                 }
@@ -138,9 +137,6 @@ $cfgPath = Join-Path $cfgDirectory $MIZAR_GSI_CFG_NAME
 $legacyCfgPath = Join-Path $cfgDirectory $LEGACY_GSI_CFG_NAME
 New-Item -ItemType Directory -Force -Path $script:QualificationStateRoot | Out-Null
 $backupPath = Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.original"
-if ($previousBackupPath -and $backupPath -ieq $previousBackupPath) {
-    $backupPath = Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.new.original"
-}
 $hadExisting = Test-Path -LiteralPath $cfgPath -PathType Leaf
 $beforeFingerprint = $null
 if ($hadExisting) {
@@ -197,7 +193,6 @@ $state = [ordered]@{
     schemaVersion = 1
     cfgPath = $cfgPath
     backupPath = $(if ($hadExisting) { $backupPath } else { $null })
-    previousBackupPath = $previousBackupPath
     hadExistingConfig = $hadExisting
     gsiToken = $token
     cs2Version = $cs2Version
