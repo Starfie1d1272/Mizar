@@ -104,7 +104,17 @@ export function registerSupportRuntime(
       observer: options.workspaceObserver?.view() ?? null,
       gsiConfigured: options.gsiConfigured,
       performance: performanceContext?.snapshot() ?? null,
-      projection: options.projection(),
+      projection: (() => {
+        const { operator, program, identity } = options.projection();
+        return {
+          map: operator.runtime.mapName,
+          matchContext: operator.matchContext.freshness,
+          identity: identity.state,
+          binding: program.series?.bindingState ?? null,
+          series: operator.seriesProgress ?? null,
+          telemetry: operator.runtime.telemetryFreshness,
+        };
+      })(),
       productStatus: options.productStatus(),
     }),
   });
