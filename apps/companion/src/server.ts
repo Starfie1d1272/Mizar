@@ -16,7 +16,9 @@ import { RivalHubConnection } from './match-context/rivalhub-connection.js';
 import { createProgramRuntime } from './runtime/program-runtime.js';
 import { JsonSeriesProgressCheckpointStore } from './series-progress/checkpoint-store.js';
 import {
+  cleanupLegacyAutoCaptures,
   createCaptureRecorder,
+  createOffRecorder,
   createDisabledRecorder,
   type CaptureRecorder,
   type RecorderDiagnostic,
@@ -39,6 +41,8 @@ const seriesProgressCheckpointPath =
   process.env.SERIES_PROGRESS_CHECKPOINT_PATH ?? join(captureDir, '..', 'series-progress.json');
 const mizarCommit = process.env.MIZAR_COMMIT ?? 'unknown';
 const qualificationMode = /^(?:1|true)$/i.test(process.env.QUALIFICATION_MODE ?? '');
+const captureEnabled =
+  qualificationMode || /^(?:1|true)$/i.test(process.env.MIZAR_ENABLE_CAPTURE ?? '');
 const qualificationProfile: QualificationProfile =
   process.env.QUALIFICATION_PROFILE === 'release'
     ? 'release'
@@ -136,11 +140,25 @@ if (gsiToken === undefined || gsiToken.trim().length === 0) {
       onDiagnostic: logRecorderDiagnostic,
     });
 
-  try {
-    recorder = await createRecorder();
-  } catch (error: unknown) {
-    recorder = createDisabledRecorder('recorder_start_failed');
-    console.error(`Companion 采集记录不可用：${String(error)}`);
+  if (captureEnabled) {
+    try {
+      recorder = await createRecorder();
+    } catch (error: unknown) {
+      recorder = createDisabledRecorder('recorder_start_failed');
+      console.error(`Companion 采集记录不可用：${String(error)}`);
+    }
+  } else {
+    recorder = createOffRecorder();
+    void cleanupLegacyAutoCaptures(captureDir)
+      .then((result) => {
+        if (result.removed || result.failed)
+          console.info(JSON.stringify({ event: 'legacy_capture_cleanup', ...result }));
+      })
+      .catch((error: unknown) =>
+        console.warn(
+          JSON.stringify({ event: 'legacy_capture_cleanup', error: diagnosticValue(error) }),
+        ),
+      );
   }
 
   const seriesProgressCheckpointStore = new JsonSeriesProgressCheckpointStore({

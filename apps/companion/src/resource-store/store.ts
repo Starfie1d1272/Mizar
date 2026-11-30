@@ -201,6 +201,48 @@ export class ResourceStore {
     return { id, descriptor: await this.verify(packId, directory, record, signal, purpose) };
   }
 
+  private async pruneVersions(packId: string): Promise<void> {
+    if (this.readers > 0) return;
+    const entry = this.entry(packId);
+    const keep = new Set(
+      [entry.active?.id, entry.prepared?.id, entry.previous?.id].filter((id): id is string =>
+        Boolean(id),
+      ),
+    );
+    const versionsDir = join(this.directory(packId), 'versions');
+    const prune = async () => {
+      for (const version of await readdir(versionsDir, { withFileTypes: true })) {
+        const id = version.name;
+        if (!version.isDirectory() || !versionId.test(id) || keep.has(id)) continue;
+        try {
+          if (this.options.references) {
+            let candidate: CachedPack | undefined;
+            try {
+              candidate = await this.cachedIdentity(packId, id, idleSignal());
+            } catch {
+              /* Invalid orphan. */
+            }
+            if (
+              candidate?.descriptor.manifestSha256 &&
+              (await this.options.references.isReferenced({
+                id: packId,
+                version: candidate.descriptor.packVersion,
+                digest: candidate.descriptor.manifestSha256,
+              }))
+            )
+              continue;
+          }
+          if (this.readers > 0) return;
+          await rm(join(versionsDir, id), { recursive: true, force: true });
+        } catch (error) {
+          this.options.diagnostic?.(packId, error);
+        }
+      }
+    };
+    if (this.options.references) await this.options.references.run(prune);
+    else await prune();
+  }
+
   private async restore(packId: string): Promise<void> {
     const directory = this.directory(packId);
     await ensureDirectory(join(directory, 'versions'));
@@ -219,7 +261,10 @@ export class ResourceStore {
     try {
       pointer = await readJson(directory, 'pointer.json');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        await this.pruneVersions(packId);
+        return;
+      }
       this.failed(entry, error);
       return;
     }
@@ -272,6 +317,7 @@ export class ResourceStore {
         { active: entry.active!.id, prepared: entry.prepared?.id ?? null, previous: null },
         entry.status.failure,
       );
+    if (entry.status.failure === null) await this.pruneVersions(packId);
   }
 
   private refreshVersions(entry: Entry): void {
@@ -642,6 +688,7 @@ export class ResourceStore {
       committed = true;
     });
     if (accepted !== committed) throw new ResourceStoreError('resource_activation_invalid');
+    if (committed) await this.pruneVersions(packId);
     return committed;
   }
 

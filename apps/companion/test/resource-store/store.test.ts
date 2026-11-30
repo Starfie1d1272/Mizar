@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -59,6 +59,22 @@ const prepare =
   };
 
 describe('Resource Store', () => {
+  it('prunes unreferenced old versions after activation and restart', async () => {
+    const { root, store, options } = await setup();
+    const versions = join(root, hash(packId), 'versions');
+    await store.installVerified(packId, prepare());
+    const [first] = await readdir(versions);
+    await store.installVerified(packId, prepare('v2', 'abcdefghij'), { packVersion: '2' });
+    await store.installVerified(packId, prepare(), { force: true, packVersion: '1' });
+    expect(await readdir(versions)).not.toContain(first);
+    const orphan = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    await mkdir(join(versions, orphan));
+    await store.close();
+    const restored = await ResourceStore.open(options);
+    stores.push(restored);
+    expect(await readdir(versions)).not.toContain(orphan);
+    expect((await readdir(versions)).length).toBe(2);
+  });
   it('checks references from the authenticated receipt even when cached content is damaged', async () => {
     let referenced = true;
     const { store } = await setup({

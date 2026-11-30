@@ -608,7 +608,7 @@ export class AudioMigration {
           throw new Error('audio_migration_external_change');
       await check();
       stop();
-      if (!retain) await rename(this.path, `${this.path}.recovered-${randomUUID()}.json`);
+      if (!retain) await rm(this.path, { force: true });
     } finally {
       stop();
       this.running = false;
@@ -799,7 +799,7 @@ export class AudioMigration {
         throw new Error('audio_migration_external_change');
       unsubscribe();
       // Mode journals remain until the coordinator commits the mode.
-      if (!modeId) await rename(this.path, `${this.path}.completed-${randomUUID()}.json`);
+      if (!modeId) await rm(this.path, { force: true });
       created = false;
     } catch (error) {
       await flush();

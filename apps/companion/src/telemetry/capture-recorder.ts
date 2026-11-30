@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFile, mkdir } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 
@@ -29,7 +29,8 @@ export const RECORDER_MAX_PENDING_FRAMES = 128;
 export const RECORDER_MAX_PENDING_BYTES = 2 * 1024 * 1024;
 export const RECORDER_SHUTDOWN_DRAIN_TIMEOUT_MS = 10_000;
 
-export type RecorderState = 'recording' | 'degraded' | 'failed' | 'finalizing' | 'closed';
+export type RecorderState =
+  'recording' | 'disabled' | 'degraded' | 'failed' | 'finalizing' | 'closed';
 
 export type RecorderErrorCode =
   | 'recorder_not_configured'
@@ -622,4 +623,72 @@ export function createDisabledRecorder(
   lastErrorCode: RecorderErrorCode = 'recorder_start_failed',
 ): CaptureRecorder {
   return new DisabledCaptureRecorder(lastErrorCode);
+}
+
+class OffCaptureRecorder implements CaptureRecorder {
+  readonly captureId = 'disabled';
+  private closed = false;
+
+  tryRecord(): boolean {
+    return false;
+  }
+  getHealth(): RecorderHealth {
+    return {
+      state: this.closed ? 'closed' : 'disabled',
+      pendingFrames: 0,
+      pendingBytes: 0,
+      maxPendingFrames: RECORDER_MAX_PENDING_FRAMES,
+      maxPendingBytes: RECORDER_MAX_PENDING_BYTES,
+      frameCount: 0,
+      droppedFrames: 0,
+      incomplete: false,
+    };
+  }
+  async finalize(): Promise<void> {
+    this.closed = true;
+  }
+}
+
+export function createOffRecorder(): CaptureRecorder {
+  return new OffCaptureRecorder();
+}
+
+export async function cleanupLegacyAutoCaptures(
+  captureDir: string,
+): Promise<{ removed: number; failed: number }> {
+  let entries;
+  try {
+    entries = await readdir(captureDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { removed: 0, failed: 0 };
+    throw error;
+  }
+  let removed = 0;
+  let failed = 0;
+  for (const name of entries) {
+    if (!/^\d{14,17}-[a-f0-9]{8}(?:\.partial)?$/.test(name)) continue;
+    const path = join(captureDir, name);
+    try {
+      if (!(await lstat(path)).isDirectory()) continue;
+      const files = await readdir(path);
+      if (!files.includes('frames.jsonl')) continue;
+      if (name.endsWith('.partial')) {
+        if (
+          files.some(
+            (file) => !['frames.jsonl', 'objective-events.jsonl', 'manifest.json'].includes(file),
+          )
+        )
+          continue;
+      } else if (files.includes('manifest.json')) {
+        const manifest = JSON.parse(await readFile(join(path, 'manifest.json'), 'utf8'));
+        if (manifest?.scenario !== 'production-gsi-session' || manifest?.provenance !== undefined)
+          continue;
+      }
+      await rm(path, { recursive: true, force: true });
+      removed++;
+    } catch {
+      failed++;
+    }
+  }
+  return { removed, failed };
 }

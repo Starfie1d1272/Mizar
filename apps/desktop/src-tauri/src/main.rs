@@ -1313,6 +1313,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    crate::cs2_console::cleanup_legacy_history(&log);
     log.install_panic_hook();
     log.event("bundle_root_resolved", "success", None);
     log.event("mutex_acquired", "success", None);
