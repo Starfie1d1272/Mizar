@@ -423,6 +423,9 @@ impl DesktopLog {
         }
         let mut log = self.inner.lock().map_err(|_| "诊断写入暂不可用。")?;
         Self::append(&mut log, true, &bytes, true).map_err(|e| e.to_string())?;
+        if let Some((_, writer, _)) = &mut log.desktop {
+            writer.flush().map_err(|e| e.to_string())?;
+        }
         Ok(json!({"eventIds":ids}))
     }
     pub fn with_task<T>(

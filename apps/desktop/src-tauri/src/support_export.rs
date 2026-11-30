@@ -11,7 +11,7 @@ pub(crate) fn save_cli_logs(
     #[cfg(windows)]
     use std::os::windows::process::CommandExt;
 
-    let target = log_destination(&local_logs_root(state_root)?, destination)?;
+    let target = log_destination(&local_logs_root(state_root)?, destination, false)?;
     let node = root.join("resources/runtime/node.exe");
     let script = root.join("resources/app/dist/support/export-logs-cli.js");
     if !node.is_file() || !script.is_file() {
@@ -42,7 +42,7 @@ pub(crate) fn save_cli_logs(
 
 pub(crate) fn save_local_logs(state_root: &Path, destination: &Path) -> Result<(), String> {
     let source = local_logs_root(state_root)?;
-    let target = log_destination(&source, destination)?;
+    let target = log_destination(&source, destination, false)?;
     let output = crate::powershell::background()
         .env(
             "MIZAR_EXPORT_LOG_SOURCE",
@@ -70,7 +70,11 @@ fn local_logs_root(state_root: &Path) -> Result<std::path::PathBuf, String> {
         .map_err(|error| format!("无法读取本机日志目录：{error}"))
 }
 
-fn log_destination(source: &Path, destination: &Path) -> Result<std::path::PathBuf, String> {
+fn log_destination(
+    source: &Path,
+    destination: &Path,
+    allow_existing: bool,
+) -> Result<std::path::PathBuf, String> {
     let destination = std::path::absolute(destination).map_err(|error| error.to_string())?;
     let parent = destination
         .parent()
@@ -82,7 +86,16 @@ fn log_destination(source: &Path, destination: &Path) -> Result<std::path::PathB
     }
     let target = parent.join(destination.file_name().ok_or("日志包文件名无效。")?);
     if target.exists() {
-        return Err("保存位置已有同名文件，请选择新的文件名。".into());
+        if !allow_existing {
+            return Err("保存位置已有同名文件，请选择新的文件名。".into());
+        }
+        if target
+            .canonicalize()
+            .map_err(|error| error.to_string())?
+            .starts_with(source)
+        {
+            return Err("请选择日志目录以外的保存位置。".into());
+        }
     }
     Ok(target)
 }
@@ -135,7 +148,10 @@ impl PreparedExport {
         &self.filename
     }
     pub fn save(self, destination: &Path) -> Result<(), String> {
-        let destination = log_destination(&self.logs, destination)?;
+        let destination = log_destination(&self.logs, destination, true)?;
+        if destination.canonicalize().ok() == self.source.canonicalize().ok() {
+            return Err("请选择诊断缓存目录以外的保存位置。".into());
+        }
         fs::copy(self.source, destination).map_err(|error| format!("诊断包保存失败：{error}"))?;
         Ok(())
     }
