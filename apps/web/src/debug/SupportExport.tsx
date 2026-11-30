@@ -3,6 +3,7 @@ import { Button, Checkbox, Field, Panel, StatusBanner } from '../ui';
 import { desktopInvoke } from '../workspace/client';
 import { flushControlEvidence, flushControlSnapshots } from './control-journal';
 import { flushPerformanceJournal } from './performance-journal';
+import './support-export.css';
 
 export function SupportExport() {
   const descriptionId = useId();
@@ -112,7 +113,7 @@ export function SupportExport() {
         <p>最近六小时的脱敏日志、OBS 日志、运行状态、性能窗口和存储占用摘要。</p>
       </details>
       <p>反馈资料仅用于问题排查，云端原始资料将在约 14 天后自动清理。</p>
-      <div className="preparation-actions">
+      <div className="support-export-actions">
         <Button disabled={busy} onClick={() => void save()}>
           保存诊断包
         </Button>
