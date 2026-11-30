@@ -2,11 +2,7 @@
 . (Join-Path $PSScriptRoot 'common.ps1')
 trap { Write-Cs2OperationFailure -Failure $_ -Stage 'install'; exit 1 }
 . (Join-Path $PSScriptRoot 'gsi-discovery.ps1')
-if (-not $Product -and @(Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue).Count -gt 0) { throw '请先停止本地制播服务，再安装或验证 GSI 配置' }
-if ($Product) {
-    $script:QualificationStateRoot = Join-Path $script:StateRoot 'data\gsi-install'
-    $script:InstallStatePath = Join-Path $script:QualificationStateRoot 'install.json'
-}
+
 $LEGACY_GSI_CFG_NAME = 'gamestate_integration_rivalhub_broadcast.cfg'
 $MIZAR_GSI_CFG_NAME = 'gamestate_integration_mizar.cfg'
 $migrating = $false
@@ -14,7 +10,6 @@ $safeDirectory = Resolve-CfgDirectory -ExplicitRoot $Cs2Root
 $safePath = Join-Path $safeDirectory $MIZAR_GSI_CFG_NAME
 # Automatic preparation repairs only Mizar's canonical sender and leaves other senders alone.
 if ($Automatic) {
-    if (-not $Product) { throw 'Automatic configuration requires product mode' }
     if (@(Get-GsiEndpointConflicts -CfgDirectory $safeDirectory -CanonicalCfgPath $safePath).Count -gt 0) { Stop-Cs2Discovery 'endpoint-conflict' }
     if (Test-Path -LiteralPath (Join-Path $safeDirectory $LEGACY_GSI_CFG_NAME)) { Stop-Cs2Discovery 'gsi-file-changed' }
     if (Test-Path -LiteralPath $safePath) {
@@ -35,7 +30,7 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
         if (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) {
             Remove-Item -LiteralPath $existingCfgPath -Force
         }
-        Remove-Item -LiteralPath $script:QualificationStateRoot -Recurse -Force
+        Remove-Item -LiteralPath $script:GsiInstallStateRoot -Recurse -Force
         Write-Output '已清理预发布 RivalHub Broadcast GSI 安装记录，继续安装 Mizar。'
     } else {
         if ($existingCfgName -ine $MIZAR_GSI_CFG_NAME) { Stop-Cs2Discovery 'record-unreadable' }
@@ -67,7 +62,6 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
         } else {
             if (-not (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) -or
                 (Get-FileHash -LiteralPath $existingCfgPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne [string]$existing.cfgFingerprint) {
-                if (-not $Product -or $existingCfgName -ine $MIZAR_GSI_CFG_NAME) { Stop-Cs2Discovery 'gsi-file-changed' }
                 # Repair owns only the recorded Mizar sender. Keep the original
                 # restore contract and token; never compose destructive restore + install.
                 if ($safePath -ine $existingCfgPath -or $existing.schemaVersion -ne 1 -or
@@ -77,7 +71,7 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
                 if (-not (Test-Path -LiteralPath $tokenPath -PathType Leaf) -or
                     (Get-Content -LiteralPath $tokenPath -Raw -Encoding UTF8).Trim() -cne [string]$existing.gsiToken) { Stop-Cs2Discovery 'record-unreadable' }
                 if ([bool]$existing.hadExistingConfig) {
-                    $expectedBackup = Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.original"
+                    $expectedBackup = Join-Path $script:GsiInstallStateRoot "$MIZAR_GSI_CFG_NAME.original"
                     if ([string]$existing.backupPath -ine $expectedBackup -or
                         -not (Test-Path -LiteralPath $expectedBackup -PathType Leaf)) { Stop-Cs2Discovery 'record-unreadable' }
                 }
@@ -122,7 +116,7 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
                 if (Test-Path -LiteralPath $legacyCfgPath -PathType Leaf) {
                     Remove-Item -LiteralPath $legacyCfgPath -Force
                 }
-                if ($Product -and -not $Automatic) { Suspend-GsiEndpointConflicts -CfgDirectory $existingCfgDirectory -CanonicalCfgPath $existingCfgPath }
+                if (-not $Automatic) { Suspend-GsiEndpointConflicts -CfgDirectory $existingCfgDirectory -CanonicalCfgPath $existingCfgPath }
                 Write-Output 'Mizar GSI 配置已安装且一致。'
                 Clear-Cs2OperationError
                 exit 0
@@ -135,8 +129,8 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
 $cfgDirectory = $safeDirectory
 $cfgPath = Join-Path $cfgDirectory $MIZAR_GSI_CFG_NAME
 $legacyCfgPath = Join-Path $cfgDirectory $LEGACY_GSI_CFG_NAME
-New-Item -ItemType Directory -Force -Path $script:QualificationStateRoot | Out-Null
-$backupPath = Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.original"
+New-Item -ItemType Directory -Force -Path $script:GsiInstallStateRoot | Out-Null
+$backupPath = Join-Path $script:GsiInstallStateRoot "$MIZAR_GSI_CFG_NAME.original"
 $hadExisting = Test-Path -LiteralPath $cfgPath -PathType Leaf
 $beforeFingerprint = $null
 if ($hadExisting) {
@@ -154,22 +148,19 @@ if (Test-Path -LiteralPath $legacyCfgPath -PathType Leaf) {
     Remove-Item -LiteralPath $legacyCfgPath -Force
 }
 if (Test-Path -LiteralPath $legacyCfgPath) { throw '旧 GSI 配置仍然存在' }
-if ($Product -and -not $Automatic) { Suspend-GsiEndpointConflicts -CfgDirectory $cfgDirectory -CanonicalCfgPath $cfgPath }
+if (-not $Automatic) { Suspend-GsiEndpointConflicts -CfgDirectory $cfgDirectory -CanonicalCfgPath $cfgPath }
 else { Write-GsiEndpointConflictWarning -CfgDirectory $cfgDirectory -CanonicalCfgPath $cfgPath | Out-Null }
 
-$token = New-QualificationToken
-if ($Product) {
-    $tokenPath = Join-Path $script:StateRoot 'data\gsi-token.txt'
-    if (Test-Path -LiteralPath $tokenPath -PathType Leaf) {
-        $token = (Get-Content -LiteralPath $tokenPath -Raw -Encoding UTF8).Trim()
-        if ($token -notmatch '^[a-f0-9]{64}$') { throw '本地 GSI 令牌文件无效' }
-    } else {
-        $bytes = [byte[]]::new(32)
-        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
-        $token = [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
-        Write-Utf8NoBom -Path $tokenPath -Content $token
-    }
+$tokenPath = Join-Path $script:StateRoot 'data\gsi-token.txt'
+if (Test-Path -LiteralPath $tokenPath -PathType Leaf) {
+    $token = (Get-Content -LiteralPath $tokenPath -Raw -Encoding UTF8).Trim()
+    if ($token -notmatch '^[a-f0-9]{64}$') { throw '本地 GSI 令牌文件无效' }
+} else {
+    $bytes = [byte[]]::new(32)
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    $token = [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
+    Write-Utf8NoBom -Path $tokenPath -Content $token
 }
 $templatePath = Join-Path $script:BundleRoot 'config\gamestate_integration_mizar.cfg.template'
 $template = Get-Content -LiteralPath $templatePath -Raw -Encoding UTF8
@@ -222,6 +213,6 @@ try {
 Write-Output "GSI 配置已安装：$cfgPath"
 Write-Output "配置指纹（SHA-256）：$fingerprint"
 Write-Output 'GSI 令牌仅保存在本地运行数据目录。'
-if ($Product) { Write-Output '下一步：双击 Mizar.exe。' } else { Write-Output '下一步：执行 start.ps1。' }
+Write-Output '下一步：双击 Mizar.exe。'
 
 Clear-Cs2OperationError

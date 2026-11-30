@@ -1,3 +1,4 @@
+import { isDesktopHost } from '../workspace/desktop-transport';
 import { useState } from 'react';
 import { Button, Dialog, Field, Select, StatusBanner } from '../ui';
 import { command } from './client';
@@ -205,7 +206,7 @@ export function LocalMatchControls({
         <p>正在使用的比赛需先结束制作。游戏退出确认后，可解除当前选择并回收，包括最后一场比赛。</p>
         {view?.canConfirmLocalExit &&
         view.activeLocalMatchId === view.inUseMatchId &&
-        window.__TAURI_INTERNALS__ ? (
+        isDesktopHost() ? (
           <Button
             loading={busy}
             disabled={status !== 'ready'}

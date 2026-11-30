@@ -131,12 +131,10 @@ export function registerResourceRuntime(
 export function registerCompanionStaticWeb(
   app: FastifyInstance,
   webRoot: string | undefined,
-  qualificationMode: boolean,
   readResources: () => ResourceStore | undefined,
 ): void {
   registerStaticHost(app, {
     ...(webRoot === undefined ? {} : { webRoot }),
-    qualificationMode,
     readResource: async (path, range, signal) => {
       const resources = readResources();
       if (!resources || !isOfficialWebResource(path) || !resources.getStatus(PACK_ID).activeVersion)

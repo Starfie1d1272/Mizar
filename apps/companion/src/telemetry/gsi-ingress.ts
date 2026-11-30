@@ -12,7 +12,7 @@ import {
   type TelemetryReceiveContext,
 } from '@mizar/telemetry-gsi';
 
-import { resolveCaptureRecorder, type CaptureRecorderSource } from './capture-recorder.js';
+import type { CaptureRecorder } from './capture-recorder.js';
 
 export const GSI_BODY_LIMIT_BYTES = 64 * 1024;
 export const GSI_REQUEST_TIMEOUT_MS = 5_000;
@@ -41,8 +41,6 @@ export interface AcceptedRawInput {
 }
 /** Synchronous local handoff only; the callback must not perform I/O or return a Promise. */
 export type AcceptedRawSink = (input: AcceptedRawInput) => void;
-/** Deterministic receive-sequence seam for integration fault injection; omit in production. */
-export type GsiSequenceSource = () => number;
 
 export type CompanionRuntimeDiagnosticCode =
   | 'adapter_unexpected_failure'
@@ -56,8 +54,7 @@ export interface GsiIngressOptions {
   readonly canAccept?: () => boolean;
   readonly canRecord?: () => boolean;
   readonly classifySource?: (sourceId: string | undefined) => 'managed' | 'external' | 'drop';
-  readonly recorder: CaptureRecorderSource;
-  readonly sequenceSource?: GsiSequenceSource;
+  readonly recorder: CaptureRecorder;
   readonly onAcceptedRaw?: AcceptedRawSink;
   readonly onObservation?: ObservationSink;
   readonly onGsiDiagnostics?: GsiDiagnosticsSink;
@@ -109,7 +106,6 @@ export function registerGsiIngress(app: FastifyInstance, options: GsiIngressOpti
 
   const clock = options.clock ?? defaultClock;
   let sequence = 0;
-  const nextSequence = options.sequenceSource ?? (() => sequence++);
 
   app.post(
     '/gsi',
@@ -151,7 +147,7 @@ export function registerGsiIngress(app: FastifyInstance, options: GsiIngressOpti
       }
 
       const receive = clock.now();
-      const acceptedSequence = nextSequence();
+      const acceptedSequence = sequence++;
       const payload = sanitizeGsiPayload(root);
       const receiveContext: TelemetryReceiveContext = {
         sequence: acceptedSequence,
@@ -161,7 +157,7 @@ export function registerGsiIngress(app: FastifyInstance, options: GsiIngressOpti
 
       try {
         if (options.canRecord?.() !== false)
-          resolveCaptureRecorder(options.recorder).tryRecord({
+          options.recorder.tryRecord({
             sequence: acceptedSequence,
             receivedAt: receive.receivedAt,
             receivedMonotonicMs: receive.receivedMonotonicMs,

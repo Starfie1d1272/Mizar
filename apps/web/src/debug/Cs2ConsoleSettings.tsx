@@ -1,3 +1,4 @@
+import { isDesktopHost } from '../workspace/desktop-transport';
 import type { DesktopResult } from '@mizar/protocol/desktop-ipc';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Panel, StatusBanner } from '../ui';
@@ -6,7 +7,7 @@ import { ControlTask } from './control-task';
 
 type ConsoleStatus = DesktopResult<'cs2_console_status'>;
 export function Cs2ConsoleSettings() {
-  const desktop = Boolean(window.__TAURI_INTERNALS__);
+  const desktop = isDesktopHost();
   const [status, setStatus] = useState<ConsoleStatus | null>(null);
   const [draft, setDraft] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);

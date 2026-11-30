@@ -31,9 +31,8 @@ if ($env:MIZAR_STATE_ROOT) {
 $resourcePath = [System.IO.Path]::GetFullPath($script:BundleRoot).TrimEnd('\')
 $statePath = [System.IO.Path]::GetFullPath($script:StateRoot).TrimEnd('\')
 if ($statePath -eq $resourcePath -or $statePath.StartsWith($resourcePath + '\', [System.StringComparison]::OrdinalIgnoreCase)) { throw '运行数据目录不能位于程序资源目录内' }
-$script:QualificationStateRoot = Join-Path $script:StateRoot 'qualification'
-$script:InstallStatePath = Join-Path $script:QualificationStateRoot 'install.json'
-$script:RunStatePath = Join-Path $script:QualificationStateRoot 'run.json'
+$script:GsiInstallStateRoot = Join-Path $script:StateRoot 'data\gsi-install'
+$script:InstallStatePath = Join-Path $script:GsiInstallStateRoot 'install.json'
 
 
 function Clear-Cs2OperationError {
@@ -77,19 +76,8 @@ function Write-JsonFile {
     Write-Utf8NoBom -Path $Path -Content (($Value | ConvertTo-Json -Depth 20) + [Environment]::NewLine)
 }
 
-function New-QualificationToken {
-    $bytes = [byte[]]::new(32)
-    $generator = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-    try { $generator.GetBytes($bytes) } finally { $generator.Dispose() }
-    return [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
-}
-
 function Read-InstallState {
     return Read-JsonFile -Path $script:InstallStatePath
-}
-
-function Read-RunState {
-    return Read-JsonFile -Path $script:RunStatePath
 }
 
 function Get-GsiEndpointConflicts {
@@ -131,7 +119,7 @@ function Write-GsiEndpointConflictWarning {
 # any sender, so retry/restore can recover even if the process stops halfway.
 function Read-GsiConflictJournal {
     param([string]$CfgDirectory)
-    $journalPath = Join-Path $script:QualificationStateRoot 'conflicts.json'
+    $journalPath = Join-Path $script:GsiInstallStateRoot 'conflicts.json'
     if (-not (Test-Path -LiteralPath $journalPath -PathType Leaf)) { return @() }
     $journal = Read-JsonFile $journalPath
     if ([System.IO.Path]::GetFullPath([string]$journal.cfgDirectory) -ine [System.IO.Path]::GetFullPath($CfgDirectory)) { throw 'GSI 备份属于另一份安装，请先恢复原配置' }
@@ -142,7 +130,7 @@ function Read-GsiConflictJournal {
         if ((Split-Path -Parent $original) -ine [System.IO.Path]::GetFullPath($CfgDirectory) -or
             (Split-Path -Leaf $original) -notlike 'gamestate_integration_*.cfg' -or
             (Split-Path -Leaf $original) -ieq 'gamestate_integration_mizar.cfg' -or
-            (Split-Path -Parent $backup) -ine [System.IO.Path]::GetFullPath((Join-Path $script:QualificationStateRoot 'conflict-backups')) -or
+            (Split-Path -Parent $backup) -ine [System.IO.Path]::GetFullPath((Join-Path $script:GsiInstallStateRoot 'conflict-backups')) -or
             [string]$entry.fingerprint -notmatch '^[a-fA-F0-9]{64}$' -or
             -not (Test-Path -LiteralPath $backup -PathType Leaf) -or
             (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash -ine [string]$entry.fingerprint) { throw 'GSI 冲突备份无法验证，已保留文件与记录' }
@@ -159,13 +147,13 @@ function Suspend-GsiEndpointConflicts {
     $conflicts = @(Get-GsiEndpointConflicts -CfgDirectory $CfgDirectory -CanonicalCfgPath $CanonicalCfgPath)
     foreach ($path in $conflicts) {
         if (@($entries | Where-Object { $_.originalPath -ieq $path }).Count -gt 0) { continue }
-        $backupPath = Join-Path (Join-Path $script:QualificationStateRoot 'conflict-backups') ([Guid]::NewGuid().ToString('N') + '.original')
+        $backupPath = Join-Path (Join-Path $script:GsiInstallStateRoot 'conflict-backups') ([Guid]::NewGuid().ToString('N') + '.original')
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $backupPath) | Out-Null
         Copy-Item -LiteralPath $path -Destination $backupPath
         $fingerprint = (Get-FileHash -LiteralPath $backupPath -Algorithm SHA256).Hash
         if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $fingerprint) { throw '配置在备份期间发生变化，请重试' }
         $entries += [pscustomobject]@{ originalPath = $path; backupPath = $backupPath; fingerprint = $fingerprint }
-        $journalPath = Join-Path $script:QualificationStateRoot 'conflicts.json'
+        $journalPath = Join-Path $script:GsiInstallStateRoot 'conflicts.json'
         $pendingPath = $journalPath + '.pending'
         Write-JsonFile -Path $pendingPath -Value @{ cfgDirectory = $CfgDirectory; entries = $entries }
         if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
@@ -198,7 +186,7 @@ function Restore-GsiEndpointConflicts {
             [System.IO.File]::Copy([string]$entry.backupPath, [string]$entry.originalPath, $false)
         }
     }
-    $journalPath = Join-Path $script:QualificationStateRoot 'conflicts.json'
+    $journalPath = Join-Path $script:GsiInstallStateRoot 'conflicts.json'
     if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
         $null = @(Read-GsiConflictJournal -CfgDirectory $CfgDirectory)
         if (-not $preserve) {
@@ -207,42 +195,8 @@ function Restore-GsiEndpointConflicts {
             }
         }
         Remove-Item -LiteralPath $journalPath -Force
-        $backupDirectory = Join-Path $script:QualificationStateRoot 'conflict-backups'
+        $backupDirectory = Join-Path $script:GsiInstallStateRoot 'conflict-backups'
         if (Test-Path -LiteralPath $backupDirectory) { Remove-Item -LiteralPath $backupDirectory -Recurse -Force }
-    }
-}
-
-function Invoke-QualificationApi {
-    param(
-        [Parameter(Mandatory = $true)][ValidateSet('GET', 'POST')][string]$Method,
-        [Parameter(Mandatory = $true)][string]$Path,
-        $Body
-    )
-    $state = Read-RunState
-    $headers = @{ 'x-qualification-token' = [string]$state.controlToken }
-    $request = @{
-        Method = $Method
-        Uri = "http://127.0.0.1:3000$Path"
-        Headers = $headers
-        ErrorAction = 'Stop'
-    }
-    if ($null -ne $Body) {
-        $request.ContentType = 'application/json'
-        $request.Body = ($Body | ConvertTo-Json -Depth 10 -Compress)
-    } elseif ($Method -eq 'POST') {
-        $request.ContentType = 'application/json'
-        $request.Body = '{}'
-    }
-    return Invoke-RestMethod @request
-}
-
-function Test-ProcessRunning {
-    param([Parameter(Mandatory = $true)][int]$ProcessId)
-    try {
-        $process = Get-Process -Id $ProcessId -ErrorAction Stop
-        return -not $process.HasExited
-    } catch {
-        return $false
     }
 }
 
