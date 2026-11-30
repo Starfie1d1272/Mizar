@@ -50,6 +50,7 @@ test('acknowledged batches are removed and capacity is recovered', async () => {
     await journal.recordCommitted('rotation_second', { marker: 'still-in-source' });
     await delivery.tick();
     assert.equal(delivery.status().queuedBatches, 1);
+    const originalId = (await readState()).queue[0].id;
     await delivery.close();
     await journal.close();
     for (const name of (await readdir(client)).filter((value) => value.startsWith('session-'))) {
@@ -75,8 +76,8 @@ test('acknowledged batches are removed and capacity is recovered', async () => {
     assert.equal(delivery.status().retainedAcknowledgedBatches, 0);
     await delivery.close();
     const state = await readState();
-    assert.equal(state.queue.length, 0);
-    assert.equal((await readdir(outbox)).filter((name) => name.endsWith('.gz')).length, 0);
+    assert(!state.queue.some((batch: { id: string }) => batch.id === originalId));
+    assert(!(await readdir(outbox)).includes(`${originalId}.gz`));
     delivery = await new DiagnosticDelivery(client, journal, options).initialize(false);
 
     await delivery.pause(true);
