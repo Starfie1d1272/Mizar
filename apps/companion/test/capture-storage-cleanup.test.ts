@@ -11,7 +11,7 @@ it('keeps health normal when capture is off and closes without dropping frames',
   const app = Fastify();
   const source = { getHealth: () => ({ state: 'idle' }) };
   registerRuntimeHealth(app, {
-    currentRecorder: () => recorder,
+    recorder,
     cstvSources: { program: source, lookahead: source } as never,
     runtimeDegraded: () => false,
     product: undefined,

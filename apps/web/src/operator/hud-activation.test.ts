@@ -1,13 +1,12 @@
-import { strict as assert } from 'node:assert';
-import { test } from 'node:test';
+import { assert, test } from 'vitest';
 import type { ObsOutputsStatus } from '@mizar/protocol/obs';
 import { confirmHudActivation, obsOutputsIdle } from './hud-activation';
 
 test('only confirmed idle OBS outputs allow activation without confirmation', () => {
   const idle = { phase: 'idle', active: false, pending: null, revision: '1' } as const;
   const status: ObsOutputsStatus = { stream: idle, record: idle };
-  assert.equal(obsOutputsIdle(status), true);
-  assert.equal(obsOutputsIdle(null), false);
+  assert.strictEqual(obsOutputsIdle(status), true);
+  assert.strictEqual(obsOutputsIdle(null), false);
   for (const phase of [
     'unknown',
     'starting',
@@ -16,11 +15,11 @@ test('only confirmed idle OBS outputs allow activation without confirmation', ()
     'reconnecting',
     'paused',
   ] as const) {
-    assert.equal(obsOutputsIdle({ ...status, stream: { ...idle, phase } }), false);
-    assert.equal(obsOutputsIdle({ ...status, record: { ...idle, phase } }), false);
+    assert.strictEqual(obsOutputsIdle({ ...status, stream: { ...idle, phase } }), false);
+    assert.strictEqual(obsOutputsIdle({ ...status, record: { ...idle, phase } }), false);
   }
-  assert.equal(obsOutputsIdle({ ...status, record: { ...idle, pending: 'start' } }), false);
-  assert.equal(obsOutputsIdle({ ...status, stream: { ...idle, active: null } }), false);
+  assert.strictEqual(obsOutputsIdle({ ...status, record: { ...idle, pending: 'start' } }), false);
+  assert.strictEqual(obsOutputsIdle({ ...status, stream: { ...idle, active: null } }), false);
 });
 
 test('activation checks the target after confirmation and respects cancellation', async () => {
@@ -33,11 +32,11 @@ test('activation checks the target after confirmation and respects cancellation'
       confirmations++;
       return true;
     };
-    assert.equal(await confirmHudActivation('A', accept, () => true), 'ready');
-    assert.equal(confirmations, 0);
+    assert.strictEqual(await confirmHudActivation('A', accept, () => true), 'ready');
+    assert.strictEqual(confirmations, 0);
     globalThis.fetch = async () =>
       new Response(JSON.stringify({ stream: { ...idle, phase: 'active' }, record: idle }));
-    assert.equal(
+    assert.strictEqual(
       await confirmHudActivation(
         'A',
         async () => false,
@@ -45,12 +44,12 @@ test('activation checks the target after confirmation and respects cancellation'
       ),
       'cancelled',
     );
-    assert.equal(await confirmHudActivation('A', accept, () => false), 'changed');
-    assert.equal(await confirmHudActivation('A', accept, () => true), 'ready');
+    assert.strictEqual(await confirmHudActivation('A', accept, () => false), 'changed');
+    assert.strictEqual(await confirmHudActivation('A', accept, () => true), 'ready');
     globalThis.fetch = async () => {
       throw new Error('offline');
     };
-    assert.equal(
+    assert.strictEqual(
       await confirmHudActivation(
         'A',
         async () => false,

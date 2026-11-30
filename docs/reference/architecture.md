@@ -74,7 +74,7 @@ Companion 内部按领域持有事实与副作用，HTTP、IPC 和窗口只校�
 | 网站收尾和未知回执   | [网站来源与可靠交付](#网站来源与可靠交付)持久封存旧身份。[网站输出的启停](../../apps/companion/src/output/website-lifecycle.ts) 接入来源恢复与交接，后台通过原请求身份获取确认                                                                                                       |
 | 进入、取消和结束制作 | [制作生命周期](#进入隐藏与退出)校验准备身份和修订。Host 恢复游戏配置，Companion 分别核验 OBS 与网站责任。试播沿[标记与临时资料](#demo-与采集)恢复                                                                                                                                    |
 
-验证依赖方向用 `pnpm architecture:check`，其检查入口包括 Companion 领域导入、Program 投影依赖、工作区和包内循环以及设计例外。与当前需求相关的收敛候选从 [AGENTS.md](../../AGENTS.md#推进澄清与批准) 查找。
+ESLint 守住工作区公开入口、生产源码的依赖方向和运行环境、CSTV 解析器归属以及 Web 端桌面 IPC 入口。`pnpm architecture:check` 沿 Program 投影的相对模块引用检查观察辅助、提前数据和游戏事件隔离。Windows CI 用 `windows-ipc-acl.mjs` 核对 Host 生成的窗口权限。与当前需求相关的收敛候选从 [AGENTS.md](../../AGENTS.md#推进澄清与批准) 查找。
 
 ## 比赛与赛事上下文
 

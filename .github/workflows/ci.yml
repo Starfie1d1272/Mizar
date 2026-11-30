@@ -83,6 +83,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm release-notes:check
       - run: pnpm architecture:check
+      - run: pnpm design:tokens:verify
       - run: pnpm format:check
       - run: pnpm exec eslint . --max-warnings=0
       - run: node scripts/ci/tests.mjs scripts
@@ -115,7 +116,6 @@ jobs:
             /apps/desktop/installer/
             /packages/protocol/src/desktop-ipc.generated.ts
             /apps/companion/src/match-context/lifecycle-contract.json
-            /apps/companion/src/qualification/contract.json
             /config/mizar_observer.cfg
       - name: Compile WebInstaller C# sources
         if: needs.plan.outputs.run_web_installer == 'true'

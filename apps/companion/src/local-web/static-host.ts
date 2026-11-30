@@ -5,11 +5,7 @@ import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { PROGRAM_SCENES } from '@mizar/protocol/program-scenes';
-import {
-  LOCAL_TOOL_PATHS,
-  PRIVATE_PAGE_PATHS,
-  PUBLIC_PROGRAM_PATHS,
-} from '@mizar/protocol/local-pages';
+import { PRIVATE_PAGE_PATHS, PUBLIC_PROGRAM_PATHS } from '@mizar/protocol/local-pages';
 import { ResourceStoreError } from '../resource-store/contract.js';
 import type { ResourceStore } from '../resource-store/store.js';
 import { localRequestPath } from './access-policy.js';
@@ -31,12 +27,10 @@ const RESERVED_PREFIXES = [
   '/health',
   '/local/v1',
   '/local/protocol',
-  '/qualification',
 ] as const;
 
 export interface StaticHostOptions {
   readonly webRoot?: string;
-  readonly qualificationMode?: boolean;
   readonly readResource?: (
     path: string,
     range: string | undefined,
@@ -101,7 +95,6 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
   });
 
   for (const route of SURFACE_ROUTES) {
-    if (route === LOCAL_TOOL_PATHS.qualification && options.qualificationMode) continue;
     app.get(route, async (_request, reply) => sendStaticFile(reply, 'index.html', 'no-store'));
   }
 
