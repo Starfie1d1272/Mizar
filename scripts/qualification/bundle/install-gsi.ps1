@@ -9,17 +9,13 @@ if ($Product) {
 }
 $LEGACY_GSI_CFG_NAME = 'gamestate_integration_rivalhub_broadcast.cfg'
 $MIZAR_GSI_CFG_NAME = 'gamestate_integration_mizar.cfg'
+$safeDirectory = Resolve-CfgDirectory -ExplicitRoot $Cs2Root
+$safePath = Join-Path $safeDirectory $MIZAR_GSI_CFG_NAME
 # Automatic preparation repairs only Mizar's canonical sender and leaves other senders alone.
 if ($Automatic) {
     if (-not $Product) { throw 'Automatic configuration requires product mode' }
-    $safeDirectory = Resolve-CfgDirectory -ExplicitRoot $Cs2Root
-    $safePath = Join-Path $safeDirectory $MIZAR_GSI_CFG_NAME
     if (@(Get-GsiEndpointConflicts -CfgDirectory $safeDirectory -CanonicalCfgPath $safePath).Count -gt 0) { Stop-Cs2Discovery 'endpoint-conflict' }
     if (Test-Path -LiteralPath (Join-Path $safeDirectory $LEGACY_GSI_CFG_NAME)) { Stop-Cs2Discovery 'gsi-file-changed' }
-    if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
-        $owned = Read-InstallState
-        if ([string]$owned.cfgPath -ine $safePath) { Stop-Cs2Discovery 'record-unreadable' }
-    }
     if (Test-Path -LiteralPath $safePath) {
         $sender = Get-Item -LiteralPath $safePath -Force
         if ($sender.PSIsContainer -or ($sender.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -41,78 +37,94 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
         Remove-Item -LiteralPath $script:QualificationStateRoot -Recurse -Force
         Write-Output '已清理预发布 RivalHub Broadcast GSI 安装记录，继续安装 Mizar。'
     } else {
-        if ($Cs2Root) {
-            $requestedCfg = Join-Path (Resolve-CfgDirectory -ExplicitRoot $Cs2Root) $MIZAR_GSI_CFG_NAME
-            if ($requestedCfg -ine $existingCfgPath) { Stop-Cs2Discovery 'restore-before-selection' }
-        }
-        if (-not (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) -or
-            (Get-FileHash -LiteralPath $existingCfgPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne [string]$existing.cfgFingerprint) {
-            if (-not $Product -or $existingCfgName -ine $MIZAR_GSI_CFG_NAME) { Stop-Cs2Discovery 'gsi-file-changed' }
-            # Repair owns only the recorded Mizar sender. Keep the original
-            # restore contract and token; never compose destructive restore + install.
-            $resolvedPath = Join-Path (Resolve-CfgDirectory) $MIZAR_GSI_CFG_NAME
-            if ($resolvedPath -ine $existingCfgPath -or $existing.schemaVersion -ne 1 -or
-                [string]$existing.gsiToken -notmatch '^[a-f0-9]{64}$' -or
-                [string]$existing.cfgFingerprint -notmatch '^[a-f0-9]{64}$') { Stop-Cs2Discovery 'record-unreadable' }
-            $tokenPath = Join-Path $script:StateRoot 'data\gsi-token.txt'
-            if (-not (Test-Path -LiteralPath $tokenPath -PathType Leaf) -or
-                (Get-Content -LiteralPath $tokenPath -Raw -Encoding UTF8).Trim() -cne [string]$existing.gsiToken) { Stop-Cs2Discovery 'record-unreadable' }
-            if ([bool]$existing.hadExistingConfig) {
-                $expectedBackup = Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.original"
-                if ([string]$existing.backupPath -ine $expectedBackup -or
-                    -not (Test-Path -LiteralPath $expectedBackup -PathType Leaf)) { Stop-Cs2Discovery 'record-unreadable' }
-            }
-            # Archive outside gsi-install so a later explicit restore retains the
-            # pre-repair user edits and record as well as the initial installation backup.
-            $archive = Join-Path (Join-Path $script:StateRoot 'data\gsi-repairs') ([Guid]::NewGuid().ToString('N'))
-            New-Item -ItemType Directory -Force -Path $archive | Out-Null
-            Copy-Item -LiteralPath $script:InstallStatePath -Destination (Join-Path $archive 'install.json')
-            $wasPresent = Test-Path -LiteralPath $existingCfgPath
-            $beforeHash = $null
-            if ($wasPresent) {
-                $beforeHash = (Get-FileHash -LiteralPath $existingCfgPath -Algorithm SHA256).Hash
-                $copy = Join-Path $archive "$MIZAR_GSI_CFG_NAME.before-repair"
-                Copy-Item -LiteralPath $existingCfgPath -Destination $copy
-                if ((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -ne $beforeHash) { throw 'GSI 修复备份校验失败，现有配置保留' }
-            }
-            $template = Get-Content -LiteralPath (Join-Path $script:BundleRoot 'config\gamestate_integration_mizar.cfg.template') -Raw -Encoding UTF8
-            $materialized = $template.Replace('REPLACE_WITH_GSI_TOKEN', [string]$existing.gsiToken)
-            $pendingCfg = $existingCfgPath + '.mizar-repair-' + [Guid]::NewGuid().ToString('N')
-            $pendingRecord = $script:InstallStatePath + '.repair-pending'
-            try {
-                Write-Utf8NoBom -Path $pendingCfg -Content $materialized
-                $existing.cfgFingerprint = (Get-FileHash -LiteralPath $pendingCfg -Algorithm SHA256).Hash.ToLowerInvariant()
-                Write-JsonFile -Path $pendingRecord -Value $existing
-                if ($wasPresent) {
-                    if (-not (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) -or
-                        (Get-FileHash -LiteralPath $existingCfgPath -Algorithm SHA256).Hash -ne $beforeHash) { throw 'GSI 配置在修复期间发生变化，现有配置与备份保留' }
-                    [IO.File]::Replace($pendingCfg, $existingCfgPath, [NullString]::Value)
-                } else { [IO.File]::Move($pendingCfg, $existingCfgPath) }
-                [IO.File]::Replace($pendingRecord, $script:InstallStatePath, [NullString]::Value)
-                if ((Get-FileHash -LiteralPath $existingCfgPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne [string]$existing.cfgFingerprint) { throw 'GSI 修复后校验失败，修复备份已保留' }
-                Write-Output "Mizar GSI 已修复，修复前文件与安装记录保存在：$archive"
-            } finally {
-                foreach ($pending in @($pendingCfg, $pendingRecord)) {
-                    if (Test-Path -LiteralPath $pending -PathType Leaf) { Remove-Item -LiteralPath $pending -Force }
+        if ($existingCfgName -ine $MIZAR_GSI_CFG_NAME) { Stop-Cs2Discovery 'record-unreadable' }
+        if ($existingCfgPath -ine $safePath) {
+            if (Test-Path -LiteralPath $existingCfgPath) {
+                if (-not (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) -or
+                    (Get-Sha256Fingerprint -Path $existingCfgPath) -ine [string]$existing.cfgFingerprint) {
+                    $selectionPath = Get-Cs2SelectionPath
+                    $selectedPath = $null
+                    if (Test-Path -LiteralPath $selectionPath -PathType Leaf) {
+                        try { $selectedPath = Join-Path (Resolve-Cs2Input ([string](Read-JsonFile $selectionPath).root)).cfg $MIZAR_GSI_CFG_NAME } catch { }
+                    }
+                    if (-not $Cs2Root -and $selectedPath -ine $safePath) { throw '旧目录 GSI 配置已被外部修改；已保留该文件，请显式选择新 CS2 路径后安装。' }
+                    Write-Warning '旧目录 GSI 配置已被外部修改，已保留该文件。'
+                } else {
+                    Restore-GsiEndpointConflicts -CfgDirectory (Split-Path -Parent $existingCfgPath)
+                    if (-not (Restore-InstalledGsiConfig -State $existing)) { throw '无法安全恢复旧目录 GSI 配置。' }
                 }
             }
-        }
-        if ($existingCfgName -ieq $MIZAR_GSI_CFG_NAME) {
-            $existingCfgDirectory = Split-Path -Parent $existingCfgPath
-            $legacyCfgPath = Join-Path $existingCfgDirectory $LEGACY_GSI_CFG_NAME
-            if (Test-Path -LiteralPath $legacyCfgPath -PathType Leaf) {
-                Remove-Item -LiteralPath $legacyCfgPath -Force
+            Remove-Item -LiteralPath $script:InstallStatePath -Force
+            Write-Output '已清理旧 CS2 目录的安装记录，继续安装到新目录。'
+        } else {
+            if (-not (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $existingCfgPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne [string]$existing.cfgFingerprint) {
+                if (-not $Product -or $existingCfgName -ine $MIZAR_GSI_CFG_NAME) { Stop-Cs2Discovery 'gsi-file-changed' }
+                # Repair owns only the recorded Mizar sender. Keep the original
+                # restore contract and token; never compose destructive restore + install.
+                if ($safePath -ine $existingCfgPath -or $existing.schemaVersion -ne 1 -or
+                    [string]$existing.gsiToken -notmatch '^[a-f0-9]{64}$' -or
+                    [string]$existing.cfgFingerprint -notmatch '^[a-f0-9]{64}$') { Stop-Cs2Discovery 'record-unreadable' }
+                $tokenPath = Join-Path $script:StateRoot 'data\gsi-token.txt'
+                if (-not (Test-Path -LiteralPath $tokenPath -PathType Leaf) -or
+                    (Get-Content -LiteralPath $tokenPath -Raw -Encoding UTF8).Trim() -cne [string]$existing.gsiToken) { Stop-Cs2Discovery 'record-unreadable' }
+                if ([bool]$existing.hadExistingConfig) {
+                    $expectedBackup = Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.original"
+                    if ([string]$existing.backupPath -ine $expectedBackup -or
+                        -not (Test-Path -LiteralPath $expectedBackup -PathType Leaf)) { Stop-Cs2Discovery 'record-unreadable' }
+                }
+                # Archive outside gsi-install so a later explicit restore retains the
+                # pre-repair user edits and record as well as the initial installation backup.
+                $archive = Join-Path (Join-Path $script:StateRoot 'data\gsi-repairs') ([Guid]::NewGuid().ToString('N'))
+                New-Item -ItemType Directory -Force -Path $archive | Out-Null
+                Copy-Item -LiteralPath $script:InstallStatePath -Destination (Join-Path $archive 'install.json')
+                $wasPresent = Test-Path -LiteralPath $existingCfgPath
+                $beforeHash = $null
+                if ($wasPresent) {
+                    $beforeHash = (Get-FileHash -LiteralPath $existingCfgPath -Algorithm SHA256).Hash
+                    $copy = Join-Path $archive "$MIZAR_GSI_CFG_NAME.before-repair"
+                    Copy-Item -LiteralPath $existingCfgPath -Destination $copy
+                    if ((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -ne $beforeHash) { throw 'GSI 修复备份校验失败，现有配置保留' }
+                }
+                $template = Get-Content -LiteralPath (Join-Path $script:BundleRoot 'config\gamestate_integration_mizar.cfg.template') -Raw -Encoding UTF8
+                $materialized = $template.Replace('REPLACE_WITH_GSI_TOKEN', [string]$existing.gsiToken)
+                $pendingCfg = $existingCfgPath + '.mizar-repair-' + [Guid]::NewGuid().ToString('N')
+                $pendingRecord = $script:InstallStatePath + '.repair-pending'
+                try {
+                    Write-Utf8NoBom -Path $pendingCfg -Content $materialized
+                    $existing.cfgFingerprint = (Get-FileHash -LiteralPath $pendingCfg -Algorithm SHA256).Hash.ToLowerInvariant()
+                    Write-JsonFile -Path $pendingRecord -Value $existing
+                    if ($wasPresent) {
+                        if (-not (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) -or
+                            (Get-FileHash -LiteralPath $existingCfgPath -Algorithm SHA256).Hash -ne $beforeHash) { throw 'GSI 配置在修复期间发生变化，现有配置与备份保留' }
+                        [IO.File]::Replace($pendingCfg, $existingCfgPath, [NullString]::Value)
+                    } else { [IO.File]::Move($pendingCfg, $existingCfgPath) }
+                    [IO.File]::Replace($pendingRecord, $script:InstallStatePath, [NullString]::Value)
+                    if ((Get-FileHash -LiteralPath $existingCfgPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne [string]$existing.cfgFingerprint) { throw 'GSI 修复后校验失败，修复备份已保留' }
+                    Write-Output "Mizar GSI 已修复，修复前文件与安装记录保存在：$archive"
+                } finally {
+                    foreach ($pending in @($pendingCfg, $pendingRecord)) {
+                        if (Test-Path -LiteralPath $pending -PathType Leaf) { Remove-Item -LiteralPath $pending -Force }
+                    }
+                }
             }
-            if ($Product -and -not $Automatic) { Suspend-GsiEndpointConflicts -CfgDirectory $existingCfgDirectory -CanonicalCfgPath $existingCfgPath }
-            Write-Output 'Mizar GSI 配置已安装且一致。'
-            Clear-Cs2OperationError
-            exit 0
+            if ($existingCfgName -ieq $MIZAR_GSI_CFG_NAME) {
+                $existingCfgDirectory = Split-Path -Parent $existingCfgPath
+                $legacyCfgPath = Join-Path $existingCfgDirectory $LEGACY_GSI_CFG_NAME
+                if (Test-Path -LiteralPath $legacyCfgPath -PathType Leaf) {
+                    Remove-Item -LiteralPath $legacyCfgPath -Force
+                }
+                if ($Product -and -not $Automatic) { Suspend-GsiEndpointConflicts -CfgDirectory $existingCfgDirectory -CanonicalCfgPath $existingCfgPath }
+                Write-Output 'Mizar GSI 配置已安装且一致。'
+                Clear-Cs2OperationError
+                exit 0
+            }
+            Stop-Cs2Discovery 'record-unreadable'
         }
-        Stop-Cs2Discovery 'record-unreadable'
     }
 }
 
-$cfgDirectory = if ($Automatic) { $safeDirectory } else { Resolve-CfgDirectory -ExplicitRoot $Cs2Root }
+$cfgDirectory = $safeDirectory
 $cfgPath = Join-Path $cfgDirectory $MIZAR_GSI_CFG_NAME
 $legacyCfgPath = Join-Path $cfgDirectory $LEGACY_GSI_CFG_NAME
 New-Item -ItemType Directory -Force -Path $script:QualificationStateRoot | Out-Null
@@ -120,6 +132,7 @@ $backupPath = Join-Path $script:QualificationStateRoot "$MIZAR_GSI_CFG_NAME.orig
 $hadExisting = Test-Path -LiteralPath $cfgPath -PathType Leaf
 $beforeFingerprint = $null
 if ($hadExisting) {
+    if (Test-Path -LiteralPath $backupPath) { throw '已有原始 GSI 备份，无法覆盖；请先保存并处理该备份。' }
     $beforeFingerprint = (Get-FileHash -LiteralPath $cfgPath -Algorithm SHA256).Hash
     if ($Automatic) {
         if (-not (Test-Path -LiteralPath $backupPath)) { [IO.File]::Copy($cfgPath, $backupPath) }

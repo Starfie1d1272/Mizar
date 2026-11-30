@@ -261,8 +261,8 @@ export async function restoreGsiConfig(statePath) {
     cfgBytes = await readFile(cfgPath);
   } catch (error) {
     if (error && typeof error === 'object' && error.code === 'ENOENT') {
-      if (typeof state.backupPath === 'string') {
-        await rm(state.backupPath, { force: true });
+      if (state.hadExistingConfig === true) {
+        return { preserved: true, reason: 'target-missing' };
       }
       await writeJson(statePath, { ...state, gsiRestored: true });
       return { preserved: false };
@@ -422,7 +422,7 @@ async function main() {
     if (preservedBackup) {
       await appendFile(
         supervisorLogPath,
-        `GSI 配置已被外部修改或缺少指纹，已保留当前文件与原始备份（${restoreOutcome.reason}）。\n`,
+        `GSI 配置已缺失、被外部修改或缺少指纹，已保留原始备份（${restoreOutcome.reason}）。\n`,
         'utf8',
       ).catch(() => undefined);
     }

@@ -1,4 +1,4 @@
-param([switch]$ObjectiveTiming, [switch]$Release)
+﻿param([switch]$ObjectiveTiming, [switch]$Release)
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 $qualificationProfile = if ($Release) { 'release' } elseif ($ObjectiveTiming) { 'objective-timing' } else { 'base' }

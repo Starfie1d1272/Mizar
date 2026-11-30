@@ -230,8 +230,9 @@ function Restore-InstalledGsiConfig {
     if ($null -eq $State -or [string]::IsNullOrWhiteSpace([string]$State.cfgPath)) { return $true }
     $cfgPath = [string]$State.cfgPath
     if (-not (Test-Path -LiteralPath $cfgPath)) {
-        if ($null -ne $State.backupPath -and (Test-Path -LiteralPath $State.backupPath -PathType Leaf)) {
-            Remove-Item -LiteralPath $State.backupPath -Force
+        if ([bool]$State.hadExistingConfig) {
+            Write-Warning "目标 GSI 配置已缺失，已保留原始备份：$($State.backupPath)"
+            return $false
         }
         return $true
     }

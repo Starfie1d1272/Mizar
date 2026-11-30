@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -228,8 +228,16 @@ test('supervisor restoreGsiConfig preserves externally modified or unverified CF
     }),
     'utf8',
   );
-  assert.deepEqual(await restoreGsiConfig(statePath), { preserved: false });
+  assert.deepEqual(await restoreGsiConfig(statePath), {
+    preserved: true,
+    reason: 'target-missing',
+  });
   await assert.rejects(access(cfgPath));
+  assert.equal(await readFile(backupPath, 'utf8'), originalContent);
+  assert.equal(JSON.parse(await readFile(statePath, 'utf8')).gsiRestored, undefined);
+  await writeFile(statePath, JSON.stringify({ cfgPath, hadExistingConfig: false }), 'utf8');
+  assert.deepEqual(await restoreGsiConfig(statePath), { preserved: false });
+  assert.equal(JSON.parse(await readFile(statePath, 'utf8')).gsiRestored, true);
 });
 
 test('Windows restore-gsi.ps1 protects external edits and restores matching CFG', async (t) => {
@@ -277,6 +285,101 @@ test('Windows restore-gsi.ps1 protects external edits and restores matching CFG'
   // Repeating restore after a successful restore stays idempotent.
   await runRestoreGsi(stateRoot);
   assert.equal(await readFile(cfgPath, 'utf8'), originalContent);
+});
+
+test('Windows restore keeps the original backup when the target is missing', async (t) => {
+  if (!WINDOWS_POWERSHELL) {
+    t.skip('Windows PowerShell is unavailable on this host');
+    return;
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'mizar-ps-missing-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const stateRoot = join(dir, 'state');
+  const installDir = join(stateRoot, 'data/gsi-install');
+  await mkdir(installDir, { recursive: true });
+  const cfgPath = join(dir, 'missing.cfg');
+  const backupPath = join(installDir, 'gamestate_integration_mizar.cfg.original');
+  const recordPath = join(installDir, 'install.json');
+  await writeFile(backupPath, 'original');
+  await writeFile(recordPath, JSON.stringify({ cfgPath, backupPath, hadExistingConfig: true }));
+  await runRestoreGsi(stateRoot);
+  await assert.rejects(access(cfgPath));
+  assert.equal(await readFile(backupPath, 'utf8'), 'original');
+  await access(recordPath);
+  await writeFile(
+    recordPath,
+    JSON.stringify({ cfgPath, backupPath: null, hadExistingConfig: false }),
+  );
+  await rm(backupPath);
+  await runRestoreGsi(stateRoot);
+  await assert.rejects(access(installDir));
+});
+
+test('Windows automatic installation follows the discovered migration target', async (t) => {
+  if (!WINDOWS_POWERSHELL) {
+    t.skip('Windows PowerShell is unavailable on this host');
+    return;
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'mizar-ps-moved-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const stateRoot = join(dir, 'state');
+  const installDir = join(stateRoot, 'data/gsi-install');
+  await mkdir(installDir, { recursive: true });
+  const installation = await makeCs2Installation(join(dir, 'new'));
+  const oldCfg = join(dir, 'old/game/csgo/cfg/gamestate_integration_mizar.cfg');
+  await writeFile(
+    join(installDir, 'install.json'),
+    JSON.stringify({ schemaVersion: 1, cfgPath: oldCfg, hadExistingConfig: false }),
+  );
+  const env = {
+    ...WINDOWS_ENV,
+    MIZAR_STATE_ROOT: stateRoot,
+    MIZAR_RUNNING_CS2_EXE: installation.exe,
+  };
+  const status = JSON.parse(
+    execFileSync(
+      WINDOWS_POWERSHELL,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        join(BUNDLE_SCRIPTS_DIR, 'gsi-status.ps1'),
+      ],
+      { env, encoding: 'utf8' },
+    ),
+  );
+  assert.equal(status.detected, true);
+  assert.equal(status.readFailed, false);
+  assert.equal(status.fileConflict, false);
+  const bundleDir = join(dir, 'resources');
+  await cp(BUNDLE_SCRIPTS_DIR, join(bundleDir, 'scripts'), { recursive: true });
+  await mkdir(join(bundleDir, 'config'), { recursive: true });
+  await writeFile(
+    join(bundleDir, 'config/gamestate_integration_mizar.cfg.template'),
+    '"Mizar" { "auth" "REPLACE_WITH_GSI_TOKEN" }',
+  );
+  execFileSync(
+    WINDOWS_POWERSHELL,
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      join(bundleDir, 'scripts/install-gsi.ps1'),
+      '-Product',
+      '-Automatic',
+    ],
+    { env, encoding: 'utf8' },
+  );
+  const cfgPath = join(installation.cfg, 'gamestate_integration_mizar.cfg');
+  await access(cfgPath);
+  assert.equal(
+    canonicalPath(JSON.parse(await readFile(join(installDir, 'install.json'), 'utf8')).cfgPath),
+    canonicalPath(cfgPath),
+  );
 });
 
 test('Windows Resolve-CfgDirectory prefers the running cs2.exe and heals a stale selection', async (t) => {

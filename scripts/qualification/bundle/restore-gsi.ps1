@@ -27,7 +27,7 @@ if ($restored) {
             Remove-Item -LiteralPath $independentPath -Recurse -Force
         }
     }
-    Write-Output '当前 GSI 配置已被外部修改或无法验证所有权，已保留当前文件与原始备份；其余冲突配置已恢复。'
+    Write-Output '目标 GSI 配置已缺失、被外部修改或无法验证所有权，已保留原始备份；其余冲突配置已恢复。'
 }
 
 Clear-Cs2OperationError

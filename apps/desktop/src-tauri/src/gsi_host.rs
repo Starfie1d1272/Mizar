@@ -14,20 +14,6 @@ use tauri_plugin_dialog::DialogExt;
 
 pub(crate) static GSI_OPERATION_LOCK: Mutex<()> = Mutex::new(());
 
-fn select_unique_executable(paths: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
-    let mut unique: Option<PathBuf> = None;
-    for candidate in paths {
-        if let Some(existing) = unique.as_ref() {
-            if !crate::cs2_process::same_executable(existing, &candidate.to_string_lossy()) {
-                return None;
-            }
-            continue;
-        }
-        unique = Some(candidate);
-    }
-    unique
-}
-
 fn running_cs2_executable(log: &DesktopLog) -> Option<PathBuf> {
     if let Ok(Some(record)) = crate::cs2_session::SessionStore::new(log.state_root.clone()).load() {
         if let Some(expected) = record.process_identity() {
@@ -36,21 +22,7 @@ fn running_cs2_executable(log: &DesktopLog) -> Option<PathBuf> {
             }
         }
     }
-    let pids = crate::cs2_process::cs2_pids(log).ok()?;
-    let mut executables = Vec::new();
-    for pid in pids {
-        let Ok(Some(process)) = crate::cs2_process::open(pid, log) else {
-            continue;
-        };
-        if !process.is_running() {
-            continue;
-        }
-        let Ok(Some((_, actual))) = crate::cs2_process::read_identity(&process, log) else {
-            continue;
-        };
-        executables.push(actual);
-    }
-    select_unique_executable(executables)
+    None
 }
 
 pub(crate) fn gsi_script(
@@ -390,39 +362,4 @@ pub(crate) async fn open_config_directory(
         &diagnostic_result,
     );
     diagnostic_result
-}
-
-#[cfg(test)]
-mod tests {
-    use super::select_unique_executable;
-    use std::path::PathBuf;
-
-    #[test]
-    fn select_unique_executable_returns_single_or_case_insensitive_duplicate() {
-        let path =
-            r"C:\Steam\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe";
-        let lower =
-            r"c:\steam\steamapps\common\counter-strike global offensive\game\bin\win64\cs2.exe";
-        assert_eq!(
-            select_unique_executable([PathBuf::from(path)]),
-            Some(PathBuf::from(path))
-        );
-        assert!(select_unique_executable([PathBuf::from(path), PathBuf::from(lower)]).is_some());
-    }
-
-    #[test]
-    fn select_unique_executable_rejects_empty_or_distinct_installations() {
-        assert_eq!(select_unique_executable(Vec::new()), None);
-        assert_eq!(
-            select_unique_executable([
-                PathBuf::from(
-                    r"C:\Steam\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe"
-                ),
-                PathBuf::from(
-                    r"D:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe"
-                ),
-            ]),
-            None
-        );
-    }
 }
