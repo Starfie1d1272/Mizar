@@ -593,6 +593,10 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     program: () => sceneController.get(),
     projection: () => projectionCoordinator.getCurrent(),
     gsiConfigured: options.gsiToken !== undefined,
+    productStatus: () => ({
+      updates: options.updates?.status() ?? null,
+      resources: readResources()?.list() ?? null,
+    }),
   });
 
   connectProgramScenes(app, {
@@ -603,11 +607,9 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     sceneController,
     production,
     originPolicy,
-    consentTime: support.consentTime,
-    recordDisconnect:
-      sessionJournal && ((evidence) => sessionJournal.record('obs_native_disconnect', evidence)),
     readObsCaptureEvidence: options.readObsCaptureEvidence,
     runtimeControlToken: controlToken,
+    sessionJournal,
   });
 
   if (options.gsiToken !== undefined)

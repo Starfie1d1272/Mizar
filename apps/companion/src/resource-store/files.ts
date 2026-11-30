@@ -1,24 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, type BigIntStats } from 'node:fs';
-import {
-  lstat,
-  mkdir,
-  open,
-  readdir,
-  realpath,
-  rename,
-  unlink,
-  type FileHandle,
-} from 'node:fs/promises';
-import {
-  dirname,
-  isAbsolute,
-  join,
-  parse,
-  relative as relativePath,
-  resolve,
-  sep,
-} from 'node:path';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, readdir, rename, unlink, type FileHandle } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative as relativePath, resolve, sep } from 'node:path';
 import { ResourceStoreError, type TrustedPack } from './contract.js';
 
 export const limits = {
@@ -108,37 +91,14 @@ export function checkDescriptor(pack: TrustedPack, packId: string): TrustedPack 
   };
 }
 
-/** Recheck every ancestor, including the root. A verified fd, rather than a path, owns each read. */
 export async function safePath(root: string, relative = ''): Promise<string> {
-  const absoluteRoot = resolve(root);
-  const parsedRoot = parse(absoluteRoot).root;
-  const rootParts = relativePath(parsedRoot, absoluteRoot).split(sep).filter(Boolean);
-  let current = parsedRoot;
-  for (const component of rootParts) {
-    current = join(current, component);
-    const stat = await lstat(current);
-    if (!stat.isDirectory() || stat.isSymbolicLink())
-      throw new ResourceStoreError('resource_path_unsafe');
-  }
-  if (relative) {
-    checkPath(relative);
-    const parts = relative.split('/');
-    for (const component of parts.slice(0, -1)) {
-      current = join(current, component);
-      const stat = await lstat(current);
-      if (!stat.isDirectory() || stat.isSymbolicLink())
-        throw new ResourceStoreError('resource_path_unsafe');
-    }
-    current = join(current, parts.at(-1)!);
-    const stat = await lstat(current);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1)
-      throw new ResourceStoreError('resource_path_unsafe');
-  }
-  const canonical = await realpath(current);
-  const within = relativePath(await realpath(absoluteRoot), canonical);
+  if (relative) checkPath(relative);
+  const base = resolve(root);
+  const path = resolve(base, relative);
+  const within = relativePath(base, path);
   if (within === '..' || within.startsWith('..' + sep) || isAbsolute(within))
     throw new ResourceStoreError('resource_path_unsafe');
-  return current;
+  return path;
 }
 
 export async function checkTree(root: string): Promise<void> {
@@ -169,45 +129,6 @@ export async function checkTree(root: string): Promise<void> {
 }
 
 type TrustedFile = TrustedPack['files'][number];
-const readBlockBytes = 256 * 1024;
-const fingerprint = (stat: BigIntStats) =>
-  [stat.dev, stat.ino, stat.nlink, stat.size, stat.birthtimeNs, stat.mtimeNs, stat.ctimeNs].join(
-    ':',
-  );
-
-async function withVerifiedFile<T>(
-  root: string,
-  file: TrustedFile,
-  signal: AbortSignal,
-  read: (handle: FileHandle, identity: string) => Promise<T>,
-): Promise<{ path: string; result: T }> {
-  signal.throwIfAborted();
-  const path = await safePath(root, file.path);
-  const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const before = await handle.stat({ bigint: true });
-    const identity = fingerprint(before);
-    const named = async () => lstat(await safePath(root, file.path), { bigint: true });
-    if (
-      !before.isFile() ||
-      before.nlink !== 1n ||
-      before.size !== BigInt(file.bytes) ||
-      fingerprint(await named()) !== identity
-    )
-      throw new ResourceStoreError('resource_file_changed');
-    const result = await read(handle, identity);
-    signal.throwIfAborted();
-    if (
-      fingerprint(await handle.stat({ bigint: true })) !== identity ||
-      fingerprint(await named()) !== identity
-    )
-      throw new ResourceStoreError('resource_integrity_failed');
-    return { path, result };
-  } finally {
-    await handle.close();
-  }
-}
-
 async function readBlock(
   handle: FileHandle,
   buffer: Buffer,
@@ -231,8 +152,13 @@ export async function verifiedRead(
   signal: AbortSignal,
   consume: (chunk: Buffer, offset: number) => void | Promise<void>,
 ): Promise<string> {
-  const { path } = await withVerifiedFile(root, file, signal, async (handle) => {
-    const digest = createHash('sha256');
+  signal.throwIfAborted();
+  const path = await safePath(root, file.path);
+  const handle = await open(path, 'r');
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size !== file.bytes || stat.size > limits.fileBytes)
+      throw new ResourceStoreError('resource_size_mismatch');
     const buffer = Buffer.allocUnsafe(64 * 1024);
     for (let offset = 0; offset < file.bytes; offset += buffer.length) {
       const chunk = await readBlock(
@@ -242,59 +168,48 @@ export async function verifiedRead(
         offset,
         signal,
       );
-      digest.update(chunk);
       await consume(chunk, offset);
     }
-    if (digest.digest('hex') !== file.sha256)
-      throw new ResourceStoreError('resource_integrity_failed');
+    signal.throwIfAborted();
+    return path;
+  } finally {
+    await handle.close();
+  }
+}
+
+export async function verifyInstalledFile(
+  root: string,
+  file: TrustedFile,
+  signal: AbortSignal,
+): Promise<void> {
+  const digest = createHash('sha256');
+  await verifiedRead(root, file, signal, (chunk) => {
+    digest.update(chunk);
   });
-  return path;
+  if (digest.digest('hex') !== file.sha256)
+    throw new ResourceStoreError('resource_integrity_failed');
 }
 
-export interface VerifiedRangeProof {
-  readonly identity: string;
-  readonly blocks: readonly string[];
-}
-
-/** Cache only block digests derived from an unchanged file with the signed whole-file digest. */
 export async function verifiedRange(
   root: string,
   file: TrustedFile,
   signal: AbortSignal,
   start: number,
   destination: Buffer,
-  cached?: VerifiedRangeProof,
-): Promise<{ proof: VerifiedRangeProof; readBytes: number; reused: boolean }> {
-  const { result } = await withVerifiedFile(root, file, signal, async (handle, identity) => {
-    const proof = cached?.identity === identity ? cached : undefined;
-    const end = start + destination.length;
-    const first = proof ? Math.floor(start / readBlockBytes) : 0;
-    const last = Math.ceil((proof ? end : file.bytes) / readBlockBytes);
-    const digest = proof ? null : createHash('sha256');
-    const blocks: string[] = [];
-    const buffer = Buffer.allocUnsafe(Math.min(file.bytes, readBlockBytes));
-    let readBytes = 0;
-    for (let i = first; i < last; i++) {
-      const offset = i * readBlockBytes;
-      const length = Math.min(buffer.length, file.bytes - offset);
-      const chunk = await readBlock(handle, buffer, length, offset, signal);
-      readBytes += length;
-      const hash = createHash('sha256').update(chunk).digest('hex');
-      if (proof) {
-        if (proof.blocks[i] !== hash) throw new ResourceStoreError('resource_integrity_failed');
-      } else {
-        digest!.update(chunk);
-        blocks.push(hash);
-      }
-      const from = Math.max(start, offset);
-      const to = Math.min(end, offset + chunk.length);
-      if (to > from) chunk.copy(destination, from - start, from - offset, to - offset);
-    }
-    if (digest && digest.digest('hex') !== file.sha256)
-      throw new ResourceStoreError('resource_integrity_failed');
-    return { proof: proof ?? { identity, blocks }, readBytes, reused: !!proof };
-  });
-  return result;
+): Promise<number> {
+  signal.throwIfAborted();
+  if (start < 0 || start + destination.length > file.bytes || file.bytes > limits.fileBytes)
+    throw new ResourceStoreError('resource_size_mismatch');
+  const handle = await open(await safePath(root, file.path), 'r');
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size !== file.bytes)
+      throw new ResourceStoreError('resource_size_mismatch');
+    await readBlock(handle, destination, destination.length, start, signal);
+    return destination.length;
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function readJson(root: string, relative: string): Promise<unknown> {

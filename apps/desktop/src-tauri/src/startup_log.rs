@@ -1,22 +1,14 @@
 use chrono::{SecondsFormat, Utc};
 use serde_json::{json, Value};
 use std::{
-    fs::{self, OpenOptions},
-    io::{self, Seek, SeekFrom, Write},
+    fs::{self, File, OpenOptions},
+    io::{self, BufWriter, Write},
     path::{Component, Path, PathBuf},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex, TryLockError,
-    },
+    sync::{Arc, Mutex},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
-mod metadata;
-use metadata::{pin_protection, read_pin_json, recover_pin_metadata, remove_missing_ok};
-
-thread_local! {
-    static TASK_CONTEXT: std::cell::RefCell<Value> = const { std::cell::RefCell::new(Value::Null) };
-}
+thread_local! { static TASK_CONTEXT: std::cell::RefCell<Value> = const { std::cell::RefCell::new(Value::Null) }; }
 struct TaskContextGuard(Value);
 impl Drop for TaskContextGuard {
     fn drop(&mut self) {
@@ -37,281 +29,46 @@ fn diagnostic_uuid(value: Option<&str>) -> Option<&str> {
             })
     })
 }
-
-pub const LOG_LIMIT: u64 = 1024 * 1024;
-const MESSAGE_LIMIT: usize = 8192;
-
+fn uuid_v4(seed: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let entropy = format!("{:x}", Sha256::digest(seed.as_bytes()));
+    format!(
+        "{}-{}-4{}-8{}-{}",
+        &entropy[..8],
+        &entropy[8..12],
+        &entropy[13..16],
+        &entropy[17..20],
+        &entropy[20..32]
+    )
+}
+pub const LOG_LIMIT: u64 = 5 * 1024 * 1024;
+const TOTAL_LIMIT: u64 = 25 * 1024 * 1024;
 #[derive(Clone)]
 pub struct DesktopLog {
     inner: Arc<Mutex<LogFile>>,
-    deferred: Arc<DeferredLog>,
     started: Instant,
     pub directory: PathBuf,
     pub state_root: PathBuf,
     pub session_id: String,
 }
-
-const DEFERRED_LOG_BYTES: usize = 512 * 1024;
-const DEFERRED_LOG_EVENTS: usize = 256;
-#[derive(Clone)]
-struct DeferredEvent {
-    stage: String,
-    result: String,
-    detail: Option<String>,
-    context: Value,
-    observed_at: String,
-    monotonic_ms: u128,
-    bytes: usize,
-}
-#[derive(Default)]
-struct DeferredQueue {
-    entries: std::collections::VecDeque<DeferredEvent>,
-    bytes: usize,
-}
-#[derive(Default)]
-struct DeferredLog {
-    queue: Mutex<DeferredQueue>,
-    overflow: AtomicU64,
-    contended: AtomicU64,
-    failed: AtomicU64,
-    total_lost: AtomicU64,
-    lost_bytes: AtomicU64,
-    first_lost_ms: AtomicU64,
-    last_lost_ms: AtomicU64,
-    last_write_failure: Mutex<Option<Value>>,
-}
-fn add_count(counter: &AtomicU64, count: u64) {
-    let mut current = counter.load(Ordering::Relaxed);
-    while let Err(value) = counter.compare_exchange_weak(
-        current,
-        current.saturating_add(count),
-        Ordering::Relaxed,
-        Ordering::Relaxed,
-    ) {
-        current = value;
-    }
-}
-
 struct LogFile {
     directory: PathBuf,
     identity: Value,
-    limit: u64,
-    page_loads: u64,
     sequence: u64,
-    segment_name: String,
-    document_segment_name: String,
-    critical_segments: std::collections::HashSet<String>,
-    // In-flight seal/hash work belongs to this same producer, not another ledger.
-    pin_work: std::collections::HashMap<String, Vec<String>>,
-    write_poisoned: bool,
-    retention_issue: Option<String>,
+    rotations: u64,
+    desktop: Option<(String, BufWriter<File>, u64)>,
+    document: Option<(String, BufWriter<File>, u64)>,
 }
-
-struct PinWork {
-    inner: Arc<Mutex<LogFile>>,
-    pin_id: String,
-}
-
-#[cfg(test)]
-#[test]
-fn retention_reclaims_ordinary_sealed_segments_in_the_current_run() -> io::Result<()> {
-    let directory = std::env::temp_dir().join(format!(
-        "mizar-host-retention-{}-{}",
-        std::process::id(),
-        Utc::now().timestamp_nanos_opt().unwrap_or_default()
-    ));
-    fs::create_dir(&directory)?;
-    let result = (|| -> io::Result<()> {
-        let sealed = reserve_segment(&directory, "document")?;
-        let sealed_path = directory.join(&sealed);
-        fs::write(&sealed_path, [b'x'; 200])?;
-        let critical = reserve_segment(&directory, "desktop")?;
-        let critical_path = directory.join(&critical);
-        fs::write(&critical_path, [b'x'; 100])?;
-        let pinned = reserve_segment(&directory, "document")?;
-        let pinned_path = directory.join(&pinned);
-        fs::write(&pinned_path, [b'x'; 75])?;
-        let mut log = LogFile {
-            directory: directory.clone(),
-            identity: Value::Null,
-            limit: LOG_LIMIT,
-            page_loads: 0,
-            sequence: 0,
-            segment_name: reserve_segment(&directory, "desktop")?,
-            document_segment_name: reserve_segment(&directory, "document")?,
-            critical_segments: [critical].into_iter().collect(),
-            pin_work: [("in-flight".to_owned(), vec![pinned])]
-                .into_iter()
-                .collect(),
-            write_poisoned: false,
-            retention_issue: None,
-        };
-        DesktopLog::collect_segments(&mut log, 100 * 1024 * 1024 - 175)?;
-        assert!(!sealed_path.exists());
-        assert_eq!(fs::metadata(&critical_path)?.len(), 100);
-        assert_eq!(fs::metadata(&pinned_path)?.len(), 75);
-        assert!(fs::read_to_string(directory.join("host-retention.ndjson"))?.contains(&sealed));
-        Ok(())
-    })();
-    result.and(fs::remove_dir_all(directory))
-}
-
-impl Drop for PinWork {
+impl Drop for LogFile {
     fn drop(&mut self) {
-        if let Ok(mut log) = self.inner.lock() {
-            log.pin_work.remove(&self.pin_id);
+        if let Some((_, file, _)) = &mut self.desktop {
+            let _ = file.flush();
+        }
+        if let Some((_, file, _)) = &mut self.document {
+            let _ = file.flush();
         }
     }
 }
-fn pin_source_name(name: &str) -> bool {
-    name.strip_prefix("desktop-")
-        .or_else(|| name.strip_prefix("document-"))
-        .and_then(|name| name.strip_suffix(".ndjson"))
-        .is_some_and(|id| diagnostic_uuid(Some(id)).is_some())
-}
-fn hash_pin_sources(
-    directory: &Path,
-    sources: &[Value],
-    verify: bool,
-) -> Result<Vec<Value>, String> {
-    use sha2::{Digest, Sha256};
-    use std::io::Read;
-    if sources.len() > 4096 {
-        return Err("诊断固定源超出预算。".into());
-    }
-    let mut segments = Vec::new();
-    for segment in sources {
-        let name = segment["name"]
-            .as_str()
-            .filter(|name| pin_source_name(name))
-            .ok_or("固定文件路径无效。")?;
-        let size = segment["bytes"]
-            .as_u64()
-            .filter(|size| *size <= 2 * 1024 * 1024)
-            .ok_or("固定大小无效。")?;
-        let path = directory.join(name);
-        #[cfg(windows)]
-        let _parents =
-            crate::support_export::hold_directories(directory).map_err(|e| e.to_string())?;
-        let (mut file, _) = crate::support_export::checked(&path).map_err(|e| e.to_string())?;
-        if file.metadata().map_err(|e| e.to_string())?.len() != size {
-            return Err("固定文件已变化。".into());
-        }
-        let mut hash = Sha256::new();
-        let mut buffer = [0u8; 65536];
-        let mut read = 0u64;
-        loop {
-            let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            read += n as u64;
-            if read > size {
-                return Err("固定文件已变化。".into());
-            }
-            hash.update(&buffer[..n]);
-        }
-        if read != size {
-            return Err("固定文件已变化。".into());
-        }
-        let digest = format!("{:x}", hash.finalize());
-        if verify && segment["sha256"] != digest {
-            return Err("固定文件摘要不匹配。".into());
-        }
-        segments.push(json!({"name":name,"bytes":size,"sha256":digest}));
-    }
-    Ok(segments)
-}
-fn pin_identity(receipt: &Value, pin_id: &str, kind: &str) -> Result<(), String> {
-    if receipt["schema"] != "mizar-producer-pin/2"
-        || receipt["producerKind"] != "host"
-        || receipt["pinId"] != pin_id
-        || receipt["kind"] != kind
-    {
-        return Err("诊断固定回执不匹配。".into());
-    }
-    Ok(())
-}
-fn pin_current(receipt: &Value) -> Result<(), String> {
-    if !matches!(receipt["state"].as_str(), Some("prepared" | "committed")) {
-        return Err("诊断固定状态无效。".into());
-    }
-    if receipt["expiresAt"].is_null()
-        && receipt["state"] == "committed"
-        && matches!(receipt["kind"].as_str(), Some("incident" | "active"))
-    {
-        return Ok(());
-    }
-    let deadline = receipt["expiresAt"]
-        .as_str()
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .ok_or("诊断固定租约无效。")?;
-    if deadline <= Utc::now() {
-        return Err("诊断固定租约已到期，请重新固定。".into());
-    }
-    Ok(())
-}
-
-fn reserve_segment(directory: &Path, prefix: &str) -> io::Result<String> {
-    use sha2::{Digest, Sha256};
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NONCE: AtomicU64 = AtomicU64::new(0);
-    for _ in 0..32 {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let digest = format!(
-            "{:x}",
-            Sha256::digest(
-                format!(
-                    "{}:{stamp}:{}",
-                    std::process::id(),
-                    NONCE.fetch_add(1, Ordering::Relaxed)
-                )
-                .as_bytes()
-            )
-        );
-        let name = format!(
-            "{prefix}-{}-{}-4{}-8{}-{}.ndjson",
-            &digest[..8],
-            &digest[8..12],
-            &digest[13..16],
-            &digest[17..20],
-            &digest[20..32]
-        );
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(directory.join(&name))
-        {
-            Ok(file) => {
-                file.sync_all()?;
-                return Ok(name);
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
-    }
-    Err(io::Error::other("diagnostic segment reservation exhausted"))
-}
-
-fn append_committed(log: &mut LogFile, path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if log.write_poisoned {
-        return Err(io::Error::other("diagnostic append repair required"));
-    }
-    let mut file = OpenOptions::new().write(true).open(path)?;
-    let start = file.seek(SeekFrom::End(0))?;
-    if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_data()) {
-        if file.set_len(start).and_then(|_| file.sync_data()).is_err() {
-            // Preserve uncertain bytes for recovery; never append/ACK over a partial record.
-            log.write_poisoned = true;
-        }
-        return Err(error);
-    }
-    Ok(())
-}
-
 fn normalized(path: &Path) -> PathBuf {
     let mut output = PathBuf::new();
     for component in path.components() {
@@ -459,214 +216,188 @@ impl DesktopLog {
         let state_root = writable_root(root, state_override)?;
         let directory = state_root.join("logs");
         fs::create_dir_all(&directory)?;
+        let _ = fs::remove_dir_all(directory.join("host-pins"));
+        let _ = fs::remove_file(directory.join("host-retention.ndjson"));
         let ticks = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        use sha2::{Digest, Sha256};
-        let entropy = format!(
-            "{:x}",
-            Sha256::digest(format!("{ticks}:{}", std::process::id()).as_bytes())
-        );
-        let session_id = format!(
-            "{}-{}-4{}-8{}-{}",
-            &entropy[..8],
-            &entropy[8..12],
-            &entropy[13..16],
-            &entropy[17..20],
-            &entropy[20..32]
-        );
-        let artifact_path = root.join("resources/metadata/artifact.json");
-        let artifact: Value = fs::metadata(&artifact_path)
+        let session_id = uuid_v4(&format!("{ticks}:{}", std::process::id()));
+        let artifact: Value = fs::read(root.join("resources/metadata/artifact.json"))
             .ok()
-            .filter(|m| m.len() <= 32768)
-            .and_then(|_| fs::read(&artifact_path).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .filter(|v| v.len() <= 32768)
+            .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or(Value::Null);
-        let digest = |name: &str, length: usize| {
-            artifact[name]
-                .as_str()
-                .filter(|value| {
-                    value.len() == length && value.bytes().all(|c| c.is_ascii_hexdigit())
-                })
-                .map(str::to_owned)
+        let identity = json!({"schemaVersion":1,"startupSessionId":session_id,"appVersion":env!("CARGO_PKG_VERSION"),"gitSha":artifact["gitSha"],"artifactSha256":artifact["artifactSha256"],"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"pid":std::process::id()});
+        let mut state = LogFile {
+            directory: directory.clone(),
+            identity,
+            sequence: 0,
+            rotations: 0,
+            desktop: None,
+            document: None,
         };
-        let identity = json!({
-            "schemaVersion": 1,
-            "startupSessionId": session_id,
-            "gitSha": digest("gitSha", 40),
-            "artifactSha256": digest("artifactSha256", 64),
-            "appVersion": env!("CARGO_PKG_VERSION"),
-            "os": std::env::consts::OS,
-            "arch": std::env::consts::ARCH,
-            "pid": std::process::id(),
-        });
-        let logger = Self {
-            inner: Arc::new(Mutex::new(LogFile {
-                directory: directory.clone(),
-                identity,
-                limit: LOG_LIMIT,
-                page_loads: 0,
-                sequence: 0,
-                segment_name: reserve_segment(&directory, "desktop")?,
-                document_segment_name: reserve_segment(&directory, "document")?,
-                critical_segments: std::collections::HashSet::new(),
-                pin_work: std::collections::HashMap::new(),
-                write_poisoned: false,
-                retention_issue: None,
-            })),
-            deferred: Arc::new(DeferredLog::default()),
+        if let Err(error) = Self::prune(&mut state, 0) {
+            eprintln!("桌面日志清理失败，继续启动：{error}");
+        }
+        let log = Self {
+            inner: Arc::new(Mutex::new(state)),
             started: Instant::now(),
             directory,
             state_root,
             session_id,
         };
-        let recovery = recover_pin_metadata(&logger.directory);
-        logger.event("process_start", "success", None);
-        match recovery {
-            Ok(outcomes) if !outcomes.is_empty() => {
-                let result = if outcomes.iter().any(|item| item["result"] == "retained") {
-                    "partial"
-                } else {
-                    "success"
-                };
-                logger.event(
-                    "native_diagnostic_metadata_recovery",
-                    result,
-                    Some(&json!({"files":outcomes}).to_string()),
-                );
-            }
-            Err(error) => logger.event(
-                "native_diagnostic_metadata_recovery",
-                "partial",
-                Some(&json!({"reason":error.to_string()}).to_string()),
-            ),
-            _ => (),
-        }
-        let retention_issue = logger
-            .inner
-            .lock()
-            .ok()
-            .and_then(|log| log.retention_issue.clone());
-        if let Some(reason) = retention_issue {
-            logger.event(
-                "native_diagnostic_retention_paused",
-                "partial",
-                Some(&json!({"reason":reason,"action":"preserve-originals"}).to_string()),
-            );
-        }
-        logger.start_deferred_drain();
-        Ok(logger)
+        log.event("process_start", "success", None);
+        Ok(log)
     }
-
+    fn prune(log: &mut LogFile, incoming: u64) -> io::Result<()> {
+        if let Some((_, writer, _)) = &mut log.desktop {
+            writer.flush()?;
+        }
+        if let Some((_, writer, _)) = &mut log.document {
+            writer.flush()?;
+        }
+        let mut files = Vec::new();
+        for entry in fs::read_dir(&log.directory)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !(name.starts_with("desktop-") || name.starts_with("document-"))
+                || !name.ends_with(".ndjson")
+            {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if metadata.is_file() {
+                files.push((
+                    metadata.modified().unwrap_or(UNIX_EPOCH),
+                    name,
+                    metadata.len(),
+                ));
+            }
+        }
+        files.sort();
+        let mut total: u64 = files.iter().map(|v| v.2).sum();
+        for (_, name, size) in files {
+            if total + incoming <= TOTAL_LIMIT && size <= LOG_LIMIT {
+                continue;
+            }
+            if log.desktop.as_ref().is_some_and(|v| v.0 == name) {
+                log.desktop = None;
+            }
+            if log.document.as_ref().is_some_and(|v| v.0 == name) {
+                log.document = None;
+            }
+            match fs::remove_file(log.directory.join(&name)) {
+                Ok(()) => total = total.saturating_sub(size),
+                Err(error) => eprintln!("桌面日志旧文件 {name} 删除失败，已跳过：{error}"),
+            }
+        }
+        if total + incoming > TOTAL_LIMIT {
+            return Err(io::Error::other("桌面日志目录超出容量预算，已跳过本次写入"));
+        }
+        Ok(())
+    }
+    fn append(log: &mut LogFile, document: bool, bytes: &[u8], flush: bool) -> io::Result<()> {
+        if bytes.len() as u64 > LOG_LIMIT {
+            return Err(io::Error::other("diagnostic event too large"));
+        }
+        let rotate = if document {
+            &log.document
+        } else {
+            &log.desktop
+        }
+        .as_ref()
+        .is_none_or(|(_, _, size)| *size + bytes.len() as u64 > LOG_LIMIT);
+        if rotate {
+            if document {
+                log.document = None;
+            } else {
+                log.desktop = None;
+            }
+            Self::prune(log, LOG_LIMIT)?;
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            log.rotations += 1;
+            let name = format!(
+                "{}-{}.ndjson",
+                if document { "document" } else { "desktop" },
+                uuid_v4(&format!(
+                    "{stamp}:{}:{}:{document}",
+                    std::process::id(),
+                    log.rotations
+                ))
+            );
+            let writer = BufWriter::new(
+                OpenOptions::new()
+                    .create_new(true)
+                    .append(true)
+                    .open(log.directory.join(&name))?,
+            );
+            if document {
+                log.document = Some((name, writer, 0));
+            } else {
+                log.desktop = Some((name, writer, 0));
+            }
+        }
+        let (_, writer, size) = if document {
+            log.document.as_mut()
+        } else {
+            log.desktop.as_mut()
+        }
+        .unwrap();
+        writer.write_all(bytes)?;
+        *size += bytes.len() as u64;
+        if flush {
+            writer.flush()?;
+        }
+        Ok(())
+    }
     pub fn committed_event(
         &self,
         stage: &str,
         result: &str,
         detail: Option<&str>,
     ) -> io::Result<()> {
-        self.write_mode(stage, result, detail, true)
+        self.write_event(stage, result, detail, true)
     }
-    fn write_mode(
+    fn write_event(
         &self,
         stage: &str,
         result: &str,
         detail: Option<&str>,
-        durable: bool,
+        flush: bool,
     ) -> io::Result<()> {
-        let observed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-        let monotonic_ms = self.started.elapsed().as_millis();
         let mut log = self
             .inner
             .lock()
-            .map_err(|_| io::Error::other("desktop log lock unavailable"))?;
-        Self::write_locked(
-            &mut log,
-            stage,
-            result,
-            detail,
-            durable,
-            Some((&observed_at, monotonic_ms)),
-        )
-    }
-    fn write_locked(
-        log: &mut LogFile,
-        stage: &str,
-        result: &str,
-        detail: Option<&str>,
-        durable: bool,
-        observed_at: Option<(&str, u128)>,
-    ) -> io::Result<()> {
-        // Preserve each navigation in the full retained product log.
-        if stage == "main_page_load" && result == "success" {
-            log.page_loads = log.page_loads.saturating_add(1);
-        }
-        if let Some(detail) = detail {
-            let clean = serde_json::from_str::<Value>(detail)
-                .map(redact_value)
-                .map(|value| value.to_string())
-                .unwrap_or_else(|_| redact_text(detail));
-            if clean.len() > MESSAGE_LIMIT {
-                let mut chunks = Vec::new();
-                let mut start = 0;
-                while start < clean.len() {
-                    let mut end = (start + MESSAGE_LIMIT).min(clean.len());
-                    while !clean.is_char_boundary(end) {
-                        end -= 1;
-                    }
-                    chunks.push(&clean[start..end]);
-                    start = end;
-                }
-                let detail_id = format!(
-                    "{:x}",
-                    SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_nanos()
-                );
-                for (index, text) in chunks.iter().enumerate() {
-                    Self::write_entry(log, stage, result, Some(&json!({"detailId":detail_id,"part":index + 1,"parts":chunks.len(),"text":text}).to_string()), durable, observed_at)?;
-                }
-                return Ok(());
-            }
-            Self::write_entry(log, stage, result, Some(&clean), durable, observed_at)
-        } else {
-            Self::write_entry(log, stage, result, None, durable, observed_at)
-        }
-    }
-
-    fn write_entry(
-        log: &mut LogFile,
-        stage: &str,
-        result: &str,
-        detail: Option<&str>,
-        durable: bool,
-        observed_at: Option<(&str, u128)>,
-    ) -> io::Result<()> {
+            .map_err(|_| io::Error::other("desktop log unavailable"))?;
         log.sequence += 1;
+        let time = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        let evidence = detail
+            .map(|text| {
+                serde_json::from_str::<Value>(text)
+                    .map(redact_value)
+                    .unwrap_or_else(|_| json!({"text":redact_text(text)}))
+            })
+            .unwrap_or(Value::Null);
         let mut entry = log.identity.clone();
         entry["schema"] = json!("mizar-diagnostic-event/2");
         entry["producerKind"] = json!("host");
-        entry["producerRunId"] = entry["startupSessionId"].clone();
+        entry["producerRunId"] = json!(self.session_id);
         entry["sequence"] = json!(log.sequence);
-        entry["eventId"] = json!(format!(
-            "{}:{}",
-            entry["startupSessionId"].as_str().unwrap_or("unknown"),
-            log.sequence
-        ));
+        entry["eventId"] = json!(format!("{}:{}", self.session_id, log.sequence));
         entry["kind"] = json!(stage);
-        entry["phase"] = json!(result);
-        entry["outcome"] = json!(result);
-        entry["parentOperationId"] = Value::Null;
-        entry["attemptId"] = Value::Null;
-        entry["scope"] = Value::Null;
-        entry["monotonicMs"] =
-            observed_at.map_or(Value::Null, |(_, milliseconds)| json!(milliseconds));
-        entry["sourceInterval"] = Value::Null;
-        entry["coverage"] = json!({"durability":"committed","unknown":["cross-process-clock-order","native-memory-only-tail"],"excluded":[],"replayCount":0,"occurrences":1});
-        entry["trigger"] = json!("system");
-        entry["taskId"] = Value::Null;
-        entry["operationId"] = Value::Null;
+        entry["stage"] = json!(stage);
+        entry["result"] = json!(result);
+        entry["time"] = json!(time);
+        entry["observedAt"] = json!(time);
+        entry["recordedAt"] = json!(time);
+        entry["monotonicMs"] = json!(self.started.elapsed().as_millis());
+        entry["evidence"] = evidence;
         TASK_CONTEXT.with(|slot| {
             if let Value::Object(context) = &*slot.borrow() {
                 for (key, value) in context {
@@ -674,49 +405,10 @@ impl DesktopLog {
                 }
             }
         });
-        entry["time"] = json!(observed_at
-            .map(|(time, _)| time.to_owned())
-            .unwrap_or_else(|| Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)));
-        entry["observedAt"] = entry["time"].clone();
-        entry["recordedAt"] = json!(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true));
-        if stage == "native_diagnostic_coverage_gap" {
-            entry["coverage"]["unknown"] =
-                json!(["cross-process-clock-order", "native-event-buffer-loss"]);
-        }
-        entry["stage"] = json!(stage);
-        entry["result"] = json!(result);
-        entry["evidence"] = detail
-            .map(|text| {
-                serde_json::from_str::<Value>(text)
-                    .map(redact_value)
-                    .unwrap_or_else(|_| json!({"text":redact_text(text)}))
-            })
-            .unwrap_or(Value::Null);
-        if stage == "native_diagnostic_coverage_gap" {
-            entry["sourceInterval"] = json!({"from":entry["evidence"]["firstObservedAt"],"to":entry["evidence"]["lastObservedAt"]});
-        }
-        if stage == "main_page_load" && result == "success" {
-            entry["occurrences"] = json!(1);
-        }
         let mut bytes = serde_json::to_vec(&entry)?;
         bytes.push(b'\n');
-        let mut current = log.directory.join(&log.segment_name);
-        if fs::metadata(&current).map_or(0, |m| m.len()) + bytes.len() as u64 > log.limit {
-            Self::collect_segments(log, bytes.len() as u64)?;
-            log.segment_name = reserve_segment(&log.directory, "desktop")?;
-            current = log.directory.join(&log.segment_name);
-        }
-        if fs::metadata(&current)?.len() == 0 {
-            Self::collect_segments(log, LOG_LIMIT)?;
-        }
-        append_committed(log, &current, &bytes)?;
-        if durable {
-            log.critical_segments.insert(log.segment_name.clone());
-        }
-        Ok(())
+        Self::append(&mut log, false, &bytes, flush)
     }
-
-    /// A document retains its immutable IDs until this fsync receipt is returned.
     pub fn persist_document_events(&self, events: &[Value]) -> Result<Value, String> {
         if events.is_empty()
             || events.len() > 64
@@ -724,7 +416,6 @@ impl DesktopLog {
         {
             return Err("诊断交接批次超出限制。".into());
         }
-        let mut log = self.inner.lock().map_err(|_| "诊断写入暂不可用。")?;
         let mut ids = Vec::new();
         let mut bytes = Vec::new();
         for event in events {
@@ -734,343 +425,27 @@ impl DesktopLog {
                 .as_u64()
                 .filter(|n| *n > 0)
                 .ok_or("诊断序号无效。")?;
-            let expected = format!("{run}:{sequence}");
+            let id = format!("{run}:{sequence}");
             if event["schema"] != "mizar-diagnostic-event/2"
                 || event["producerKind"] != "document"
-                || event["eventId"] != expected
+                || event["eventId"] != id
                 || !event["coverage"].is_object()
                 || !event["evidence"].is_object()
-                || event["kind"]
-                    .as_str()
-                    .is_none_or(|v| v.is_empty() || v.len() > 160)
-                || event["recordedAt"]
-                    .as_str()
-                    .is_none_or(|v| chrono::DateTime::parse_from_rfc3339(v).is_err())
             {
                 return Err("诊断信封无效。".into());
             }
-            let mut clean = redact_value(event.clone());
-            clean["coverage"]["durability"] = json!("committed");
-            serde_json::to_writer(&mut bytes, &clean).map_err(|e| e.to_string())?;
+            serde_json::to_writer(&mut bytes, &redact_value(event.clone()))
+                .map_err(|e| e.to_string())?;
             bytes.push(b'\n');
-            ids.push(expected);
+            ids.push(id);
         }
-        // Dedicated document carrier: retries preserve identity and readers deduplicate by eventId.
-        let mut path = self.directory.join(&log.document_segment_name);
-        if fs::metadata(&path).map_or(0, |m| m.len()) + bytes.len() as u64 > LOG_LIMIT {
-            Self::collect_segments(&mut log, bytes.len() as u64).map_err(|e| e.to_string())?;
-            log.document_segment_name =
-                reserve_segment(&log.directory, "document").map_err(|e| e.to_string())?;
-            path = self.directory.join(&log.document_segment_name);
+        let mut log = self.inner.lock().map_err(|_| "诊断写入暂不可用。")?;
+        Self::append(&mut log, true, &bytes, true).map_err(|e| e.to_string())?;
+        if let Some((_, writer, _)) = &mut log.desktop {
+            writer.flush().map_err(|e| e.to_string())?;
         }
-        if fs::metadata(&path).map_or(0, |m| m.len()) + bytes.len() as u64 > 100 * 1024 * 1024 {
-            return Err("诊断文档保留空间已满。".into());
-        }
-        if fs::metadata(&path).map_err(|e| e.to_string())?.len() == 0 {
-            Self::collect_segments(&mut log, LOG_LIMIT).map_err(|e| e.to_string())?;
-        }
-        append_committed(&mut log, &path, &bytes).map_err(|e| e.to_string())?;
         Ok(json!({"eventIds":ids}))
     }
-
-    fn collect_segments(log: &mut LogFile, incoming: u64) -> io::Result<()> {
-        use std::collections::HashSet;
-        let mut protected: HashSet<String> = log.critical_segments.clone();
-        protected.insert(log.segment_name.clone());
-        protected.insert(log.document_segment_name.clone());
-        protected.extend(log.pin_work.values().flatten().cloned());
-        let (extra, may_delete) = match pin_protection(&log.directory) {
-            Ok((pinned, extra)) => {
-                protected.extend(pinned);
-                log.retention_issue = None;
-                (extra, true)
-            }
-            Err(error) => {
-                log.retention_issue = Some(error.to_string());
-                (HashSet::new(), false)
-            }
-        };
-        let mut files = Vec::new();
-        let mut ordinary = 0u64;
-        for entry in fs::read_dir(&log.directory)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !(name.starts_with("desktop-") || name.starts_with("document-"))
-                || !name.ends_with(".ndjson")
-            {
-                continue;
-            }
-            let meta = fs::symlink_metadata(entry.path())?;
-            if !meta.is_file() || meta.file_type().is_symlink() {
-                return Err(io::Error::other("unsafe host segment"));
-            }
-            if !extra.contains(&name) {
-                ordinary += meta.len();
-            }
-            files.push((meta.modified()?, name, meta.len()));
-        }
-        files.sort();
-        for (time, name, bytes) in files {
-            if !may_delete || protected.contains(&name) {
-                continue;
-            }
-            if ordinary + incoming <= 100 * 1024 * 1024
-                && SystemTime::now()
-                    .duration_since(time)
-                    .unwrap_or_default()
-                    .as_secs()
-                    <= 14 * 86400
-            {
-                continue;
-            }
-            if fs::metadata(log.directory.join("host-retention.ndjson"))
-                .map(|m| m.len() >= 4 * 1024 * 1024)
-                .unwrap_or(false)
-            {
-                return Err(io::Error::other("host retention evidence ledger capacity"));
-            }
-            let evidence = json!({"schema":"mizar-host-retention/2","name":name,"bytes":bytes,"reason":"un pinned age or capacity","recordedAt":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true)});
-            let mut record = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(log.directory.join("host-retention.ndjson"))?;
-            serde_json::to_writer(&mut record, &evidence)?;
-            record.write_all(b"\n")?;
-            record.sync_data()?;
-            fs::remove_file(log.directory.join(&name))?;
-            ordinary = ordinary.saturating_sub(bytes);
-        }
-        if ordinary + incoming > 100 * 1024 * 1024 {
-            return Err(io::Error::other(if may_delete {
-                "host pinned retention budget"
-            } else {
-                "host retention paused: pin protection requires recovery"
-            }));
-        }
-        Ok(())
-    }
-
-    /// Pin state and collection use this producer's lock. Full source hashing
-    /// happens outside it, protected by the same owner's in-flight source set.
-    pub fn diagnostic_pin(&self, action: &str, pin_id: &str, kind: &str) -> Result<Value, String> {
-        if diagnostic_uuid(Some(pin_id)).is_none()
-            || !["incident", "active"].contains(&kind)
-            || !["prepare", "commit", "release"].contains(&action)
-        {
-            return Err("诊断固定请求无效。".into());
-        }
-        let directory = self.directory.join("host-pins");
-        fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-        let meta = fs::symlink_metadata(&directory).map_err(|e| e.to_string())?;
-        if !meta.is_dir() || meta.file_type().is_symlink() {
-            return Err("诊断固定路径无效。".into());
-        }
-        let path = directory.join(format!("{pin_id}.json"));
-        let (mut receipt, previous, _work) = {
-            let mut log = self.inner.lock().map_err(|_| "诊断写入锁不可用。")?;
-            if log.pin_work.contains_key(pin_id) || log.pin_work.len() >= 4 {
-                return Err("诊断固定操作进行中。".into());
-            }
-            if path
-                .with_extension("partial")
-                .try_exists()
-                .map_err(|e| e.to_string())?
-            {
-                return Err("诊断固定记录尚待恢复，请重启 Mizar 后重试。".into());
-            }
-            let previous = read_pin_json(&path).map_err(|e| e.to_string())?;
-            if let Some(receipt) = &previous {
-                // Validate the on-disk identity on ALL actions, including release.
-                // Changing the caller's kind cannot revoke another kind's hold.
-                pin_identity(receipt, pin_id, kind)?;
-            }
-            if action == "release" {
-                remove_missing_ok(&path).map_err(|e| e.to_string())?;
-                return Ok(json!({"pinId":pin_id,"state":"released"}));
-            }
-            if action == "prepare" {
-                if let Some(previous) = previous {
-                    pin_current(&previous)?;
-                    return Ok(previous);
-                }
-            }
-            let receipt = if action == "prepare" {
-                let mut segments = Vec::new();
-                let mut empty_segments = Vec::new();
-                for entry in fs::read_dir(&self.directory).map_err(|e| e.to_string())? {
-                    let entry = entry.map_err(|e| e.to_string())?;
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    if !pin_source_name(&name) {
-                        continue;
-                    }
-                    if segments.len() + empty_segments.len() >= 4096 {
-                        return Err("诊断固定源超出预算。".into());
-                    }
-                    let meta =
-                        fs::symlink_metadata(entry.path()).map_err(|error| error.to_string())?;
-                    if !meta.is_file() || meta.file_type().is_symlink() {
-                        return Err("诊断固定源无效。".into());
-                    }
-                    if meta.len() > 2 * 1024 * 1024 {
-                        return Err("诊断固定源超出预算。".into());
-                    }
-                    if meta.len() == 0 {
-                        if name != log.segment_name && name != log.document_segment_name {
-                            empty_segments.push(name);
-                        }
-                    } else {
-                        segments.push(json!({"name":name,"bytes":meta.len()}));
-                    }
-                }
-                // Seal live carriers before dropping the producer lock; the
-                // source names are never reused while background hashing runs.
-                if segments
-                    .iter()
-                    .any(|segment| segment["name"] == log.segment_name)
-                {
-                    let next =
-                        reserve_segment(&log.directory, "desktop").map_err(|e| e.to_string())?;
-                    log.segment_name = next;
-                }
-                if segments
-                    .iter()
-                    .any(|segment| segment["name"] == log.document_segment_name)
-                {
-                    let next =
-                        reserve_segment(&log.directory, "document").map_err(|e| e.to_string())?;
-                    log.document_segment_name = next;
-                }
-                let mut source_state = self.deferred_source_state();
-                source_state["postCutoffSegments"] =
-                    json!([log.segment_name, log.document_segment_name]);
-                if !empty_segments.is_empty() {
-                    source_state["emptyAtCutoffSegments"] = json!(empty_segments);
-                }
-                json!({"sourceState":source_state,"schema":"mizar-producer-pin/2","pinId":pin_id,"producerKind":"host","producerRunId":self.session_id,"kind":kind,"state":"prepared","expiresAt":(Utc::now()+chrono::Duration::minutes(15)).to_rfc3339_opts(SecondsFormat::Millis,true),"segments":segments})
-            } else {
-                let receipt = previous.clone().ok_or("诊断固定回执缺失。")?;
-                pin_current(&receipt)?;
-                receipt
-            };
-            let sources = receipt["segments"]
-                .as_array()
-                .filter(|sources| sources.len() <= 4096)
-                .ok_or("固定范围无效。")?;
-            let names: Result<Vec<String>, String> = sources
-                .iter()
-                .map(|source| {
-                    source["name"]
-                        .as_str()
-                        .filter(|name| pin_source_name(name))
-                        .map(str::to_owned)
-                        .ok_or_else(|| "固定文件路径无效。".into())
-                })
-                .collect();
-            log.pin_work.insert(pin_id.to_owned(), names?);
-            (
-                receipt,
-                previous,
-                PinWork {
-                    inner: self.inner.clone(),
-                    pin_id: pin_id.to_owned(),
-                },
-            )
-        };
-        // No DesktopLog mutex is held across these full-source reads. A slow
-        // hash cannot serialize every native command's normal event logging.
-        receipt["segments"] = json!(hash_pin_sources(
-            &self.directory,
-            receipt["segments"].as_array().ok_or("固定范围无效。")?,
-            action == "commit",
-        )?);
-        let _log = self.inner.lock().map_err(|_| "诊断写入锁不可用。")?;
-        if read_pin_json(&path).map_err(|e| e.to_string())? != previous {
-            return Err("诊断固定回执已变化。".into());
-        }
-        pin_current(&receipt)?;
-        if action == "commit" && kind == "incident" {
-            let reservation_path = self.directory.join("incident-pins.json");
-            let metadata = fs::symlink_metadata(&reservation_path).map_err(|e| e.to_string())?;
-            if !metadata.is_file()
-                || metadata.file_type().is_symlink()
-                || metadata.len() > 4 * 1024 * 1024
-            {
-                return Err("现场证据额度预留无效。".into());
-            }
-            let reservations: Value =
-                serde_json::from_slice(&fs::read(reservation_path).map_err(|e| e.to_string())?)
-                    .map_err(|e| e.to_string())?;
-            let mark = reservations["marks"]
-                .as_array()
-                .and_then(|marks| {
-                    marks.iter().find(|mark| {
-                        mark["pinId"] == pin_id
-                            && ["reserved", "partial", "committed"]
-                                .contains(&mark["status"].as_str().unwrap_or(""))
-                    })
-                })
-                .ok_or("现场证据额度尚未预留。")?;
-            let host = mark["receipts"]
-                .as_array()
-                .and_then(|receipts| receipts.iter().find(|r| r["producerId"] == "host"))
-                .ok_or("Host 固定额度尚未确认。")?;
-            for segment in receipt["segments"].as_array().ok_or("固定范围无效。")? {
-                if !host["segments"].as_array().is_some_and(|segments| {
-                    segments.iter().any(|s| {
-                        s["name"] == segment["name"]
-                            && s["bytes"] == segment["bytes"]
-                            && s["sha256"] == segment["sha256"]
-                    })
-                }) {
-                    return Err("固定范围与额度预留不匹配。".into());
-                }
-            }
-        }
-        if action == "commit" {
-            receipt["state"] = json!("committed");
-            receipt["expiresAt"] = Value::Null;
-        }
-        crate::support_export::write_metadata(&path, &receipt).map_err(|e| e.to_string())?;
-        Ok(receipt)
-    }
-
-    fn start_deferred_drain(&self) {
-        let weak = Arc::downgrade(&self.inner);
-        let directory = self.directory.clone();
-        let state_root = self.state_root.clone();
-        let session_id = self.session_id.clone();
-        let deferred = self.deferred.clone();
-        let started = self.started;
-        let _ = std::thread::Builder::new()
-            .name("diagnostic-deferred-drain".into())
-            .spawn(move || {
-                let mut last_error = None;
-                loop {
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                    let Some(inner) = weak.upgrade() else { break };
-                    let owner = Self {
-                        inner,
-                        deferred: deferred.clone(),
-                        started,
-                        directory: directory.clone(),
-                        state_root: state_root.clone(),
-                        session_id: session_id.clone(),
-                    };
-                    match owner.drain_deferred() {
-                        Ok(()) => last_error = None,
-                        Err(error) => {
-                            let detail = error.to_string();
-                            if last_error.as_ref() != Some(&detail) {
-                                eprintln!("诊断后台写入失败：{detail}");
-                                last_error = Some(detail);
-                            }
-                        }
-                    }
-                }
-            });
-    }
-
-    /// Scope synchronous native work only; async/spawned work must enter its own scope.
     pub fn with_task<T>(
         &self,
         task_id: Option<&str>,
@@ -1108,205 +483,10 @@ impl DesktopLog {
     }
 
     pub fn event(&self, stage: &str, result: &str, detail: Option<&str>) {
-        let observed = Utc::now();
-        let observed_at = observed.to_rfc3339_opts(SecondsFormat::Millis, true);
-        let observed_ms = observed.timestamp_millis().max(0) as u64;
-        let monotonic_ms = self.started.elapsed().as_millis();
-        let input_bytes = stage
-            .len()
-            .saturating_add(result.len())
-            .saturating_add(detail.map_or(0, str::len));
-        match self.inner.try_lock() {
-            Ok(mut log) => {
-                if let Err(error) = Self::write_locked(
-                    &mut log,
-                    stage,
-                    result,
-                    detail,
-                    false,
-                    Some((&observed_at, monotonic_ms)),
-                ) {
-                    self.remember_write_failure(stage, &error);
-                    self.note_deferred_loss(&self.deferred.failed, input_bytes, observed_ms);
-                    eprintln!("桌面日志写入失败：{error}");
-                }
-            }
-            Err(TryLockError::WouldBlock) => {
-                // Do not wait behind a pin's metadata I/O on the native invoke
-                // thread. Preserve a bounded original plus its event-time context.
-                let bytes = stage
-                    .len()
-                    .saturating_add(result.len())
-                    .saturating_add(detail.map_or(0, str::len))
-                    .saturating_add(1024);
-                if bytes > 128 * 1024 {
-                    self.note_deferred_loss(&self.deferred.overflow, input_bytes, observed_ms);
-                    return;
-                }
-                let Ok(mut queue) = self.deferred.queue.try_lock() else {
-                    self.note_deferred_loss(&self.deferred.contended, input_bytes, observed_ms);
-                    return;
-                };
-                if queue.entries.len() >= DEFERRED_LOG_EVENTS
-                    || queue.bytes + bytes > DEFERRED_LOG_BYTES
-                {
-                    self.note_deferred_loss(&self.deferred.overflow, input_bytes, observed_ms);
-                    return;
-                }
-                queue.bytes += bytes;
-                queue.entries.push_back(DeferredEvent {
-                    stage: stage.to_owned(),
-                    result: result.to_owned(),
-                    detail: detail.map(str::to_owned),
-                    context: TASK_CONTEXT.with(|slot| slot.borrow().clone()),
-                    observed_at,
-                    monotonic_ms,
-                    bytes,
-                });
-            }
-            Err(TryLockError::Poisoned(_)) => {
-                self.remember_write_failure(
-                    stage,
-                    &io::Error::other("desktop log lock unavailable"),
-                );
-                self.note_deferred_loss(&self.deferred.failed, input_bytes, observed_ms);
-            }
+        if let Err(error) = self.write_event(stage, result, detail, false) {
+            eprintln!("桌面日志写入失败：{error}");
         }
     }
-
-    fn remember_write_failure(&self, stage: &str, error: &io::Error) {
-        if let Ok(mut last) = self.deferred.last_write_failure.try_lock() {
-            *last = Some(json!({
-                "stage":stage,
-                "kind":format!("{:?}", error.kind()),
-                "osCode":error.raw_os_error(),
-                "message":error.to_string(),
-            }));
-        }
-    }
-
-    fn note_deferred_loss(&self, reason: &AtomicU64, bytes: usize, observed_ms: u64) {
-        let mut first = self.deferred.first_lost_ms.load(Ordering::Relaxed);
-        while first == 0 || observed_ms < first {
-            match self.deferred.first_lost_ms.compare_exchange_weak(
-                first,
-                observed_ms,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => break,
-                Err(value) => first = value,
-            }
-        }
-        self.deferred
-            .last_lost_ms
-            .fetch_max(observed_ms, Ordering::Relaxed);
-        add_count(&self.deferred.lost_bytes, bytes as u64);
-        add_count(&self.deferred.total_lost, 1);
-        add_count(reason, 1);
-    }
-
-    fn deferred_source_state(&self) -> Value {
-        let as_of = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-        let pending = self
-            .deferred
-            .queue
-            .try_lock()
-            .ok()
-            .map(|queue| (queue.entries.len(), queue.bytes));
-        let timestamp = |value: u64| {
-            if value == 0 {
-                None
-            } else {
-                chrono::DateTime::from_timestamp_millis(value as i64)
-                    .map(|time| time.to_rfc3339_opts(SecondsFormat::Millis, true))
-            }
-        };
-        json!({"asOf":as_of,
-            "memoryOnly":{"included":false,"events":pending.map(|value| value.0),"bytes":pending.map(|value| value.1),"reason":"not-durably-committed"},
-            "unreportedLoss":{"overflow":self.deferred.overflow.load(Ordering::Relaxed),"contended":self.deferred.contended.load(Ordering::Relaxed),"writeFailed":self.deferred.failed.load(Ordering::Relaxed)},
-            "lossTotals":{"reason":"native_event_loss_cumulative","count":self.deferred.total_lost.load(Ordering::Relaxed),"bytes":self.deferred.lost_bytes.load(Ordering::Relaxed),"firstObservedAt":timestamp(self.deferred.first_lost_ms.load(Ordering::Relaxed)),"lastObservedAt":timestamp(self.deferred.last_lost_ms.load(Ordering::Relaxed))}})
-    }
-
-    pub(crate) fn support_log_state(&self) -> io::Result<Value> {
-        self.drain_deferred()?;
-        Ok(self.deferred_source_state())
-    }
-
-    fn drain_deferred(&self) -> io::Result<()> {
-        let mut log = match self.inner.try_lock() {
-            Ok(log) => log,
-            Err(TryLockError::WouldBlock) => return Ok(()),
-            Err(TryLockError::Poisoned(_)) => {
-                return Err(io::Error::other("desktop log lock unavailable"))
-            }
-        };
-        let counts = [
-            self.deferred.overflow.swap(0, Ordering::Relaxed),
-            self.deferred.contended.swap(0, Ordering::Relaxed),
-            self.deferred.failed.swap(0, Ordering::Relaxed),
-        ];
-        if counts.iter().any(|count| *count > 0) {
-            let timestamp = |value: u64| {
-                chrono::DateTime::from_timestamp_millis(value as i64)
-                    .map(|time| time.to_rfc3339_opts(SecondsFormat::Millis, true))
-            };
-            // count/bytes/range are cumulative for this Host run; dropped is the
-            // new loss since the previous gap. Use already-approved projection
-            // fields so cloud/support evidence cannot silently erase the gap.
-            let mut detail = json!({"reason":"native_event_loss_cumulative","failureKind":"diagnostic_io","count":self.deferred.total_lost.load(Ordering::Relaxed),"dropped":counts.iter().fold(0u64, |sum,count| sum.saturating_add(*count)),"bytes":self.deferred.lost_bytes.load(Ordering::Relaxed),"firstObservedAt":timestamp(self.deferred.first_lost_ms.load(Ordering::Relaxed)),"lastObservedAt":timestamp(self.deferred.last_lost_ms.load(Ordering::Relaxed)),"bufferOverflow":counts[0],"bufferContended":counts[1],"writeFailed":counts[2]});
-            if counts[2] > 0 {
-                if let Ok(last) = self.deferred.last_write_failure.try_lock() {
-                    detail["lastWriteFailure"] = json!(*last);
-                }
-            }
-            if let Err(error) = Self::write_locked(
-                &mut log,
-                "native_diagnostic_coverage_gap",
-                "unconfirmed",
-                Some(&detail.to_string()),
-                false,
-                None,
-            ) {
-                add_count(&self.deferred.overflow, counts[0]);
-                add_count(&self.deferred.contended, counts[1]);
-                add_count(&self.deferred.failed, counts[2]);
-                return Err(error);
-            }
-        }
-        // The queue lock is never held during disk I/O. A failed write keeps the
-        // original at the head for retry; ordinary callers remain non-blocking.
-        for _ in 0..16 {
-            let event = self
-                .deferred
-                .queue
-                .lock()
-                .map_err(|_| io::Error::other("deferred log lock unavailable"))?
-                .entries
-                .front()
-                .cloned();
-            let Some(event) = event else { break };
-            let _context =
-                TaskContextGuard(TASK_CONTEXT.with(|slot| slot.replace(event.context.clone())));
-            Self::write_locked(
-                &mut log,
-                &event.stage,
-                &event.result,
-                event.detail.as_deref(),
-                false,
-                Some((&event.observed_at, event.monotonic_ms)),
-            )?;
-            let mut queue = self
-                .deferred
-                .queue
-                .lock()
-                .map_err(|_| io::Error::other("deferred log lock unavailable"))?;
-            queue.entries.pop_front();
-            queue.bytes = queue.bytes.saturating_sub(event.bytes);
-        }
-        Ok(())
-    }
-
     pub fn step<T, E: std::fmt::Display + std::fmt::Debug>(
         &self,
         stage: &str,
@@ -1353,27 +533,97 @@ impl DesktopLog {
         self.event("native_command", if result.is_ok() { "success" } else { "failure" }, Some(&json!({"command":command,"operationId":operation_id,"outcome":format!("{result:?}")}).to_string()));
     }
 
+    pub fn flush(&self) {
+        if let Ok(mut log) = self.inner.lock() {
+            if let Some((_, writer, _)) = &mut log.desktop {
+                let _ = writer.flush();
+            }
+            if let Some((_, writer, _)) = &mut log.document {
+                let _ = writer.flush();
+            }
+        }
+    }
     pub fn install_panic_hook(&self) {
         let logger = self.clone();
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let current = std::thread::current();
-            // A panic inside the logger must not deadlock on its own mutex.
-            if let Ok(mut log) = logger.inner.try_lock() {
-                let _ = Self::write_entry(
-                    &mut log,
+            let unlocked = if let Ok(mut log) = logger.inner.try_lock() {
+                if let Some((_, writer, _)) = &mut log.desktop {
+                    let _ = writer.flush();
+                }
+                if let Some((_, writer, _)) = &mut log.document {
+                    let _ = writer.flush();
+                }
+                true
+            } else {
+                false
+            };
+            if unlocked {
+                let _ = logger.write_event(
                     "panic",
                     "failure",
                     Some(&format!(
-                        "thread={:?}; {info}\n{}",
-                        current.name(),
+                        "{info}\n{}",
                         std::backtrace::Backtrace::force_capture()
                     )),
-                    false,
-                    None,
+                    true,
                 );
             }
             previous(info);
         }));
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logs_keep_the_native_input_contract() -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "mizar-startup-log-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        fs::create_dir_all(&root)?;
+        let log = DesktopLog::new(&root, Some(root.join("state")))?;
+        log.committed_event("probe", "success", None)?;
+        let run = log.session_id.clone();
+        log.persist_document_events(&[json!({
+            "schema": "mizar-diagnostic-event/2",
+            "producerKind": "document",
+            "producerRunId": run,
+            "sequence": 1,
+            "eventId": format!("{run}:1"),
+            "coverage": {},
+            "evidence": {}
+        })])
+        .map_err(io::Error::other)?;
+        log.flush();
+        let directory = log.directory.clone();
+        let mut seen = 0;
+        for entry in fs::read_dir(&directory)? {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            let Some(id) = name
+                .strip_prefix("desktop-")
+                .or_else(|| name.strip_prefix("document-"))
+                .and_then(|rest| rest.strip_suffix(".ndjson"))
+            else {
+                continue;
+            };
+            assert!(diagnostic_uuid(Some(id)).is_some(), "{name}");
+            if name.starts_with("desktop-") {
+                let text = fs::read_to_string(directory.join(&name))?;
+                let first: Value = serde_json::from_str(text.lines().next().unwrap())?;
+                assert_eq!(first["schemaVersion"], 1);
+                assert_eq!(first["time"], first["observedAt"]);
+                assert!(
+                    chrono::DateTime::parse_from_rfc3339(first["time"].as_str().unwrap()).is_ok()
+                );
+            }
+            seen += 1;
+        }
+        assert_eq!(seen, 2);
+        drop(log);
+        fs::remove_dir_all(root)
     }
 }

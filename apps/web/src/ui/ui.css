@@ -67,7 +67,8 @@
   gap: var(--mizar-layout-compact);
 }
 .mizar-field input,
-.mizar-field select {
+.mizar-field select,
+.mizar-field textarea {
   min-height: calc(var(--mizar-layout-target) + var(--mizar-layout-compact));
   min-width: 0;
   width: 100%;
@@ -79,7 +80,8 @@
   font-size: var(--mizar-type-size-body);
 }
 .mizar-field input:hover,
-.mizar-field select:hover {
+.mizar-field select:hover,
+.mizar-field textarea:hover {
   border-color: var(--mizar-border-strong);
 }
 .mizar-field input[aria-invalid='true'] {

@@ -1,610 +1,112 @@
-import type { DocumentHandoffCoverage } from '@mizar/protocol';
-import { desktopIpc } from '@mizar/protocol/desktop-ipc';
-import { SupportExports, type LocalExportEvidence } from './export-job.js';
-import { diagnosticValue } from './session-journal.js';
-import type { WorkspaceObserver } from '../telemetry/observer-workspace.js';
-import type { registerDiagnosticDelivery } from './delivery-routes.js';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import {
-  checkLocalWebOrigin,
-  isLoopbackBindHost,
-  type LocalWebOriginPolicy,
-} from '../local-web/origin-policy.js';
-import type { LocalWebHostDiagnostics } from '../local-web/websocket-transport.js';
-import type { ObsStatus } from '../obs/adapter.js';
-import type { readAudioDeviceDiagnostics } from '../obs/audio-device-settings.js';
-import { audioDiagnosticReadFailure } from '../obs/audio-evidence.js';
-import { PROGRAM_SCENES, type ProgramSceneState } from '@mizar/protocol/program-scenes';
-import { obsSceneName } from '../obs/desired-state.js';
-import type { DebugEvidenceStore } from '../runtime/debug-state.js';
-import type { LatestWinsConsumerHealth } from '../runtime/latest-wins.js';
-import type { RecorderHealth } from '../telemetry/capture-recorder.js';
-import { choice, count, digest, record, recorderCodes } from './logs.js';
+import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';
+import { createSupportBundle, type SupportBundleOptions } from './support-bundle.js';
+import { submitFeedback } from './feedback.js';
 
-const findingCodes = [
-  'configuration_unchecked',
-  'configuration_check_failed',
-  'order_drift',
-  'source_disabled',
-  'source_missing',
-  'transform_drift',
-  'scene_missing',
-  'source_kind_conflict',
-  'url_drift',
-  'collection_inactive',
-  'video_settings',
-  'capture_drift',
-  'collection_missing',
-];
-
-const cs2IssueCodes = [
-  'installation-not-found',
-  'multiple-installations',
-  'selected-path-missing',
-  'selected-path-invalid',
-  'metadata-invalid',
-  'selection-unreadable',
-  'restore-before-selection',
-  'gsi-file-missing',
-  'gsi-file-changed',
-  'gsi-previous-file-changed',
-  'record-unreadable',
-  'endpoint-conflict',
-  'status-unreadable',
-  'access-denied',
-  'operation-failed',
-];
-const cs2Stages = ['status', 'selection', 'install', 'restore'];
-const collectionStates = ['available', 'failed', 'timeout'];
-
-const rectangle = {
-  type: ['array', 'null'],
-  minItems: 4,
-  maxItems: 4,
-  items: { type: 'integer', minimum: -100000, maximum: 100000 },
-};
-const windowFailure = {
-  type: ['object', 'null'],
-  additionalProperties: false,
-  properties: {
-    stage: {
-      type: ['string', 'null'],
-      enum: [
-        'restore',
-        'restore_timeout',
-        'raise',
-        'measure',
-        'empty_client',
-        'minimized',
-        'dpi',
-        'frame',
-        'position',
-        'correction',
-        'client_mismatch',
-        null,
-      ],
-    },
-    api: {
-      type: ['string', 'null'],
-      enum: [
-        'ShowWindowAsync',
-        'SetWindowPos',
-        'GetClientRect',
-        'ClientToScreen',
-        'GetDpiForWindow',
-        'AdjustWindowRectExForDpi',
-        null,
-      ],
-    },
-    lastError: { type: ['integer', 'null'], minimum: 0, maximum: 4294967295 },
-    target: { type: ['string', 'null'], enum: ['left', 'dock', 'game', 'group', null] },
-  },
-};
-const elevation = {
-  type: ['object', 'null'],
-  additionalProperties: false,
-  properties: {
-    elevated: { type: ['boolean', 'null'] },
-    lastError: { type: ['integer', 'null'], minimum: 0, maximum: 4294967295 },
-  },
-};
-const windowGeometryProperties = {
-  ...Object.fromEntries(
-    ['client', 'outer', 'monitorBounds', 'workArea', 'layoutArea', 'target'].map((key) => [
-      key,
-      rectangle,
-    ]),
-  ),
-  dpi: { type: ['integer', 'null'], minimum: 1, maximum: 10000 },
-  alignmentRetries: { type: 'integer', minimum: 0, maximum: 30 },
-  preserveSettings: { type: 'boolean' },
-  fullscreenLayout: { type: 'boolean' },
-  alignmentFailure: windowFailure,
-  groupFailure: windowFailure,
-  hostElevation: elevation,
-  gameElevation: elevation,
-};
-function windowGeometry(value: unknown) {
-  if (value === null || value === undefined) return null;
-  const input = record(value);
-  return Object.fromEntries(
-    Object.keys(windowGeometryProperties).map((key) => [key, input[key] ?? null]),
-  );
-}
-
-const desktopSchema = {
-  type: ['object', 'null'],
-  additionalProperties: false,
-  properties: {
-    gsi: {
-      type: ['object', 'null'],
-      additionalProperties: false,
-      properties: {
-        ...Object.fromEntries(
-          [
-            'detected',
-            'installed',
-            'conflict',
-            'fileConflict',
-            'endpointConflict',
-            'readFailed',
-          ].map((key) => [key, { type: 'boolean' }]),
-        ),
-        collectionStatus: { type: 'string', enum: collectionStates },
-        candidateCount: { type: 'integer', minimum: 0, maximum: 10000 },
-        conflictCount: { type: 'integer', minimum: 0, maximum: 10000 },
-        issueCodes: {
-          type: 'array',
-          maxItems: 16,
-          items: { type: 'string', enum: cs2IssueCodes },
-        },
-        lastOperation: {
-          type: ['object', 'null'],
-          additionalProperties: false,
-          required: ['code', 'stage'],
-          properties: {
-            code: { type: 'string', enum: cs2IssueCodes },
-            stage: { type: 'string', enum: cs2Stages },
-          },
-        },
-      },
-    },
-    cs2: {
-      type: ['object', 'null'],
-      additionalProperties: false,
-      properties: {
-        collectionStatus: { type: 'string', enum: collectionStates },
-        found: { type: 'boolean' },
-        managed: { type: 'boolean' },
-        geometry: {
-          type: ['object', 'null'],
-          additionalProperties: false,
-          properties: windowGeometryProperties,
-        },
-      },
-    },
-  },
-};
+const LOCAL_EXPORT_BYTES = 32 * 1024 * 1024;
 
 export function registerSupportRoutes(
   app: FastifyInstance,
   options: {
-    readonly originPolicy: LocalWebOriginPolicy;
-    readonly logsDirectory?: string;
-    readonly flushLocalExportEvidence?: () => Promise<LocalExportEvidence>;
-    readonly artifact?: { readonly gitSha: string; readonly artifactSha256: string };
-    readonly observer?: () => ReturnType<WorkspaceObserver['view']> | null;
-    readonly runtimeSummary: () => ReturnType<DebugEvidenceStore['getSupportSummary']>;
-    readonly diagnosticDelivery?: () => ReturnType<
-      ReturnType<typeof registerDiagnosticDelivery>['snapshotStatus']
-    >;
-    readonly businessLogStatus?: () => 'available' | 'write_failed' | 'not_configured';
-    readonly recorder: () => RecorderHealth;
-    readonly delivery: () => readonly LatestWinsConsumerHealth[];
-    readonly hosts: () => LocalWebHostDiagnostics;
-    readonly obs: () => Promise<ObsStatus | undefined>;
-    readonly obsAudioDiagnostics?: () => Promise<
-      Awaited<ReturnType<typeof readAudioDeviceDiagnostics>> | undefined
-    >;
-    readonly program?: () => ProgramSceneState;
-    readonly programContext?: () => {
-      contextFreshness: string;
-      identity: string;
-      binding: string | null;
-    };
-    readonly gsiConfigured: boolean;
+    originPolicy: LocalWebOriginPolicy;
+    logsDirectory: string | undefined;
+    endpoint: string | undefined;
+    fetch: typeof fetch | undefined;
+    appVersion: string;
+    snapshot: () => unknown | Promise<unknown>;
+    flush: () => Promise<void>;
+    journalHealth?: () => unknown;
   },
-) {
-  function captureSnapshot(
-    desktop: Record<string, unknown>,
-    nativeSummary: unknown,
-    obs: ObsStatus | undefined,
-    obsAudio: unknown,
-  ) {
-    const program = options.program?.();
-    const context = options.programContext?.();
-    const gsi = record(desktop.gsi);
-    const cs2 = record(desktop.cs2);
-    const bool = (value: unknown) => (typeof value === 'boolean' ? value : null);
-    const recorder = options.recorder();
-    const hosts = options.hosts();
-    return {
-      asOf: new Date().toISOString(),
-      obsAudio,
-      ...{
-        diagnosticDelivery: (() => {
-          const status = options.diagnosticDelivery?.();
-          const available = status?.available ?? false;
-          const delivery = status?.delivery;
-          const errorCodes = [
-            'not_configured',
-            'local_queue_unavailable',
-            'state_unreadable',
-            'consent_policy_changed',
-            'delivery_failed',
-            'queue_write_unconfirmed',
-            'ack_history_release_pending',
-            'ack_pin_release_pending',
-            'journal_unreadable',
-            'queue_budget_local_journal_retained',
-            'manifest_budget_local_journal_retained',
-            'retired_identity_sync_required',
-            'server_retention_expired_local_copy_retained',
-            'receipt_size_or_body',
-            'receipt_size_budget',
-            'invalid_enrollment_ack',
-            'invalid_batch_permit',
-            'batch_integrity_failed',
-            'withdrawal_pending',
-          ];
-          return {
-            available,
-            configured: available ? (delivery?.configured ?? null) : null,
-            consent: available ? (delivery?.consent ?? null) : null,
-            paused: available ? (delivery?.paused ?? null) : null,
-            consentAt: available ? (delivery?.consentAt ?? null) : null,
-            closedReason: available ? (delivery?.closedReason ?? null) : null,
-            lastAttemptAt: available ? (delivery?.lastAttemptAt ?? null) : null,
-            lastConfirmedAt: available ? (delivery?.lastConfirmedAt ?? null) : null,
-            transportFailure: available ? (delivery?.transportFailure ?? null) : null,
-            omitted: available ? (delivery?.omitted ?? null) : null,
-            omissionReasons:
-              available && delivery
-                ? Object.fromEntries(
-                    Object.entries(delivery.omissionReasons).filter(([reason]) =>
-                      [
-                        'consent_policy_changed',
-                        'invalid_source_cursor',
-                        'chat_not_collected',
-                        'event_size_budget',
-                        'memory_budget_recoverable_from_local_journal',
-                        'unreadable_journal_record',
-                        'truncated_sealed_journal_record',
-                        'batch_size_budget',
-                        'source_sequence_gap',
-                        'installation_lease_closed',
-                        'server_retention_expired',
-                        'batch_retention_expired',
-                        'automatic_window_expired',
-                        'payload_clock_future',
-                        'payload_creation_time_missing',
-                      ].includes(reason),
-                    ),
-                  )
-                : null,
-            deletionPending: available ? (delivery?.deletionPending ?? null) : null,
-            queuedBatches: available ? (delivery?.queuedBatches ?? null) : null,
-            retainedAcknowledgedBatches: available
-              ? (delivery?.retainedAcknowledgedBatches ?? null)
-              : null,
-            blockedBatches: available ? (delivery?.blockedBatches ?? null) : null,
-            queuedBytes: available ? (delivery?.queuedBytes ?? null) : null,
-            pendingBytes: available ? (delivery?.pendingBytes ?? null) : null,
-            acknowledged: available ? (delivery?.acknowledged ?? null) : null,
-            failures: available ? (delivery?.failures ?? null) : null,
-            error: status?.error ? (choice(status.error, errorCodes) ?? 'other') : null,
-            nextAttemptAt: available ? (delivery?.nextAttemptAt ?? null) : null,
-          };
-        })(),
-        observer: options.observer?.() ?? null,
-        nativeObs: nativeSummary,
-        program: program
-          ? {
-              active: program.active,
-              preparing: program.preparing?.target ?? null,
-              mode: program.director?.mode ?? null,
-              gameplayAvailable: program.available.includes('gameplay'),
-              contextFreshness: choice(context?.contextFreshness, ['unbound', 'fresh', 'stale']),
-              identity: choice(context?.identity, [
-                'unbound',
-                'resolving',
-                'matched',
-                'degraded',
-                'mismatch',
-              ]),
-              binding: choice(context?.binding, ['unbound', 'bound', 'needs_operator']),
-            }
-          : null,
-        runtime: options.runtimeSummary(),
-        businessLog: options.businessLogStatus?.() ?? 'not_configured',
-        gsi: {
-          ingressConfigured: options.gsiConfigured,
-          source: 'desktop-host-via-browser',
-          detected: bool(gsi.detected),
-          installed: bool(gsi.installed),
-          conflict: bool(gsi.conflict),
-          fileConflict: bool(gsi.fileConflict),
-          endpointConflict: bool(gsi.endpointConflict),
-          readFailed: bool(gsi.readFailed),
-          collectionStatus: choice(gsi.collectionStatus, collectionStates),
-          candidateCount: typeof gsi.candidateCount === 'number' ? count(gsi.candidateCount) : null,
-          conflictCount: typeof gsi.conflictCount === 'number' ? count(gsi.conflictCount) : null,
-          issueCodes: Array.isArray(gsi.issueCodes)
-            ? gsi.issueCodes
-                .map((code) => choice(code, cs2IssueCodes))
-                .filter((code) => code !== null)
-            : [],
-          lastOperation:
-            gsi.lastOperation === null || gsi.lastOperation === undefined
-              ? null
-              : {
-                  code: choice(record(gsi.lastOperation).code, cs2IssueCodes),
-                  stage: choice(record(gsi.lastOperation).stage, cs2Stages),
-                },
-        },
-        cs2: {
-          source: 'desktop-host-via-browser',
-          collectionStatus: choice(cs2.collectionStatus, collectionStates),
-          found: bool(cs2.found),
-          managed: bool(cs2.managed),
-          geometry: windowGeometry(cs2.geometry),
-        },
-        obs:
-          obs === undefined
-            ? null
-            : {
-                connection: choice(obs.connection, [
-                  'connected',
-                  'unavailable',
-                  'password_required',
-                  'invalid_password',
-                ]),
-                streaming: bool(obs.streaming),
-                recording: bool(obs.recording),
-                connectionFailure: obs.connectionFailure ?? null,
-                currentScene:
-                  PROGRAM_SCENES.find((scene) => obsSceneName(scene.id) === obs.currentScene)?.id ??
-                  null,
-                sceneAligned:
-                  program && obs.connection === 'connected'
-                    ? obs.currentScene === obsSceneName(program.active)
-                    : null,
-                programEvidence: obs.programEvidence ?? null,
-                findings: obs.findings
-                  .slice(0, 32)
-                  .map(({ code }) => choice(code, findingCodes) ?? 'unknown_finding'),
-              },
-        browserHosts: {
-          active: {
-            obs: count(hosts.active.obs),
-            browser: count(hosts.active.browser),
-            unknown: count(hosts.active.unknown),
-          },
-          totals: {
-            connected: count(hosts.totals.connected),
-            disconnected: count(hosts.totals.disconnected),
-            connectionLimitRejected: count(hosts.totals.connectionLimitRejected),
-            slowConsumerTerminated: count(hosts.totals.slowConsumerTerminated),
-          },
-        },
-        recorder: {
-          state: choice(recorder.state, [
-            'recording',
-            'degraded',
-            'failed',
-            'finalizing',
-            'closed',
-          ]),
-          pendingFrames: count(recorder.pendingFrames),
-          pendingBytes: count(recorder.pendingBytes),
-          frameCount: count(recorder.frameCount),
-          droppedFrames: count(recorder.droppedFrames),
-          incomplete: bool(recorder.incomplete),
-          lastErrorCode: choice(recorder.lastErrorCode, recorderCodes),
-        },
-        delivery: options
-          .delivery()
-          .slice(0, 32)
-          .map((item) => ({
-            state: choice(item.state, ['idle', 'sending', 'closing', 'closed']),
-            inFlight: bool(item.inFlight),
-            hasPendingLatest: bool(item.hasPendingLatest),
-            offered: count(item.offered),
-            sent: count(item.sent),
-            coalesced: count(item.coalesced),
-            failed: count(item.failed),
-          })),
-      },
-    };
-  }
-  const exports = options.logsDirectory
-    ? new SupportExports(
-        options.logsDirectory,
-        options.flushLocalExportEvidence,
-        (error, exportId, stage = 'build') => {
-          const evidence = {
-            event: 'support_export',
-            stage,
-            exportId,
-            diagnostic: { error: diagnosticValue(error) },
-          };
-          if (stage === 'cleanup')
-            app.log.warn(evidence, 'Support export ready; cleanup unconfirmed');
-          else app.log.error(evidence, 'Support export failed');
-        },
-      )
-    : null;
-  app.post(
-    '/debug/support-exports',
-    {
-      bodyLimit: 4096,
-      schema: {
-        body: {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            host: { type: 'object' },
-            documentHandoff: {
-              type: 'object',
-              additionalProperties: false,
-              required: [
-                'documentId',
-                'throughSequence',
-                'observedAt',
-                'transport',
-                'stopReason',
-                'pendingRecords',
-                'firstPendingSequence',
-                'lastPendingSequence',
-                'unconfirmedRecordsObserved',
-                'deliveryFailureAttemptsObserved',
-                'budgetMs',
-                'attempts',
-              ],
-              properties: {
-                documentId: { type: ['string', 'null'], format: 'uuid' },
-                observedAt: { type: 'string', format: 'date-time' },
-                transport: { type: 'string', enum: ['host', 'http'] },
-                stopReason: {
-                  type: 'string',
-                  enum: ['drained', 'deadline', 'attempt-limit', 'no-progress'],
-                },
-                ...Object.fromEntries(
-                  [
-                    'throughSequence',
-                    'pendingRecords',
-                    'unconfirmedRecordsObserved',
-                    'deliveryFailureAttemptsObserved',
-                  ].map((key) => [
-                    key,
-                    {
-                      type: 'integer',
-                      minimum: 0,
-                      maximum: Number.MAX_SAFE_INTEGER,
-                    },
-                  ]),
-                ),
-                firstPendingSequence: {
-                  type: ['integer', 'null'],
-                  minimum: 1,
-                  maximum: Number.MAX_SAFE_INTEGER,
-                },
-                lastPendingSequence: {
-                  type: ['integer', 'null'],
-                  minimum: 1,
-                  maximum: Number.MAX_SAFE_INTEGER,
-                },
-                budgetMs: { type: 'integer', minimum: 0, maximum: 3000 },
-                attempts: { type: 'integer', minimum: 0, maximum: 16 },
-              },
-            },
-
-            from: { type: 'string', format: 'date-time' },
-            to: { type: 'string', format: 'date-time' },
-            desktop: desktopSchema,
-          },
-        },
-      },
-    },
-    async (request, reply) => {
-      if (!checkLocalWebOrigin(options.originPolicy, request.headers.origin).allowed)
-        return reply.code(403).send({ error: 'origin' });
-      if (!exports) return reply.code(503).send({ error: 'logs_unavailable' });
-      const body = record(request.body);
-      const host = desktopIpc.read_support_log_state.result.optional().safeParse(body.host);
-      if (!host.success) return reply.code(400).send({ error: 'host_log_state_invalid' });
-      const range: { from?: string; to?: string } = {};
-      for (const key of ['from', 'to'] as const) {
-        if (body[key] !== undefined) {
-          if (typeof body[key] !== 'string' || !Number.isFinite(Date.parse(body[key] as string)))
-            return reply.code(400).send({ error: 'range_invalid' });
-          range[key] = new Date(body[key] as string).toISOString();
-        }
-      }
-      if (range.from && range.to && range.from > range.to)
-        return reply.code(400).send({ error: 'range_invalid' });
-      try {
-        return reply.code(202).send(
-          await exports.begin(
-            range,
-            async () => {
-              const [obs, obsAudio] = await Promise.all([
-                options.obs().catch(() => undefined),
-                options
-                  .obsAudioDiagnostics?.()
-                  .then((value) => value ?? { status: 'not_configured' })
-                  .catch(audioDiagnosticReadFailure) ??
-                  Promise.resolve({ status: 'not_configured' }),
-              ]);
-              return {
-                ...captureSnapshot(record(body.desktop), null, obs, obsAudio),
-                artifact: {
-                  gitSha: digest(options.artifact?.gitSha, 40),
-                  artifactSha256: digest(options.artifact?.artifactSha256, 64),
-                },
-                pendingEvidence: {
-                  included: false,
-                  reason:
-                    'only persisted file prefixes were read; producer status records any observed pending work',
-                },
-              };
-            },
-            body.documentHandoff as DocumentHandoffCoverage | undefined,
-            host.data,
-          ),
-        );
-      } catch (error) {
-        return reply.code(409).send({ error: String(error) });
-      }
-    },
-  );
-  app.post<{ Params: { id: string } }>(
-    '/debug/support-exports/:id/cancel',
-    async (request, reply) => {
-      if (!checkLocalWebOrigin(options.originPolicy, request.headers.origin).allowed)
-        return reply.code(403).send({ error: 'origin' });
-      return { cancelled: await exports?.cancel(request.params.id) };
-    },
-  );
-  const allowedExportRead = (request: FastifyRequest) =>
-    checkLocalWebOrigin(options.originPolicy, request.headers.origin).allowed ||
-    (request.headers.origin === undefined &&
-      request.headers['sec-fetch-site'] === 'same-origin' &&
+): void {
+  const allowed = (origin: string | undefined) =>
+    checkLocalWebOrigin(options.originPolicy, origin).allowed;
+  // Browser navigations to a same-origin download carry no Origin header.
+  const downloadAllowed = (headers: FastifyRequest['headers']) =>
+    allowed(headers.origin) ||
+    (headers.origin === undefined &&
       options.originPolicy.mode === 'loopback' &&
-      isLoopbackBindHost(request.hostname));
-  app.get<{ Params: { id: string } }>('/debug/support-exports/:id', async (request, reply) => {
-    if (!allowedExportRead(request)) return reply.code(403).send({ error: 'origin' });
-    const job = exports?.status(request.params.id);
-    return job ?? reply.code(404).send({ error: 'export_unknown' });
+      headers['sec-fetch-site'] === 'same-origin');
+  const bundle = (desktop?: unknown): SupportBundleOptions => {
+    if (!options.logsDirectory) throw new Error('support_logs_unavailable');
+    return {
+      logsDirectory: options.logsDirectory,
+      snapshot: async () => ({ runtime: await options.snapshot(), desktop }),
+      flush: options.flush,
+      appVersion: options.appVersion,
+      ...(options.journalHealth ? { journalHealth: options.journalHealth } : {}),
+    };
+  };
+  app.post('/operator/support-bundle', { bodyLimit: 32768 }, async (request, reply) => {
+    if (!allowed(request.headers.origin))
+      return reply.code(403).send({ error: 'operator_origin_forbidden' });
+    try {
+      const result = await createSupportBundle({
+        ...bundle((request.body as { desktop?: unknown } | null)?.desktop),
+        maxZipBytes: LOCAL_EXPORT_BYTES,
+      });
+      return { exportId: result.exportId };
+    } catch (error) {
+      request.log.error({ err: error }, 'support bundle failed');
+      return reply.code(500).send({ error: 'support_bundle_failed' });
+    }
   });
-  app.get<{ Params: { id: string; name: string } }>(
-    '/debug/support-exports/:id/files/:name',
+  app.get<{ Params: { id: string } }>(
+    '/operator/support-bundle/:id/download',
     async (request, reply) => {
-      if (!allowedExportRead(request)) return reply.code(403).send({ error: 'origin' });
-      try {
-        if (!exports) return reply.code(503).send({ error: 'logs_unavailable' });
-        const handle = await exports.attachment(request.params.id, request.params.name);
-        const job = exports.status(request.params.id);
-        const filename =
-          job?.parts?.length === 1 && request.params.name === 'part-1.zip'
-            ? (job.downloadName ?? request.params.name)
-            : request.params.name;
-        reply.header('content-disposition', `attachment; filename="${filename}"`);
-        reply.type(request.params.name.endsWith('.zip') ? 'application/zip' : 'application/json');
-        return reply.send(handle.createReadStream({ autoClose: true }));
-      } catch {
-        return reply.code(404).send({ error: 'export_unavailable' });
-      }
+      if (!downloadAllowed(request.headers))
+        return reply.code(403).send({ error: 'operator_origin_forbidden' });
+      if (
+        !options.logsDirectory ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(
+          request.params.id,
+        )
+      )
+        return reply.code(404).send({ error: 'not_found' });
+      const path = join(
+        dirname(options.logsDirectory),
+        'support-export',
+        `${request.params.id}.zip`,
+      );
+      const info = await stat(path).catch(() => null);
+      if (!info?.isFile() || info.size > LOCAL_EXPORT_BYTES)
+        return reply.code(404).send({ error: 'not_found' });
+      return reply
+        .header('Content-Disposition', 'attachment; filename="mizar-support.zip"')
+        .type('application/zip')
+        .send(createReadStream(path));
     },
   );
+  app.post('/operator/feedback', { bodyLimit: 32768 }, async (request, reply) => {
+    if (!allowed(request.headers.origin))
+      return reply.code(403).send({ error: 'operator_origin_forbidden' });
+    const body = request.body as Record<string, unknown> | null;
+    if (
+      !body ||
+      typeof body.description !== 'string' ||
+      typeof body.contact !== 'string' ||
+      typeof body.hasBundle !== 'boolean' ||
+      body.description.trim().length > 2000 ||
+      body.contact.trim().length > 200 ||
+      (!body.description.trim() && !body.hasBundle)
+    )
+      return reply.code(400).send({ error: 'invalid_feedback' });
+    if (!options.endpoint) return reply.code(503).send({ error: 'feedback_unavailable' });
+    try {
+      return await submitFeedback({
+        description: body.description,
+        contact: body.contact,
+        hasBundle: body.hasBundle,
+        endpoint: options.endpoint,
+        appVersion: options.appVersion,
+        ...(body.hasBundle ? { bundle: bundle(body.desktop) } : {}),
+        ...(options.fetch ? { fetch: options.fetch } : {}),
+      });
+    } catch (error) {
+      request.log.error({ err: error }, 'feedback submission failed');
+      return reply.code(502).send({ error: 'feedback_failed' });
+    }
+  });
 }

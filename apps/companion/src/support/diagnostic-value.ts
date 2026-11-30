@@ -161,6 +161,10 @@ function sanitize(
         }
       })
       .replace(/\b(Bearer|Basic)\s+[^\s"',}]+/gi, '$1 [redacted]')
+      .replace(
+        /\b((?:proxy-)?authorization|(?:set-)?cookie)(["']?\s*[:=]\s*)[^\r\n]+/gi,
+        '$1$2[redacted]',
+      )
       .replace(/rh_mizar_[a-zA-Z0-9_-]+/g, '[redacted]')
       .replace(
         /((?:password|passwd|access[_-]?token|refresh[_-]?token|token|secret|credential|api[_-]?key|stream[_-]?key|ticket)["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;}&?#]+)/gi,

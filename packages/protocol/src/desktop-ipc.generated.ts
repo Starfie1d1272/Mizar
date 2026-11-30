@@ -82,8 +82,6 @@ const BackupSelection = z.object({
   includesHudKey: z.boolean(),
 });
 const FrameRateAction = z.enum(['inspect', 'apply', 'restore']);
-const PinAction = z.enum(['prepare', 'commit', 'release']);
-const PinKind = z.enum(['incident', 'delivery', 'active']);
 const ObserverAction = z.enum([
   'connection-mode',
   'start-configured',
@@ -158,61 +156,6 @@ const FrameRateReading = z.object({
 const DiagnosticReceipt = z.object({
   eventIds: z.array(z.string()),
 });
-const PinReleasedState = z.enum(['released']);
-const PinActiveState = z.enum(['prepared', 'committed']);
-const PinReleased = z.object({
-  pinId: z.string(),
-  state: PinReleasedState,
-});
-const PinSegment = z.object({
-  name: z.string(),
-  bytes: z.number().int().nonnegative(),
-  sha256: z.string(),
-});
-const PinMemoryEvidence = z.object({
-  included: z.boolean(),
-  events: z.number().int().nonnegative().nullable(),
-  bytes: z.number().int().nonnegative().nullable(),
-  reason: z.string(),
-});
-const PinLossReasons = z.object({
-  overflow: z.number().int().nonnegative(),
-  contended: z.number().int().nonnegative(),
-  writeFailed: z.number().int().nonnegative(),
-});
-const PinLossTotals = z.object({
-  reason: z.string(),
-  count: z.number().int().nonnegative(),
-  bytes: z.number().int().nonnegative(),
-  firstObservedAt: z.string().nullable(),
-  lastObservedAt: z.string().nullable(),
-});
-const SupportLogState = z.object({
-  asOf: z.string(),
-  memoryOnly: PinMemoryEvidence,
-  unreportedLoss: PinLossReasons,
-  lossTotals: PinLossTotals,
-});
-const PinSourceState = z.object({
-  asOf: z.string(),
-  memoryOnly: PinMemoryEvidence,
-  unreportedLoss: PinLossReasons,
-  lossTotals: PinLossTotals,
-  postCutoffSegments: z.array(z.string()),
-});
-const PinActive = z.object({
-  sourceState: PinSourceState,
-  schema: z.string(),
-  pinId: z.string(),
-  producerKind: z.string(),
-  producerRunId: z.string(),
-  kind: z.string(),
-  state: PinActiveState,
-  expiresAt: z.string().nullable(),
-  segments: z.array(PinSegment),
-  deliveryOwner: z.record(z.string(), z.unknown()).optional(),
-});
-const DiagnosticPin = z.union([PinReleased, PinActive]);
 const GsiIssue = z.object({
   code: z.string(),
   message: z.string(),
@@ -402,15 +345,6 @@ export const desktopIpc = {
     args: z.strictObject({ events: z.array(z.unknown()) }),
     result: DiagnosticReceipt,
   },
-  diagnostic_pin: {
-    args: z.strictObject({
-      action: PinAction,
-      pinId: z.string(),
-      kind: PinKind,
-    }),
-    result: DiagnosticPin,
-  },
-  read_support_log_state: { args: z.undefined(), result: SupportLogState },
   save_support_bundle: {
     args: z.strictObject({ exportId: z.string() }),
     result: z.boolean(),

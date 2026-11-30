@@ -7,7 +7,7 @@ import { PerformanceWindow, selectedGsiContext } from '../../src/support/perform
 const directory = await mkdtemp(join(tmpdir(), 'mizar-context-cost-'));
 const journal = new SessionJournal(directory);
 let now = 0;
-const context = new PerformanceWindow(journal, () => now, directory);
+const context = new PerformanceWindow(journal, () => now);
 const payload = {
   map: { name: 'de_ancient', phase: 'live', round: 10 },
   round: { phase: 'live' },

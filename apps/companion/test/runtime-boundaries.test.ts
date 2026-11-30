@@ -798,7 +798,7 @@ test('private production routes require a loopback Host and remain private in LA
   assert.equal(unknown.statusCode, 404);
   const write = await app.inject({
     method: 'POST',
-    url: '/operator/diagnostics/%63onsent',
+    url: '/operator/%66eedback',
     headers: { host, origin: 'https://foreign.example' },
     payload: {},
   });

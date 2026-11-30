@@ -1,13 +1,10 @@
-import type { IncidentParticipant } from './retention.js';
 import { randomUUID } from 'node:crypto';
-import { setImmediate as yieldIO } from 'node:timers/promises';
+import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import type { SessionJournal } from './session-journal.js';
-import { diagnosticValue } from './session-journal.js';
-import {
-  PerformanceSpool,
-  performanceRecordEvent,
-  type PendingPerformanceRecord,
-} from './performance-spool.js';
+import { diagnosticEvidence, diagnosticValue } from './diagnostic-value.js';
 
 /** A fixed technical selection; never copy auth, player names, chat or unknown payload fields. */
 export function selectedGsiContext(payload: Record<string, unknown>) {
@@ -45,397 +42,218 @@ export function selectedGsiContext(payload: Record<string, unknown>) {
 export const PERFORMANCE_WINDOW_LIMITS = {
   sampleMs: 250,
   preMs: 30000,
-  postMs: 10000,
-  maximumPostMs: 30000,
   ringBytes: 1024 * 1024,
   sampleBytes: 12 * 1024,
-  chunkBytes: 128 * 1024,
-  pendingBytes: 2 * 1024 * 1024,
+  postMs: 10000,
+  maxIncidentMs: 30000,
+  postBytes: 1024 * 1024,
+  incidentDirectoryBytes: 16 * 1024 * 1024,
+  maxReasons: 32,
+  maxQueuedWrites: 4,
 };
+const gzipAsync = promisify(gzip);
 type Sample = { time: string; monotonicMs: number; sequence: number; evidence: unknown };
-type Active = {
-  id: string;
-  started: number;
-  deadline: number;
-  count: number;
-  omittedAtStart: number;
-  part: number;
-  bytes: number;
-  lastObserved: number | null;
-  postSamples: number;
-  samples: Sample[];
+type Incident = {
+  path: string;
+  startedAt: string;
+  endMs: number;
+  hardEndMs: number;
+  reasons: { reason: string; correlation: unknown; monotonicMs: number; time: string }[];
+  omittedReasons: number;
+  pre: Sample[];
+  post: Sample[];
+  postBytes: number;
 };
-/** Selected technical context only. Full raw GSI remains in the existing local capture. */
+
 export class PerformanceWindow {
-  private ring: { sample: Sample; bytes: number }[] = [];
-  private ringBytes = 0;
+  private readonly ring: { sample: Sample; bytes: number }[] = [];
+  private bytes = 0;
   private lastSample = -Infinity;
-  private current: Active | null = null;
-  private pending: { record: PendingPerformanceRecord; bytes: number }[] = [];
-  private pendingBytes = 0;
-  private writing: Promise<void> | undefined;
   private closed = false;
-  private readonly spool: PerformanceSpool | undefined;
-  private batchTimer: ReturnType<typeof setTimeout> | undefined;
-  private retryTimer: ReturnType<typeof setTimeout> | undefined;
-  private nextAttemptAt = 0;
-  private writeFailures = 0;
-  private writeError: unknown = null;
-  private sourceSequence = 0;
-  private exporting = 0;
-  private coverage = {
-    oversizedSamples: 0,
-    ringBudgetEvictions: 0,
-    omittedRecords: 0,
-    omittedContextSamples: 0,
-  };
+  private incident: Incident | undefined;
+  private writes: Promise<void> = Promise.resolve();
+  private queuedWrites = 0;
+  private droppedWrites = 0;
+  private writeError: string | null = null;
   constructor(
     private readonly journal: SessionJournal,
     private readonly now: () => number,
-    directory?: string,
-  ) {
-    this.spool = directory ? new PerformanceSpool(directory) : undefined;
-    if (this.spool) this.startWriter();
-  }
+    private readonly logsDirectory?: string,
+  ) {}
   shouldSample(monotonicMs: number): boolean {
     return !this.closed && monotonicMs - this.lastSample >= PERFORMANCE_WINDOW_LIMITS.sampleMs;
   }
   sample(value: Sample): void {
-    if (this.closed) return;
-    this.tick();
-    if (value.monotonicMs - this.lastSample < PERFORMANCE_WINDOW_LIMITS.sampleMs) return;
+    if (!this.shouldSample(value.monotonicMs)) return;
+    const sample = diagnosticValue(value) as Sample;
+    const bytes = Buffer.byteLength(JSON.stringify(sample));
+    if (bytes > PERFORMANCE_WINDOW_LIMITS.sampleBytes) return;
     this.lastSample = value.monotonicMs;
-    const bytes = Buffer.byteLength(JSON.stringify(value));
-    if (bytes > PERFORMANCE_WINDOW_LIMITS.sampleBytes) {
-      this.coverage.oversizedSamples++;
-      return;
-    }
-    this.ring.push({ sample: value, bytes });
-    this.ringBytes += bytes;
+    this.ring.push({ sample, bytes });
+    this.bytes += bytes;
     this.prune(value.monotonicMs);
-    if (this.current) {
-      this.add(value, bytes, 'after');
-      this.current.postSamples++;
+    const incident = this.incident;
+    if (incident) {
+      if (incident.postBytes + bytes <= PERFORMANCE_WINDOW_LIMITS.postBytes) {
+        incident.post.push(sample);
+        incident.postBytes += bytes;
+      }
+      if (value.monotonicMs >= incident.endMs) this.finishIncident(true);
     }
   }
-  private prune(now: number) {
+  private prune(now: number): void {
     while (
       this.ring.length &&
-      (this.ringBytes > PERFORMANCE_WINDOW_LIMITS.ringBytes ||
+      (this.bytes > PERFORMANCE_WINDOW_LIMITS.ringBytes ||
         now - this.ring[0]!.sample.monotonicMs > PERFORMANCE_WINDOW_LIMITS.preMs)
-    ) {
-      if (this.ringBytes > PERFORMANCE_WINDOW_LIMITS.ringBytes) this.coverage.ringBudgetEvictions++;
-      this.ringBytes -= this.ring.shift()!.bytes;
-    }
+    )
+      this.bytes -= this.ring.shift()!.bytes;
   }
   trigger(reason: string, correlation: unknown = null): void {
     if (this.closed) return;
+    this.journal.record('performance_anomaly', { reason, correlation });
+    if (!this.logsDirectory) return;
     const now = this.now();
-    this.tick();
-    this.prune(now);
-    if (this.current) {
-      this.current.deadline = Math.min(
-        this.current.started + PERFORMANCE_WINDOW_LIMITS.maximumPostMs,
-        now + PERFORMANCE_WINDOW_LIMITS.postMs,
+    const incident = this.incident;
+    if (incident) {
+      if (incident.reasons.length < PERFORMANCE_WINDOW_LIMITS.maxReasons)
+        incident.reasons.push(this.reasonEntry(reason, correlation, now));
+      else incident.omittedReasons++;
+      incident.endMs = Math.min(
+        incident.hardEndMs,
+        Math.max(incident.endMs, now + PERFORMANCE_WINDOW_LIMITS.postMs),
       );
-      this.enqueue('performance_anomaly_trigger', {
-        id: this.current.id,
-        reason,
-        correlation,
-        time: new Date().toISOString(),
-        monotonicMs: now,
-        sharedContext: true,
-        postDeadlineMonotonicMs: this.current.deadline,
-        requestedPostMs: PERFORMANCE_WINDOW_LIMITS.postMs,
-      });
       return;
     }
-    const id = randomUUID();
-    this.current = {
-      id,
-      started: now,
-      deadline: now + PERFORMANCE_WINDOW_LIMITS.postMs,
-      count: 0,
-      omittedAtStart: this.coverage.omittedContextSamples,
-      part: 0,
-      bytes: 0,
-      lastObserved: null,
-      postSamples: 0,
-      samples: [],
+    this.prune(now);
+    const entry = this.reasonEntry(reason, correlation, now);
+    const created: Incident = {
+      path: join(
+        this.logsDirectory,
+        'incidents',
+        'incident-' +
+          entry.time.replace(/[:.]/g, '-') +
+          '-' +
+          randomUUID().slice(0, 8) +
+          '.json.gz',
+      ),
+      startedAt: entry.time,
+      endMs: now + PERFORMANCE_WINDOW_LIMITS.postMs,
+      hardEndMs: now + PERFORMANCE_WINDOW_LIMITS.maxIncidentMs,
+      reasons: [entry],
+      omittedReasons: 0,
+      pre: this.ring.map(({ sample }) => sample),
+      post: [],
+      postBytes: 0,
     };
-    const first = this.ring[0]?.sample.monotonicMs;
-    const last = this.ring.at(-1)?.sample.monotonicMs;
-    this.enqueue('performance_anomaly_begin', {
-      id,
-      reason,
-      correlation,
-      time: new Date().toISOString(),
-      monotonicMs: now,
-      requestedPreMs: PERFORMANCE_WINDOW_LIMITS.preMs,
-      availablePreMs: first !== undefined && last !== undefined ? last - first : 0,
-      lastPreSampleAgeMs: last !== undefined ? Math.max(0, now - last) : null,
-      requestedPostMs: PERFORMANCE_WINDOW_LIMITS.postMs,
-      maximumPostMs: PERFORMANCE_WINDOW_LIMITS.maximumPostMs,
-      samplingMs: PERFORMANCE_WINDOW_LIMITS.sampleMs,
-      coverageBefore: { ...this.coverage },
-      scope:
-        'process-local bounded selected input and pipeline context; not full raw GSI, past untriggered buffers or rendered pixels',
-    });
-    for (const { sample, bytes } of this.ring) this.add(sample, bytes, 'before');
-    this.chunk('before');
+    this.incident = created;
+    // Crash evidence: the pre-trigger context is durable immediately, then overwritten when complete.
+    this.enqueue(created, true);
   }
-  private add(sample: Sample, bytes: number, phase: 'before' | 'after') {
-    const value = this.current!;
-    value.samples.push(sample);
-    value.bytes += bytes;
-    value.count++;
-    value.lastObserved = sample.monotonicMs;
-    if (value.bytes >= PERFORMANCE_WINDOW_LIMITS.chunkBytes / 2) this.chunk(phase);
+  private reasonEntry(reason: string, correlation: unknown, monotonicMs: number) {
+    return {
+      reason,
+      correlation: diagnosticValue(correlation),
+      monotonicMs,
+      time: new Date().toISOString(),
+    };
+  }
+  private finishIncident(complete: boolean): void {
+    const incident = this.incident;
+    this.incident = undefined;
+    if (incident) this.enqueue(incident, !complete);
+  }
+  /** Freeze the content now; compression and disk work run later in order. */
+  private enqueue(incident: Incident, postIncomplete: boolean): void {
+    if (this.queuedWrites >= PERFORMANCE_WINDOW_LIMITS.maxQueuedWrites) {
+      this.droppedWrites++;
+      return;
+    }
+    const samples = [...incident.pre, ...incident.post];
+    const payload = {
+      schema: 'mizar-performance-incident/1',
+      startedAt: incident.startedAt,
+      endedAt: new Date().toISOString(),
+      postIncomplete,
+      sampleInterval: {
+        firstMonotonicMs: samples[0]?.monotonicMs ?? null,
+        lastMonotonicMs: samples.at(-1)?.monotonicMs ?? null,
+      },
+      reasons: [...incident.reasons],
+      omittedReasons: incident.omittedReasons,
+      preSamples: incident.pre,
+      postSamples: [...incident.post],
+    };
+    const path = incident.path;
+    this.queuedWrites++;
+    this.writes = this.writes
+      .then(() => this.persist(path, payload))
+      .catch((error: unknown) => {
+        this.writeError = error instanceof Error ? error.message : String(error);
+      })
+      .finally(() => {
+        this.queuedWrites--;
+      });
+  }
+  private async persist(path: string, payload: unknown): Promise<void> {
+    const directory = dirname(path);
+    await mkdir(directory, { recursive: true });
+    const data = await gzipAsync(JSON.stringify(diagnosticEvidence(payload)), { level: 6 });
+    const files: { path: string; size: number; mtimeMs: number }[] = [];
+    for (const name of await readdir(directory)) {
+      const file = join(directory, name);
+      if (!name.endsWith('.json.gz') || file === path) continue;
+      const info = await stat(file).catch(() => undefined);
+      if (info?.isFile()) files.push({ path: file, size: info.size, mtimeMs: info.mtimeMs });
+    }
+    files.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    let total = files.reduce((sum, file) => sum + file.size, 0) + data.length;
+    for (const file of files) {
+      if (total <= PERFORMANCE_WINDOW_LIMITS.incidentDirectoryBytes) break;
+      try {
+        await rm(file.path);
+        total -= file.size;
+      } catch {
+        /* A locked old file is skipped; the remaining files are still pruned. */
+      }
+    }
+    if (total > PERFORMANCE_WINDOW_LIMITS.incidentDirectoryBytes) {
+      this.droppedWrites++;
+      return;
+    }
+    const temporary = path + '.tmp';
+    await writeFile(temporary, data, { mode: 0o600 });
+    await rename(temporary, path);
   }
   tick(): void {
-    if (this.current && this.now() >= this.current.deadline) this.finish('complete');
+    const now = this.now();
+    this.prune(now);
+    if (this.incident && now >= this.incident.endMs) this.finishIncident(true);
   }
-  private chunk(phase: 'before' | 'after'): void {
-    const value = this.current;
-    if (!value?.samples.length) return;
-    const samples = value.samples.splice(0);
-    this.enqueue(
-      'performance_anomaly_samples',
-      { id: value.id, phase, part: value.part++, samples },
-      value.bytes + 1024,
-      samples.length,
-    );
-    value.bytes = 0;
-  }
-  private finish(reason: 'complete' | 'shutdown'): void {
-    if (!this.current) return;
-    this.chunk('after');
-    const value = this.current;
-    this.enqueue('performance_anomaly_end', {
-      id: value.id,
-      reason,
-      sampled: value.count,
-      postSamples: value.postSamples,
-      omittedContextSamples: this.coverage.omittedContextSamples - value.omittedAtStart,
-      elapsedSinceTriggerMs: Math.max(0, this.now() - value.started),
-      observedPostSpanMs: Math.max(0, (value.lastObserved ?? value.started) - value.started),
-      postIncomplete: reason === 'shutdown' && this.now() < value.deadline,
-      coverageAfter: { ...this.coverage },
-    });
-    this.current = null;
-  }
-  private enqueue(
-    stage: PendingPerformanceRecord['stage'],
-    evidence: Record<string, unknown>,
-    estimate?: number,
-    samples = 0,
-  ): void {
-    const bytes = (estimate ?? Buffer.byteLength(JSON.stringify(evidence))) + 512;
-    if (
-      bytes > PERFORMANCE_WINDOW_LIMITS.chunkBytes ||
-      this.pendingBytes + bytes > PERFORMANCE_WINDOW_LIMITS.pendingBytes
-    ) {
-      this.coverage.omittedRecords++;
-      this.coverage.omittedContextSamples += samples;
-      return;
-    }
-    this.pending.push({
-      record: {
-        id: randomUUID(),
-        windowId: evidence.id as string,
-        stage,
-        evidence,
-        source: {
-          time: new Date().toISOString(),
-          sessionId: this.journal.sessionId,
-          hostSessionId: this.journal.hostStartupSessionId,
-          queuedAfterSequence: this.journal.health().sequence,
-          recordSequence: ++this.sourceSequence,
-          monotonicMs: this.now(),
-        },
-      },
-      bytes,
-    });
-    this.pendingBytes += bytes;
-    this.startWriter();
-  }
-  private startWriter(force = false) {
-    if (this.writing || this.exporting) return;
-    if (!force) {
-      this.batchTimer ??= setTimeout(() => {
-        this.batchTimer = undefined;
-        this.startWriter(true);
-      }, 50);
-      this.batchTimer.unref();
-      return;
-    }
-    clearTimeout(this.batchTimer);
-    this.batchTimer = undefined;
-    const writing = this.journal.withSystem(() =>
-      this.drain()
-        .catch((error: unknown) => {
-          this.writeFailures++;
-          this.writeError = diagnosticValue(error);
-          if (this.nextAttemptAt <= Date.now()) this.nextAttemptAt = Date.now() + 1000;
-        })
-        .finally(() => {
-          if (this.writing === writing) this.writing = undefined;
-          if (!this.closed && (this.pending.length || this.spool?.health().unreadableFiles)) {
-            clearTimeout(this.retryTimer);
-            this.retryTimer = setTimeout(
-              () => {
-                this.retryTimer = undefined;
-                this.startWriter(true);
-              },
-              Math.max(
-                this.spool?.health().unreadableFiles ? 1000 : 50,
-                this.nextAttemptAt - Date.now(),
-              ),
-            );
-            this.retryTimer.unref();
-          }
-        }),
-    );
-    this.writing = writing;
-  }
-  private remove(ids: string[]) {
-    const committed = new Set(ids);
-    this.pending = this.pending.filter((item) => {
-      if (!committed.has(item.record.id)) return true;
-      this.pendingBytes -= item.bytes;
-      return false;
-    });
-  }
-  private async promote(records: PendingPerformanceRecord[]) {
-    let group: PendingPerformanceRecord[] = [];
-    let bytes = 0;
-    const commit = async () => {
-      await yieldIO();
-      await Promise.all(
-        group.map((record) =>
-          this.journal.recordCommitted(record.stage, performanceRecordEvent(record).evidence),
-        ),
-      );
-      group = [];
-      bytes = 0;
-    };
-    for (const record of records) {
-      const size = Buffer.byteLength(JSON.stringify(record));
-      if (bytes + size > 128 * 1024 && group.length) await commit();
-      group.push(record);
-      bytes += size;
-    }
-    if (group.length) await commit();
-  }
-  private async drain(): Promise<void> {
-    await yieldIO();
-    if (this.spool) {
-      let appendFailure: unknown;
-      try {
-        if (this.pending.length)
-          await this.spool.append(
-            this.pending.map((item) => item.record),
-            (ids) => this.remove(ids),
-          );
-        else await this.spool.initialize();
-      } catch (error) {
-        appendFailure = error;
-      }
-      if (Date.now() < this.nextAttemptAt) {
-        if (appendFailure)
-          throw new Error('performance_spool_append_failed', { cause: appendFailure });
-        return;
-      }
-      // The compressed spool is final retained evidence, not a copy to promote into SessionJournal.
-      // A full spool must be drained before new input is admitted again; an
-      // append failure cannot prevent already durable evidence from recovering.
-      if (appendFailure && this.pending.length)
-        await this.spool.append(
-          this.pending.map((item) => item.record),
-          (ids) => this.remove(ids),
-        );
-    } else {
-      const records = this.pending.map((item) => item.record);
-      await this.promote(records);
-      this.remove(records.map((record) => record.id));
-    }
-    this.writeError = null;
-    this.nextAttemptAt = 0;
+  snapshot() {
+    this.tick();
+    return this.ring.map(({ sample }) => sample);
   }
   health() {
+    this.tick();
     return {
-      ringSamples: this.ring.length,
-      ringBytes: this.ringBytes,
-      pendingBytes: this.pendingBytes,
-      pendingRecords: this.pending.length,
-      spool: this.spool?.health() ?? null,
-      writeFailures: this.writeFailures,
+      samples: this.ring.length,
+      bytes: this.bytes,
+      pendingRecords: 0,
       writeError: this.writeError,
-      coverage: { ...this.coverage },
-      active: this.current?.id ?? null,
-      limits: PERFORMANCE_WINDOW_LIMITS,
+      droppedWrites: this.droppedWrites,
+      queuedWrites: this.queuedWrites,
+      activeIncident: this.incident !== undefined,
+      closed: this.closed,
     };
   }
-  async close() {
-    if (this.closed) return;
-    this.closed = true;
-    clearTimeout(this.retryTimer);
-    this.retryTimer = undefined;
-    this.finish('shutdown');
+  async flush(): Promise<void> {
+    this.finishIncident(false);
+    await this.writes;
+  }
+  async close(): Promise<void> {
+    this.writeError = null;
     await this.flush();
-    this.journal.record('performance_context_health', this.health());
-  }
-  async flush() {
-    this.chunk('after');
-    clearTimeout(this.batchTimer);
-    this.batchTimer = undefined;
-    await this.writing;
-    this.nextAttemptAt = 0;
-    this.startWriter(true);
-    await this.writing;
-  }
-  incidentParticipant(): IncidentParticipant {
-    return this.evidenceParticipant('incident');
-  }
-  deliveryParticipant(): IncidentParticipant {
-    return this.evidenceParticipant('delivery');
-  }
-  private evidenceParticipant(kind: 'incident' | 'delivery'): IncidentParticipant {
-    const serialize = <T>(operation: () => Promise<T>): Promise<T> => {
-      this.exporting++;
-      // Pins and body writes mutate the same retained ledger. Reserve their
-      // position synchronously; waiting for a writer alone does not serialize pins.
-      const task = (this.writing ?? Promise.resolve()).then(operation);
-      const writing = task
-        .then(
-          () => undefined,
-          () => undefined,
-        )
-        .finally(() => {
-          if (this.writing === writing) this.writing = undefined;
-          this.exporting--;
-          if (!this.closed) this.startWriter();
-        });
-      this.writing = writing;
-      return task;
-    };
-    const source = () => {
-      if (!this.spool) throw new Error('performance_source_unavailable');
-      return this.spool.incidentParticipant(kind);
-    };
-    return {
-      producerId: 'performance',
-      prepare: (pinId) =>
-        serialize(async () => ({
-          ...(await source().prepare(pinId)),
-          sourceState: {
-            asOf: new Date().toISOString(),
-            health: this.health(),
-            memoryOnly: { included: false, reason: 'not-durably-committed' },
-          },
-        })),
-      commit: (pinId) => serialize(() => source().commit(pinId)),
-      release: (pinId) => serialize(() => source().release(pinId)),
-    };
+    this.closed = true;
   }
 }

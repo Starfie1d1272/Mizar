@@ -32,7 +32,6 @@ import {
   type Production,
 } from './client';
 import { Settings } from './Settings';
-import { DiagnosticDeliveryNotice } from '../debug/DiagnosticDeliveryNotice';
 import { Cs2Recovery } from './Cs2Recovery';
 import { useWorkspaceExitStatus } from './cs2-status';
 import './preparation.css';
@@ -321,9 +320,6 @@ export function PreparationPage() {
           >
             {cancellingEntry ? '正在取消…' : cancelFailed ? '重试取消' : '取消进入'}
           </Button>
-        ) : null}
-        {path === '/' && production?.mode === 'preparation' && window.__TAURI_INTERNALS__ ? (
-          <DiagnosticDeliveryNotice />
         ) : null}
 
         {!(path === '/settings' && tab === 'gsi') ? <Cs2Recovery production={production} /> : null}

@@ -1,131 +1,20 @@
-# 诊断接收器部署
+# 诊断反馈云端部署
 
-本清单是[技术诊断回传](../reference/diagnostics-delivery.md)的部署执行入口，不替代其采集、同意与保留规则。仓库包含接收器实现与部署配置；仓库内容本身不能证明云端当前部署或流量状态。客户端完成不等于遥测已交付。
+`Diagnostics Release` 在 `Release Promotion` 的 main 运行成功后，或手动触发时，检出 main、安装依赖、构建并检查 Worker，再使用 `DIAGNOSTICS_CLOUDFLARE_API_TOKEN` 部署。配置 `DIAGNOSTICS_ENDPOINT` 时部署后检查 `/health`。部署使用 `--keep-vars`，现有 Worker 变量不会被配置文件覆盖；启用接收需核对实际 `ACCEPTING` 为 `1`。
 
-## 限定资源与操作
+在 Cloudflare 的私有 `mizar-telemetry` R2 桶上配置 `feedback/` 前缀 14 天生命周期规则。Worker 使用 `DIAGNOSTICS_BUCKET` 和 `FEEDBACK_LIMITER` 绑定，`ACCEPTING=0` 可暂停反馈。使用 Wrangler Secret 配置 `TELEGRAM_BOT_TOKEN` 和 `TELEGRAM_CHAT_ID`；可选的 `FEEDBACK_VIEW_BASE_URL` 指向受保护的反馈记录查看入口。Telegram 不包含用户描述或联系方式。
 
-| 对象 | 已知目标 | 拟执行的变更 |
-| --- | --- | --- |
-| Cloudflare 账户 | `754634a82d628d202a3da6771b5fb348` | 只在此账户操作，不改变套餐或账单设置 |
-| Worker | `mizar-diagnostics` | 部署接收、身份校验、维护检索/读取与定时清理；版本预览和正文日志关闭 |
-| HTTPS 入口 | 客户端使用 `https://diagnostics.starfie1d.top`；服务器上游为 `https://diagnostics-origin.starfie1d.top` | 国内入口直连维护者服务器，专用上游域名绑定同一 Worker；保留旧 `workers.dev` 供旧客户端及发行管理读取，关闭预览 URL，不开通 R2 公共入口 |
-| R2 Standard | 已准备的私有 `mizar-telemetry` | 绑定唯一桶；正文只写 `v1/` 前缀，读取/撤回/到期清理仅作用于该前缀；添加七天到期规则前先读取并保留已有规则 |
-| D1 | `mizar-telemetry`，ID `e85505ac-5388-471c-abbe-7a4d9e15bde7` | 绑定唯一数据库；创建诊断专用表/索引，不存正文，不修改未知表或其他数据库 |
-| 定时器 | 该 Worker 的 Cron Trigger | 有界分批清理七天正文及过期索引，失败保留待处理状态并重试 |
-| 客户端 | 正式产品默认配置维护者接收地址，可由环境覆盖 | 地址选择见[回传契约](../reference/diagnostics-delivery.md#当前实现阶段)；配置存在不证明生产接收能力，仍默认关闭并要求明确同意 |
+国内入口使用 [Caddy 配置](../../scripts/diagnostics/ingress.caddy)：`request_body` 的 `max_size 11MB`，`handle /v1/diagnostics/*` 代理到 Worker，并以 `X-Mizar-Client-IP` 传递客户端地址。Worker 以 11 MiB 限制整个 multipart 请求、以 10 MiB 限制 ZIP 附件，与入口 `max_size 11MB` 一致；仅当 `cf-connecting-ip` 为可信入口 `47.103.131.158` 时才采用 `X-Mizar-Client-IP` 作为限流键。部署完成后检查生命周期规则、Secret、健康端点以及实际代理路径。
 
-部署前先只读核实桶的私有状态、现有生命周期规则、D1 表及账户现有 Worker。目标资源或状态与清单不一致时停止写入，不通过删除或覆盖未知配置解决。实际域名、代码 head、schema 摘要、绑定、配额变量和验证结果须在执行记录中补齐。
+## 旧诊断系统一次性退役清单
 
-## 权限与密钥
+新反馈链路正式切换时，由维护者手工依次执行；每一步先确认对象和范围，再执行不可逆删除。
 
-临时部署凭据使用账户范围 API Token，不使用 Global API Key。需要的权限组为 `Workers Scripts Write`（Worker、绑定、secret 与 Cron）、`D1 Write`（仅拟执行诊断 schema）、`Workers R2 Storage Write`（读取/修改目标桶生命周期）。这些管理 API 权限属于账户范围，不能将它描述成只具有单桶或单库能力；执行程序必须额外核对上述准确账户、名称、数据库 ID 和前缀。部署结束后可撤回临时管理 Token。
-
-Worker 运行时只持有上述 R2/D1 绑定，不持有管理 API Token、R2 S3 凭据或其他服务绑定。运行时需要的 secret 名称为：
-
-- `INGEST_SIGNING_KEY`：签发/校验安装身份的短期接收令牌。
-- `IP_HASH_KEY`：对用于短时滥用限流的网络地址生成键，不在诊断索引中保存原始地址。
-- `ADMIN_KEY`：维护检索、有限读取与接收器健康接口；不得进入客户端、公开页面、日志或诊断包。
-
-维护者在安全环境中生成并配置 secret；仓库、PR 和执行记录只记录名称及是否设置，不记录值。客户端使用每安装独立登记证明，不嵌入上述共享密钥。接收器发行不需要 DNS、KV、Durable Objects、Queues、RivalHub、用户电脑或其他生产数据权限；国内入口的域名和服务器配置由维护者单独管理，不给发行 Token 扩权。
-
-## 国内入口
-
-`diagnostics.starfie1d.top` 的仅 DNS A 记录指向维护者上海服务器 `47.103.131.158`（当前沿用该域已有的泛域名 A 记录，不配置 AAAA）。[Caddy 配置](../../scripts/diagnostics/ingress.caddy)作为独立文件导入 `/etc/caddy/Caddyfile`，由 Caddy 自动管理公开证书，只转发诊断协议路径到同一 Worker 的自定义域 `diagnostics-origin.starfie1d.top`。两段均验证 HTTPS 证书，不固定 Cloudflare IP、不改系统 DNS、不重定向到 `workers.dev`。上游自定义域的 DNS 和证书由 Cloudflare 管理，旧入口保持启用。
-
-入口不缓存或落盘正文、不启用访问日志，拒绝维护接口和其他路径；请求正文限额与接收器的压缩批次上限一致。Caddy 从连接对端覆盖 `X-Mizar-Client-IP`，保留原认证、Origin 和诊断头。接收器仅在 Cloudflare 给出的连接地址是上述服务器且请求位于专用上游域时采用该 IPv4 地址；缺失或非法时拒绝，其余来源忽略转发头。限流仍按客户端当天加盐地址计算，不让所有用户共用代理 IP，也不允许调用者伪造转发头绕过限流。这里只决定限流身份，不能替代安装凭据或维护鉴权。变更服务器出口地址或增加 IPv6 时，须同时审查[接收器入口](../../apps/diagnostics-worker/src/ingress.ts)和 Caddy 配置。
-
-部署先保存原配置，在服务器执行 `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`，通过后无中断 reload。验证国内直连入口、专用上游证书、旧入口保留、维护路径拒绝及其他站点健康；随后用真实客户端执行公开的合成诊断登记、许可、上传持久确认和撤回，不能以一次 HTTP 401 代替收数。验证入口：`pnpm --filter @mizar/companion exec tsx ../../scripts/diagnostics/probe-ingress.mjs --production <报告文件>`，只生成独立合成身份，不读取真实用户记录。客户端积压跨入口重试、R2 原字节、D1 幂等与撤回及限流隔离由 `tests/diagnostics/ingress.test.ts` 验证。
-
-## 验收与保留的准确含义
-
-部署前验证真实客户端到本地 Worker/R2/D1 模拟运行时的完整链路：同意、原始记录、gzip 批次、持久确认、重启、幂等重试、索引检索、实际包读取及撤回；另外验证来源/摘要/大小/认证拒绝，写入或索引失败不能确认，撤回与进行中上传竞争，以及到期清理。不得只断言 HTTP 400 或生成文件。
-
-正文截止时间为首次签名许可后七天与原包创建后九十天的较早者。客户端在第一次落盘前只写一次 gzip MTIME，此时间属于 SHA 覆盖的原始字节。签发请求声明该创建时间，签名许可同时绑定它；接收端独立核对证书、原始/封装 SHA 与 MTIME，虚报新时间不能给相同旧原包续期。公开许可封入标准 gzip FEXTRA，不是凭据，仍须独立 Bearer。许可响应丢失、封装/状态提交失败都只能重取同一许可，首次封装摘要也固定，不重复累计索引。
-
-最小许可围栏包含原始摘要、安装标识、首次登记/签发时刻、创建时刻、同意修订及首个封装摘要；其到期索引为原包创建后九十天，分批清除。超期原包即使围栏已删也返回 410。重写时间会改变原包摘要，属于不同内容，不能宣称抵挡凭据持有人任意重新制作数据。安装身份采用随机 UUIDv7（时间与身份绑定，不使用硬件标识），正常登记和上传最多到该身份创建后九十天；短期令牌截止于此。到期自动换新身份，旧未确认包保持本机副本和原因，不能换身份重签；后续入队记录仍须通过原始来源时间和同意边界检查。缺失/未来时钟均明确保留而非冒充成功。[UUIDv7](https://www.rfc-editor.org/rfc/rfc9562.html#name-uuid-version-7)、[gzip MTIME](https://www.rfc-editor.org/rfc/rfc1952.html#section-2.3.1)
-
-安装/撤回记录在九十天身份期关闭且关联正文和索引均已清除后删除，正常最迟约创建后一百八十天，受 Cron 分页进度影响。所有正常身份、重放、撤回围栏均有限期，没有永久候选。客户端保留有界旧身份删除证明，既允许轮换后关闭时撤回旧数据，也在最大索引期限后向服务端实际确认关闭；不能仅凭本地时钟删除证明。不存在安装且没有残留正文定位/索引时，服务端才明确返回关闭确认；残留孤儿信息返回未确认。许可时间/身份新增索引与清理成本必须计入容量。签名密钥轮换保留有效许可验证能力或明确拒收影响，不重新签发旧包。
-
-正文在七天到期后拒绝读取并请求物理删除。Cron 清理和 R2 生命周期是实际删除机制，不能把到期不可读说成物理删除已完成；Cloudflare 的生命周期删除通常在到期后二十四小时内执行，已有对象规则变更或故障可能延迟。撤回只有完成确认的删除才清除客户端待同步意图。[R2 生命周期行为与所需权限](https://developers.cloudflare.com/r2/buckets/object-lifecycles/)
-
-九十天索引只保留可识别的安装/会话、时间、版本、事件计数与故障计数等检索信息，不保留原始日志正文、路径、错误堆栈或全部逐操作详情；七天正文定位与九十天会话索引分开过期。首次同意必须明确说明索引也可识别且保留九十天，不能只写正文七天让人误认为全部删除。
-
-配额数值在最终采集器量测后确定，部署默认拒绝接收，审批记录再填准确预算并启用。须量测正常多场、异常突发及 10/30/100 安装，包含离线恢复、PUT 次数、D1 表与索引大小以及 `rows_read` / `rows_written`；不能沿用旧的每日 12 MiB/256 云批或用截去原因缩减数据。D1 索引更新也计写入量，账户共享额度与应用预算不能冒充全账户零元硬封顶。[D1 计费与索引写入](https://developers.cloudflare.com/d1/platform/pricing/)
-
-部署记录应列明实际变更的 Worker、绑定、secret 名称、schema、限流/配额、保留规则和接收状态。接收器部署与客户端发行分别记录。
-
-## 当前可审查实现
-
-`apps/diagnostics-worker` 使用原生 Worker、R2 与 D1 绑定，没有新增服务框架。`wrangler.jsonc` 关闭 `workers.dev` 与预览 URL，`ACCEPTING` 和所有接收预算均为零；不能据此推断云端实际状态。schema 只创建诊断所需表；body 定位与安装身份、会话索引分开，七天清理不保留九十天的逐批正文定位。每次上传先原子预留 D1 预算与身份，再按摘要写私有 gzip；原始保留时钟不因重试重置。正文确认只在 R2 与索引都已持久之后发送，真实 SQLite 索引失败保留重试状态；重试不重复计数。
-
-D1 维护已登记写入者数量。并发撤回先封禁身份，再删除正文和索引；仍进行中或无法确认结束的写入者会令删除状态保持 pending。正常写入者在异步写入停止后关闭计数并再次检查撤回，后续请求才能确认 complete。接收器进程在计数关闭前崩溃属于客观不确定性：重试可以恢复完整正文接收，但不能伪造旧写入者已退出。到期/撤回持续清理正文，过期后去掉该不确定记录的检索元数据，只保留最小隔离定位和计数直至其真正关闭或经独立证据修复；不得以清理了当前可见对象冒充完整删除。隔离记录不参与维护者检索，不允许重新登记使旧身份复活。撤回立即用安装撤回标记屏蔽两种列表和正文，即使后续 SQLite 删除失败也不可见；Cron 会继续清理撤回索引。安装/撤回记录按上文固定身份和关联索引期限清理；撤回不会重新开启身份。未知写入者属于尚不能证明结束的异常隔离记录，须真实关闭或独立证据修复后才清除，受总分配预算保护；不得将这种客观未完成状态包装成正常永久围栏或删除已完成。
-
-清理使用稳定的安装/批次复合主键，不跨 await 保存可复用 SQLite rowid。认领事务重新检查到期/撤回及 writers=0，写入唯一清理令牌；R2 删除完成后的 D1 删除仍须匹配同一次令牌，两个清理器交错或新上传复用 rowid 都不能误删新批。每轮最多一百个已关闭批次、每条认领/删除语句最多四十八个复合键，含令牌和时钟不超过 D1 一百个绑定参数限制；未知写入者另按稳定主键及原 owner 重查，不能把过时快照写回新记录。[D1 限制](https://developers.cloudflare.com/d1/platform/limits/)完整性读取在到期时立即拒绝，物理删除另有真实结果；未知写入者不阻挡健康过期正文清理。原始 IP 只用于当天加盐限流键，不写 D1。维护读取须独立 ADMIN_KEY，拒绝浏览器 Origin；原始诊断不提供公开链接。接收端不解压或重新筛选完整正文，维护读取器必须验证 SHA 与实际展开上限。
-
-源码和 schema 位于仓库；部署身份、实际 HTTPS 入口、预算和云端状态以对应执行记录与实际配置核实。
-
-维护接口使用相同私有 ADMIN_KEY：`GET /admin/health` 返回本应用当天预留计数、开放写入者与 D1 分配体积，不代表 R2 账户实际总用量；`GET /admin/sessions` 可按安装/会话、版本、原始 UTC 范围及是否有错误筛选；`GET /admin/batches?installation=...` 返回七天正文定位。两种列表均有最多一百行与明确 nextCursor，时间相同也可完整分页；正文使用 `GET /admin/bodies/<installation>/<sha256>` 私下读取并校验。`POST /admin/cleanup` 与定时器执行相同有界清理。维护鉴权不放 URL 参数，原始包没有公共链接。Cloudflare 账户实际资源用量通过管理界面或具有相应权限的只读管理 API 核实。
-
-接收器还有 D1 分配体积停收阈值 `DATABASE_BYTES`，以实际 D1 `meta.size_after` 检查表、索引及分配空间；默认零，只有审批后才填值。它是保守的应用停收阈值，并发会有少量在途预留，不是账户零元硬封顶。阈值留出撤回/清理空间，不会自动 VACUUM、变更套餐或改其他库；分配空间未回收时需维护者核实后再恢复接收。完整容量模型需把该阈值、未知写入者隔离状态及所有索引计入。[D1 返回的大小与行统计](https://developers.cloudflare.com/d1/worker-api/return-object/)
-
-故障索引按实际来源 envelope 解析，而不是按阶段名子串猜测：浏览器 failure/任务终态、Host 原始失败结果、性能窗口中的原始异常、遥测、业务原始错误和结构化服务错误共用分类。`failures` 为“含故障证据的记录数”，不声称独立事故数或现场根因；`failure_kinds` 为精简类别集合，正常取消和仅输入静默不等于故障。跨批次累计类别和计数，健康后续批次不能清除已有证据。源范围取浏览器自身 UTC、每条 Host 原始 UTC、恢复窗口源记录/原始异常/样本 UTC；已知延迟来源时钟未知时明确计数，不拿收集时间冒充发生时间。索引只是会话范围，精确事件仍以七天完整正文为准。延迟浏览器异常同样按真实发生时间检查同意，不能借延迟写盘补传同意前证据。
-
-接收许可的每日新摘要数量与正文批次数分别计数，均受同一全局批次数预算上限约束；单安装仅受字节预算和既有短时限流约束；重取既有许可不新增围栏或重复扣签发配额。真实 D1 事务验证并发同摘要签发只记一次，跨日正文重试不会把昨日许可配额带入新日。仅申请许可不传正文也不能无限积累围栏。旧版围栏 SQLite 分配量测不适用于新增创建/到期索引后的 schema，最终有限期限版本须重新量测并保留准确源码身份。
-
-## 发行同步与首次接管
-
-Release Promotion 成功完成后，通过 `workflow_run` 触发独立的 Diagnostics Release；不依赖 `GITHUB_TOKEN` 发布 Release 后不会触发的普通 `release` 事件。先核对原仓库、main、成功晋级作业、实际公开 Release、标签和已签产品清单，再构建该精确源码的接收器，不部署运行时最新 main。预发布、未公开草稿和已被新 Stable 取代的历史恢复记录跳过原因，不进入生产环境。接收器使用固定生产并发组，正式同步和手动恢复不会交错。接收器失败独立可见，不反向阻断客户端发行或 Box Sync。
-
-首次接管必须先完成上文资源、协议、实际版本与隐私边界审查。在 GitHub 建立受保护的 `diagnostics-production` Environment，限制部署控制流程来源为 `main`。只让独立接收器同步作业使用它，客户端发行、预发布和草稿不经过该环境。审核策略按已批准的自动化权限设置；要求每次人工审核会使自动同步等待。不得把创建同名空 Environment 当作已完成保护。
-
-仅在这个 Environment 配置：
-
-- Secrets：`DIAGNOSTICS_CLOUDFLARE_API_TOKEN`、既有 `DIAGNOSTICS_ADMIN_KEY`。部署 Token 仅需目标账户的 Workers Scripts 写权限和 D1 读权限；不申请 D1 写、R2 管理、DNS 或账单权限。账户级权限不能声称只限单 Worker，脚本另核对目标。
-- Variables：`DIAGNOSTICS_ENDPOINT` 是发行管理健康读取地址，仍为既有的 `https://mizar-diagnostics.duxinyu475.workers.dev`，与国内客户端入口分开；`DIAGNOSTICS_BASELINE_VERSION` 为接管时实际全量部署的 Cloudflare 版本 ID；`DIAGNOSTICS_BASELINE_TAG` 为已核实的最低允许客户端正式版本，不猜测旧线上源码。
-- `DIAGNOSTICS_CONFIG_SHA256` 与 `DIAGNOSTICS_SCHEMA_SHA256` 为实际配置（包含固定入口、已启用的 workers.dev 与关闭的预览）、SQLite schema 的审查摘要。先冻结安装依赖，在已有安全凭据环境中执行 `node scripts/diagnostics/release.mjs inspect`，只输出版本 ID、摘要和迁移名称。这个只读命令不设置变量、不生成运行时密钥，也不证明真实收数验收已完成。原始配置与凭据不上传为构件。
-
-接管要求已有 `d1_migrations` 记录与源码迁移名称一致，线上 schema 与源码在本地空库生成的 schema、已审摘要都一致。此前手工初始化但没有迁移记录时，先独立核实实际 schema 并按已审迁移流程登记；自动同步不创建迁移账本、不执行 `0001`，也不把未知表删掉来凑齐摘要。后续新增迁移必须先独立审查兼容性、只应用尚未应用的增量，并核验更新基线；本实现遇到待迁移或 schema 漂移明确阻断，不自动执行数据库写入。
-
-部署使用锁文件固定的 Wrangler，先准备共享协议与 Worker，再生成冻结模块。摘要覆盖 Worker、完整共享协议、锁文件、工作区与 TypeScript 构建配置及实际模块字节。使用 `versions upload --keep-vars` 和指定版本的全量切换，不调用会同步路由和定时器的普通 `deploy`。仓库零预算模板不作为生产变量发送，既有三个运行时密钥、接收预算、资源绑定、限流、清理计划、入口和正文日志边界保持不变。旧部署可保留已停用的 INSTALLATION_DAILY_BATCHES 变量，它仍纳入配置摘要，但接收器不再读取或执行该限制；无需为删除它新增迁移。其他额外绑定、兼容日期变化、无法证明的版本、最新未核验上传版本或配置差异都会阻断。预算调整先核实实际配置并更新已审摘要；自动发行继续保留线上变量。
-
-每次当前正式发行都检查实际部署。线上已具有相同输入与模块摘要时仍核验数据库、配置、event/2、实际 HTTPS 接收器版本与预算，记录 `matched`；需要更新时记录 `deployed`。健康检查只读取维护接口，不上传用户诊断，不能替代真实登记、许可、持久确认和清理验收。 新接收器在私有健康响应中另报即将处理的过期／撤回条目数（各自上限 101）。调试窗口内可聚合 `diagnostics_capacity_denied`、`diagnostics_storage_unconfirmed` 和 `diagnostics_cleanup_pressure` 结构化事件；字段只包含阶段、固定原因及计数。常驻日志设置沿用生产基线。
-
-### 按已审源码完成首次接管
-
-旧正式标签可能不含 `deploymentVersionId`，不能通过手动恢复旧标签来部署尚未发行的实现，也不能把新源码标记为旧发行。首次接管使用独立的 `bootstrap` 身份，只记录准确 SHA、输入和模块摘要，不宣称客户端已经发行；后续正式同步仍要求已签公开发行身份。以下操作由有 Cloudflare 权限的本地执行者完成，准备命令本身不访问生产。
-
-1. 从原仓库更新 `origin/main`，使用已完成审查、包含当前 main 的准确提交创建干净工作树。设 `ROOT` 为该工作树绝对路径，`REVIEWED_SHA` 为其完整 40 位 SHA，`OUT` 为工作树外的绝对输出目录。准备与激活都会检查 SHA，首次准备还要求构建输入无修改；不要填写猜测的提交或未审工作区。
-2. 在 `ROOT` 执行 `pnpm install --frozen-lockfile`、`pnpm --filter @mizar/diagnostics-worker... --fail-if-no-match run build` 和对应 `run typecheck`。执行 `node scripts/diagnostics/release.mjs prepare-bootstrap "$ROOT" "$REVIEWED_SHA" "$OUT"`。保留 `candidate.json`、冻结 bundle 与配置；此时没有上传或切流量。
-3. 在安全凭据环境设置 `CLOUDFLARE_API_TOKEN`（上述部署 Token），执行 `node scripts/diagnostics/release.mjs inspect`。独立核实账户、旧版本实际源码、R2 私有状态与生命周期、D1 schema/迁移账本、预算、三项 secret 是否存在、关闭日志和预览、Cron 与既有路由。工具只读取，不补迁移或配置。固定 workers.dev 入口必须已启用，账户子域必须为 `duxinyu475`；否则停止并单独核实，不能通过关闭入口使检查通过。自定义域名不能代替旧客户端入口，工具不创建、删除或修改路由。未知绑定或状态均阻断。
-4. 将本次核实的版本 ID、配置摘要、schema 摘要分别设为 `DIAGNOSTICS_BASELINE_VERSION`、`DIAGNOSTICS_CONFIG_SHA256`、`DIAGNOSTICS_SCHEMA_SHA256`。将经独立核实兼容的最低正式客户端标签设为 `DIAGNOSTICS_BASELINE_TAG`，这不是新 Worker 的发行标签。设置准确的 `DIAGNOSTICS_ENDPOINT` 及既有 `DIAGNOSTICS_ADMIN_KEY`。对比候选 schema 与实际 schema、迁移名称；不一致须先独立审查增量迁移，禁止重放初始化脚本或伪造账本。
-5. 在受控部署窗口执行 `node scripts/diagnostics/release.mjs bootstrap "$ROOT" "$REVIEWED_SHA" "$OUT"`。这是实际上传并切换全量生产流量的命令，不是 dry-run。它仅接管基线版本或恢复同一 SHA 的接管，保留变量、secret、路由与定时器；激活后核对实际版本、event/2、预算、schema 和私有健康结果。失败先读 `result.json` 核实阶段与远端状态，不能盲目重试或擅自切回。
-6. 按本页完成真实登记、许可、gzip 持久确认、维护读取、撤回和清理验收，覆盖既有客户端；记录实际结果，不能以健康响应代替。再将核实的基线与凭据配置到受保护的 `diagnostics-production` Environment。后续正式 patch 晋级会自动同步其准确发行源码；不需要先发布 RC。预发布仍跳过，首次接管不会发布 GitHub Release。
-
-首次接管前记录准确旧版本与兼容性证据。确需回退时按下一节受控回退步骤处理，不能假设旧版本具备新增私有身份字段；回退后用其实际能力核验既有客户端，并将自动同步保持阻断直至重新建立已核实基线。任何管理权限、生产启用或数据库修订均应遵循既有批准范围。
-
-### 失败与恢复
-
-在对应 Diagnostics Release 的 `diagnostics-source-*` 查看来源或跳过原因，在 `diagnostics-deployment-*` 查看 `candidate.json` 与 `result.json`。记录客户端 tag/SHA、输入和模块摘要、前后部署/版本 ID、迁移清单、失败阶段及验证状态；不包含令牌、原始配置、预算值或诊断正文。上传或激活前先保存状态，后续失败不会写成成功，也不撤销已公开的客户端。
-
-上传成功但未切换时，重跑会核对并复用来自同一前置版本的相同构件；已切换但健康检查失败时，再次核实线上版本与配置，不重复部署。可在 Diagnostics Release 手动填写同一个已公开正式版本的 `tag` 恢复，不重新构建客户端或重走客户端发行。历史标签低于最新 Stable 时记录 `superseded` 并跳过，不妨碍旧发行补传资产；执行前若出现更新版本、低于接管基线或低于当前接收器记录则拒绝降级。缺少私有版本回读能力的旧源码也在准备阶段拒绝自动部署。无法核实状态、混合流量或配置变化时停止，不盲重试。
-
-如确需回退，先从 `result.json` 取得此前实际版本，审查该版本与当前数据库、新旧客户端的兼容性，再在受控部署窗口切回该准确版本并重新验证。这里不提供绕过版本检查的 `force` 参数，也不自动回退；Worker 版本回退不会恢复 D1/R2 数据或撤销迁移。首次接管仍须完成真实自动部署、失败恢复与获准的上传持久确认，不能仅凭代码合并或 CI 通过宣称生产已同步。
-
-此异步链用于现有 event/2 的向后兼容更新，不保证新能力先于客户端上线。未来新增接收协议或改变客户端最低接收能力时，必须先扩展明确的兼容契约与前置部署验证，服务端通过后才公开依赖它的客户端；不能只沿用发行后同步并宣称满足这个顺序。
-
-## 集成采集容量验收
-
-采集频率、队列容量、接收限额或清理策略变更时，须针对当前实现重新量测并保存报告。合成输入和本地运行结果不能证明线上额度或 Windows / CS2 实机表现。
-
-
-既有 `scripts/diagnostics/measure-capacity.mjs` 使用当前 document event/2 HTTP 合同；Host 合成输入沿当前 DesktopLog 的 event/2 字段，在追加前按一 MiB 目标轮转，人工导出读取该夹具已提交的 Host 分段和模拟内存状态；每分钟等待所有源文件的身份和字节游标持久确认，不能只凭某个相同偏移判定已读完。ProgramChat 只计聊天输入，不再把技术控制台和 Host 操作复制进 SessionJournal。应用只有一个实际待传队列；应用关闭后通过当前恢复流程补扫保留的 Host 与性能来源，并逐个核对 Host 非聊天事件和文档 eventId。聊天正文的排除及其传输序号缺口分别保留计数，不把这些排除称为技术事件丢失。
-
-可在仓库根目录复测有界样本，先按工作区构建图准备 Companion 依赖，再运行：
-
-```sh
-node --import ./apps/companion/node_modules/tsx/dist/loader.mjs scripts/diagnostics/measure-capacity.mjs /tmp/capacity.json --profile-only --minutes=2 --artifacts=/tmp/capacity-artifacts
-```
-
-`--minutes` 在样本模式可设 1–120；省略参数的原完整模型仍使用 120 分钟输入及后续本地云端模拟。短样本不运行每日多用户、共享 IP 或积压容量模型，也不能据此批准云端配额。`--artifacts` 可选，保留实际导出路由生成的 ZIP 与内部清单；工具调用当前离线读取器验证正文、控制台记录与聊天排除。报告记录源码与文件摘要、实际字节、批数、导出测量及输入频率。
-
-所有输入时间均为加速模型，真实采集定时器与批次时钟不随模型时间加速；报告中的补扫是当前保留源恢复，不能称为实际两小时的发送节奏。Host 正文与 pin 回执是按现行合同生成的公开合成输入，不证明 Windows 原生 writer、游戏或保存对话框执行。实际网络发送被暂停且拦截；样本执行无外部账户请求。全量容量结论仍须另看当前完整模型与实机报告，不沿用旧版容量数字。
+1. 停用旧持续上传入口：确认已发布版本不再向旧入口上传，并撤下旧上传路由或将其返回关闭状态。
+2. 确认并删除旧 R2 `mizar-telemetry` 桶下 `v1/` 前缀的全部对象；保留 `feedback/` 前缀。
+3. 确认并删除旧 D1 `mizar-telemetry` 数据库。
+4. 清理旧 Cron 触发器，并在旧 GitHub Environment 中删除 `DIAGNOSTICS_CONFIG_SHA256`、`DIAGNOSTICS_SCHEMA_SHA256`、`DIAGNOSTICS_BASELINE_*` 和 `DIAGNOSTICS_ADMIN_KEY`。
+5. 为 `feedback/` 前缀配置 R2 14 天对象生命周期规则。
+6. 通过 Wrangler Secret 配置 `TELEGRAM_BOT_TOKEN` 与 `TELEGRAM_CHAT_ID`。
+7. 更新 `47.103.131.158` 上的 Caddy 配置（`max_size 11MB`）并 reload。
+8. 通过国内代理实际上传一份接近 10 MiB 的诊断包，确认返回 201、R2 出现 `feedback/<日期>/<编号>/`、Telegram 收到含日期与路径的通知，且直连 Worker 伪造 `X-Mizar-Client-IP` 不改变限流键。

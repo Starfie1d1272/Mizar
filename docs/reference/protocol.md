@@ -18,7 +18,7 @@
 
 Mizar 契约严格校验结构、版本与大小，各契约独立演进；破坏性变化升级对应版本，不同步抬升所有通道。提供方 DTO 的兼容规则留在其适配器，不替代 Mizar 契约。
 
-所有桌面 IPC 共用一份 Rust 声明，生成原生命令签名、窗口权限和 TypeScript 参数与结果校验。Web 通过统一传输入口验证参数和 Host 回执，诊断事件交接复用同一入口；调用方不能自行声明结果类型。诊断固定回执校验日志范围、累计丢失和分段信息。更新、游戏停止和备份恢复只授予准备中心窗口，诊断导出授予有入口的制作及诊断窗口。诊断正文等不透明数据由所属领域继续校验。CS2 状态忙碌时只表示当前操作，完整状态用于核对恢复结果。确认制作收尾还要读取并校验本地 OBS 与网站来源收尾证据。
+所有桌面 IPC 共用一份 Rust 声明，生成原生命令签名、窗口权限和 TypeScript 参数与结果校验。Web 通过统一传输入口验证参数和 Host 回执，诊断事件交接复用同一入口；调用方不能自行声明结果类型。更新、游戏停止和备份恢复只授予准备中心窗口，诊断导出授予有入口的制作及诊断窗口。诊断正文等不透明数据由所属领域继续校验。CS2 状态忙碌时只表示当前操作，完整状态用于核对恢复结果。确认制作收尾还要读取并校验本地 OBS 与网站来源收尾证据。
 
 带预期修订的修改在提交时核对；哪些请求需要该字段以对应路由为准，不给严格请求结构自行添加字段。冲突不自动覆盖草稿，也不能因为同为 HTTP 409 就重放；生命周期合同的 `status/error/retryable` 决定允许的自动重试，文案不参与机器判断。未知副作用先核对原操作，不能按未执行处理。
 
@@ -331,39 +331,24 @@ Host 私有 `POST /operator/runtime/camera-session` 通过 `host-start/begin/pul
 
 这些能力由 Host 持有文件选择、路径解析、进程验证和副作用，网页只提交有限意图。
 
-| 入口                                                | 边界                                                                               |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `preparation_status`                                | 准备中心、工作台底栏和连接比赛工具只读准备进度；取消和重试仍仅由准备中心与底栏发起 |
-| `GET /local/v1/demo-test`                           | 有限阶段、requestId、双方和 dataReady；数据就绪不证明选定 Demo 已加载              |
-| `POST /operator/runtime/demo-test`                  | 私有 `begin/playing/finish/complete/cancel`，重试原 requestId，未知结果保持隔离    |
-| `select_demo_file/start_demo_test`                  | 短期选择 token 与文件名，不接受网页任意路径；完成须 Host 确认退出与恢复            |
-| `set_cs2_preferences/cs2_config_status`             | 有限画质/帧率和当前恢复摘要；canPreserve 不是已完成备份或启动证明                  |
-| `select_cs2_installation/open_cs2_config_directory` | 原生选择或重新解析当前目录，不接收任意打开路径                                     |
+| 入口                                                | 边界                                                                                                      |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `preparation_status`                                | 准备中心、工作台底栏和连接比赛工具只读准备进度；取消和重试仍仅由准备中心与底栏发起                        |
+| `GET /local/v1/demo-test`                           | 有限阶段、requestId、双方和 dataReady；数据就绪不证明选定 Demo 已加载                                     |
+| `POST /operator/runtime/demo-test`                  | 私有 `begin/playing/finish/complete/cancel`，重试原 requestId，未知结果保持隔离                           |
+| `select_demo_file/start_demo_test`                  | 短期选择 token 与文件名，不接受网页任意路径；完成须 Host 确认退出与恢复                                   |
+| `set_cs2_preferences/cs2_config_status`             | 有限画质/帧率和当前恢复摘要；canPreserve 不是已完成备份或启动证明                                         |
+| `select_cs2_installation/open_cs2_config_directory` | 原生选择或重新解析当前目录，不接收任意打开路径                                                            |
 | `GET /local/v1/updates`、`POST /operator/updates`   | 正交更新状态（`staged`/`candidate`/`activity`/`lastError`）、检查、下载、取消与自动准备偏好，不回暂存路径 |
-| `install_update`                                    | 仅准备中心主窗口发起，Host 重新核对安装计划与运行资格                              |
+| `install_update`                                    | 仅准备中心主窗口发起，Host 重新核对安装计划与运行资格                                                     |
 
 试播 `cancel` 只用于尚未提交游戏启动的撤销；`complete` 在游戏停止和配置恢复后确认。试播隔离允许原生宿主调用 `mulnx-prepare` 准备或恢复游戏启动参数，仍校验 Host token、无网页来源及既有制作资格，不开放正式比赛写入。错误响应使用稳定 error/stage/operationId 与有限中文提示，原始原因只进入脱敏诊断。
 
 `mulnx-prepare` 的窗口尺寸仅接受当前事务的有限正整数 16:9 目标，不接受任意参数；清理/更新不借启动许可。更新安装不要求先打开 OBS，但未连接时须通过实际进程查询确认没有 OBS；未知或活动输出阻止安装。完整信任和恢复规则见[应用内更新](updates.md)。
 
-## 本机诊断历史
+## 本机诊断与反馈
 
-事件为 `mizar-diagnostic-event/2`，保留原生产者、序号、事件与业务身份。桌面 `persist_diagnostic_events` 回执确认该批持久化，不证明业务成功；浏览器 `POST /debug/control-event` 经本机来源校验，持久后 204，非法 400，无可用 writer 503。
-
-| 入口                                         | 语义                                                                                                       |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `POST /debug/support-exports`                | 接受可选的 ISO from/to 与 Host 日志状态，返回 exportId 和阶段                                              |
-| `read_support_log_state()`                   | 尝试冲刷 Host 待写日志并返回覆盖状态，便于诊断包说明尚未持久化的记录                                       |
-| `GET /debug/support-exports/:id`             | 固定任务状态与覆盖摘要                                                                                     |
-| `POST /debug/support-exports/:id/cancel`     | 请求取消，不证明 worker 已退出或输入已释放                                                                 |
-| `GET /debug/support-exports/:id/files/:name` | 受控附件下载，校验本机同源请求                                                                             |
-| `save_support_bundle(exportId)`              | 原生选择目标并保存既有 ZIP，不接收任意源路径或前端摘要                                                     |
-| `save_local_logs()`                          | 原生选择目标后使用独立兜底归档。ZIP 包含保留的本机日志和封存诊断正文，记录读取缺口并排除上传状态和其他配置 |
-| `Mizar.exe --export-logs <日志包.zip>`       | 无需启动 Companion 服务，由同一个归档 Worker 保存全部保留日志。随包运行时不可用时转用独立兜底归档          |
-
-`settled` 表示输入使用结束且已尝试收尾，要等待 worker 实际退出；单个终态消息不够。有效 ZIP 的临时清理失败仍可 ready，另报 `cleanupStatus:unconfirmed`，不删除有效包、不伪造正文缺口，也不声称资源全释放。
-
-人工包为单份 ZIP `mizar-support-bundle/3`，ZIP 内各条目通过 CRC 校验，保存时核对整包摘要。离线工具继续读取和校验旧版分卷及其覆盖索引。覆盖、保存租约和容量见[诊断架构](architecture.md#诊断证据历史与导出)。旧 `/debug/support-bundle` 不注册，旧包和日志保留原位。人工保存由使用者决定如何交付，云回传遵循[同意与撤回契约](diagnostics-delivery.md)。
+文档事件通过 `persist_diagnostic_events` 或 `POST /debug/control-event` 写入有界本机日志。`POST /operator/support-bundle` 生成一份即时脱敏包并返回 `exportId`；`GET /operator/support-bundle/:id/download` 下载该包，桌面通过 `save_support_bundle` 选择保存位置。`POST /operator/feedback` 接收问题描述、可选联系方式和附带诊断信息的选择，成功后返回反馈编号。详细边界见[反馈契约](diagnostics-delivery.md)。
 
 ## Program 统计与装备事实
 

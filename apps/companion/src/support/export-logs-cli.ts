@@ -1,16 +1,16 @@
 import { isAbsolute, join } from 'node:path';
-import { SupportExports } from './export-job.js';
+import { createSupportBundle } from './support-bundle.js';
 
 const [stateRoot] = process.argv.slice(2);
 if (!stateRoot || !isAbsolute(stateRoot)) throw new Error('absolute_state_root_required');
-
-const exports = new SupportExports(join(stateRoot, 'logs'));
-const started = await exports.begin({}, null);
-const settled = await exports.whenSettled(started.exportId);
-process.stdout.write(
-  JSON.stringify(
-    settled?.phase === 'ready'
-      ? { exportId: settled.exportId }
-      : { error: settled?.error ?? 'export_result_missing' },
-  ),
-);
+try {
+  const result = await createSupportBundle({
+    logsDirectory: join(stateRoot, 'logs'),
+    maxZipBytes: 32 * 1024 * 1024,
+  });
+  process.stdout.write(JSON.stringify({ exportId: result.exportId }));
+} catch (error) {
+  process.stdout.write(
+    JSON.stringify({ error: error instanceof Error ? error.message : 'export_failed' }),
+  );
+}

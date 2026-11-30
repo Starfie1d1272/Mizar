@@ -14,6 +14,8 @@ export function createDemoMutationGuard() {
         if (['GET', 'HEAD'].includes(request.method)) return;
         const path = request.routeOptions.url;
         if (!path?.startsWith('/operator/')) return;
+        // Evidence export neither mutates trial or match state nor should it block starting a trial.
+        if (path === '/operator/feedback' || path === '/operator/support-bundle') return;
         if (!isTrialPending() && demoTest.get().active !== true) {
           if (!path.startsWith('/operator/runtime/')) formalMutations.add(request.id);
           return;
@@ -27,8 +29,6 @@ export function createDemoMutationGuard() {
             '/operator/runtime/stop',
             '/operator/production',
             '/operator/program-scene',
-            // Local evidence capture does not mutate trial or formal match state.
-            '/operator/diagnostics/report',
           ].includes(path)
         )
           return;

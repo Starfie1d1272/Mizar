@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PreparePack, StoreOptions, TrustedPack } from '../../src/resource-store/contract.js';
-import { checkDescriptor, verifiedRead } from '../../src/resource-store/files.js';
+import { checkDescriptor, verifyInstalledFile } from '../../src/resource-store/files.js';
 import { ResourceStore } from '../../src/resource-store/store.js';
 import { BroadcastReferenceQueue } from '../../src/broadcast-config/reference-queue.js';
 
@@ -264,25 +264,16 @@ describe('Resource Store', () => {
     expect(store.getStatus(packId).activeVersion).toBeNull();
   });
 
-  it('refuses a file changed after validation starts, including same-sized content', async () => {
-    const root = await mkdtemp(join(await realpath(tmpdir()), 'mizar-toctou-'));
+  it('rejects modified installed content when checking its SHA256', async () => {
+    const root = await mkdtemp(join(await realpath(tmpdir()), 'mizar-install-integrity-'));
     roots.push(root);
     const data = Buffer.alloc(128 * 1024, 42);
-    const path = join(root, 'video.mp4');
-    await writeFile(path, data);
-    let changed = false;
-    await expect(
-      verifiedRead(
-        root,
-        { path: 'video.mp4', bytes: data.length, sha256: hash(data) },
-        new AbortController().signal,
-        async () => {
-          if (!changed) {
-            changed = true;
-            await writeFile(path, Buffer.alloc(data.length, 43));
-          }
-        },
-      ),
-    ).rejects.toThrow('resource_integrity_failed');
+    const file = { path: 'video.mp4', bytes: data.length, sha256: hash(data) };
+    await writeFile(join(root, file.path), data);
+    await verifyInstalledFile(root, file, new AbortController().signal);
+    await writeFile(join(root, file.path), Buffer.alloc(data.length, 43));
+    await expect(verifyInstalledFile(root, file, new AbortController().signal)).rejects.toThrow(
+      'resource_integrity_failed',
+    );
   });
 });
