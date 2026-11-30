@@ -1,4 +1,4 @@
-param([switch]$ObjectiveTiming, [switch]$Release)
+﻿param([switch]$ObjectiveTiming, [switch]$Release)
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 $qualificationProfile = if ($Release) { 'release' } elseif ($ObjectiveTiming) { 'objective-timing' } else { 'base' }
@@ -53,6 +53,7 @@ $runState = [ordered]@{
     gsiToken = [string]$install.gsiToken
     controlToken = $controlToken
     cfgPath = [string]$install.cfgPath
+    cfgFingerprint = [string]$install.cfgFingerprint
     backupPath = $install.backupPath
     hadExistingConfig = [bool]$install.hadExistingConfig
     artifactSha256 = [string]$artifact.artifactSha256

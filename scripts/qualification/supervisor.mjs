@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { appendFile, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createWriteStream, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -251,11 +251,33 @@ export function shouldCleanupQualificationState(completion) {
   return completion.verification === 'passed' && completion.cleanup === 'passed';
 }
 
-async function restoreGsiConfig(statePath) {
+export async function restoreGsiConfig(statePath) {
   const state = await readJson(statePath);
-  if (state.gsiRestored === true) return;
+  if (state.gsiRestored === true) return { preserved: false };
   const cfgPath = typeof state.cfgPath === 'string' ? state.cfgPath : undefined;
-  if (cfgPath === undefined) throw new Error('缺少现场验收配置路径');
+  if (cfgPath === undefined || cfgPath.trim() === '') throw new Error('缺少现场验收配置路径');
+  let cfgBytes;
+  try {
+    cfgBytes = await readFile(cfgPath);
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') {
+      if (state.hadExistingConfig === true) {
+        return { preserved: true, reason: 'target-missing' };
+      }
+      await writeJson(statePath, { ...state, gsiRestored: true });
+      return { preserved: false };
+    }
+    throw error;
+  }
+  const expectedFingerprint =
+    typeof state.cfgFingerprint === 'string' ? state.cfgFingerprint.trim().toLowerCase() : '';
+  if (!/^[a-f0-9]{64}$/.test(expectedFingerprint)) {
+    return { preserved: true, reason: 'missing-fingerprint' };
+  }
+  const actualFingerprint = createHash('sha256').update(cfgBytes).digest('hex');
+  if (actualFingerprint !== expectedFingerprint) {
+    return { preserved: true, reason: 'externally-modified' };
+  }
   if (state.hadExistingConfig === true) {
     if (typeof state.backupPath !== 'string') throw new Error('缺少现场验收配置备份');
     await copyFile(state.backupPath, cfgPath);
@@ -264,6 +286,7 @@ async function restoreGsiConfig(statePath) {
     await rm(cfgPath, { force: true });
   }
   await writeJson(statePath, { ...state, gsiRestored: true });
+  return { preserved: false };
 }
 
 export async function runCompanionLifecycle({
@@ -392,8 +415,17 @@ async function main() {
     );
   }
 
+  let preservedBackup = false;
   try {
-    await restoreGsiConfig(statePath);
+    const restoreOutcome = await restoreGsiConfig(statePath);
+    preservedBackup = restoreOutcome?.preserved === true;
+    if (preservedBackup) {
+      await appendFile(
+        supervisorLogPath,
+        `GSI 配置已缺失、被外部修改或缺少指纹，已保留原始备份（${restoreOutcome.reason}）。\n`,
+        'utf8',
+      ).catch(() => undefined);
+    }
     completion = { ...completion, cleanup: 'passed' };
   } catch (error) {
     completion = markCleanupFailure(completion);
@@ -410,7 +442,11 @@ async function main() {
     await closed;
     clearTimeout(timeout);
   }
-  if (completionServer !== undefined && shouldCleanupQualificationState(completion)) {
+  if (
+    completionServer !== undefined &&
+    shouldCleanupQualificationState(completion) &&
+    !preservedBackup
+  ) {
     try {
       scheduleStateCleanup(nodePath, dirname(statePath));
     } catch (error) {

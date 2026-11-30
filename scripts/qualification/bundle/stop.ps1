@@ -17,6 +17,7 @@ $exitCode = 0
 $fallbackOwner = $false
 $fallbackVerificationPassed = $false
 $fallbackCleanupPassed = $true
+$fallbackPreservedBackup = $false
 try {
     try {
         $finalRuntime = Invoke-RestMethod -Method GET -Uri 'http://127.0.0.1:3000/debug/runtime' -TimeoutSec 3 -ErrorAction Stop
@@ -99,9 +100,13 @@ try {
         try { $currentState = Read-RunState } catch { }
         if ($null -ne $currentState -and -not [bool]$currentState.gsiRestored) {
             try {
-                Restore-InstalledGsiConfig -State $currentState
-                $currentState | Add-Member -NotePropertyName gsiRestored -NotePropertyValue $true -Force
-                Write-JsonFile -Path $script:RunStatePath -Value $currentState
+                $restored = Restore-InstalledGsiConfig -State $currentState
+                if ($restored) {
+                    $currentState | Add-Member -NotePropertyName gsiRestored -NotePropertyValue $true -Force
+                    Write-JsonFile -Path $script:RunStatePath -Value $currentState
+                } else {
+                    $fallbackPreservedBackup = $true
+                }
             } catch {
                 Write-Error $_
                 $fallbackCleanupPassed = $false
@@ -109,7 +114,7 @@ try {
             }
         }
     }
-    if ($fallbackOwner -and $fallbackVerificationPassed -and $fallbackCleanupPassed -and (Test-Path -LiteralPath $script:QualificationStateRoot -PathType Container)) {
+    if ($fallbackOwner -and $fallbackVerificationPassed -and $fallbackCleanupPassed -and -not $fallbackPreservedBackup -and (Test-Path -LiteralPath $script:QualificationStateRoot -PathType Container)) {
         $removed = $false
         for ($attempt = 0; $attempt -lt 40 -and -not $removed; $attempt++) {
             if (-not (Test-Path -LiteralPath $script:QualificationStateRoot -PathType Container)) {

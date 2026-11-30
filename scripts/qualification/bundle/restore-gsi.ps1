@@ -6,15 +6,22 @@ if ($Product) {
     $script:QualificationStateRoot = Join-Path $script:StateRoot 'data\gsi-install'
     $script:InstallStatePath = Join-Path $script:QualificationStateRoot 'install.json'
 }
+$restored = $true
 if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
     $state = Read-InstallState
     Restore-GsiEndpointConflicts -CfgDirectory (Split-Path -Parent ([string]$state.cfgPath))
-    Restore-InstalledGsiConfig -State $state
-} else {
+    $restored = Restore-InstalledGsiConfig -State $state
+} elseif (Test-Path -LiteralPath (Join-Path $script:QualificationStateRoot 'conflicts.json') -PathType Leaf) {
     $journal = Read-JsonFile (Join-Path $script:QualificationStateRoot 'conflicts.json')
     Restore-GsiEndpointConflicts -CfgDirectory ([string]$journal.cfgDirectory)
 }
-Remove-Item -LiteralPath $script:QualificationStateRoot -Recurse -Force
-Write-Output '原 GSI 配置已恢复。'
+if ($restored) {
+    if (Test-Path -LiteralPath $script:QualificationStateRoot) {
+        Remove-Item -LiteralPath $script:QualificationStateRoot -Recurse -Force
+    }
+    Write-Output '原 GSI 配置已恢复。'
+} else {
+    Write-Output '目标 GSI 配置已缺失、被外部修改或无法验证所有权，已保留原始备份；其余冲突配置已恢复。'
+}
 
 Clear-Cs2OperationError

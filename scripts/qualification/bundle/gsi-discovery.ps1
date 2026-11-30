@@ -176,23 +176,101 @@ function Get-Cs2SelectionPath {
     return Join-Path $root 'data\cs2-installation.json'
 }
 
-function Get-SavedCs2Input {
+function Get-Cs2UninstallCandidates {
+    $candidates = @()
+    foreach ($registryPath in @(
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 730',
+        'HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 730',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 730',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 730'
+    )) {
+        try {
+            $properties = Get-ItemProperty -LiteralPath $registryPath -ErrorAction Stop
+            $property = $properties.PSObject.Properties['InstallLocation']
+            $value = if ($property) { $property.Value } else { $null }
+            if ($value -is [string] -and -not [string]::IsNullOrWhiteSpace($value)) {
+                foreach ($normalized in @(Get-UniqueSteamPaths -Paths @($value))) {
+                    if (Get-Cs2Installation $normalized) { $candidates += $normalized }
+                }
+            }
+        } catch { }
+    }
+    return @(Get-UniqueSteamPaths -Paths $candidates)
+}
+
+function Get-RunningCs2Installations {
+    $inputs = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:MIZAR_RUNNING_CS2_EXE)) {
+        $inputs += [string]$env:MIZAR_RUNNING_CS2_EXE
+    } else {
+        try {
+            foreach ($proc in @(Get-Process -Name cs2 -ErrorAction SilentlyContinue)) {
+                try {
+                    if ($proc.Path) { $inputs += [string]$proc.Path }
+                } catch { }
+            }
+        } catch { }
+    }
+    $installations = @()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($inputPath in $inputs) {
+        try {
+            $resolved = Resolve-Cs2Input $inputPath
+            if ($seen.Add([string]$resolved.root)) {
+                $installations += $resolved
+            }
+        } catch { }
+    }
+    return @($installations)
+}
+
+function Save-Cs2Selection {
+    param([Parameter(Mandatory = $true)][string]$Root)
+    $selectionPath = Get-Cs2SelectionPath
+    $directory = Split-Path -Parent $selectionPath
+    New-Item -ItemType Directory -Force -Path $directory | Out-Null
+    $temporary = Join-Path $directory ([IO.Path]::GetRandomFileName())
+    try {
+        $payload = (@{ version = 1; root = $Root } | ConvertTo-Json -Depth 5) + [Environment]::NewLine
+        [System.IO.File]::WriteAllText($temporary, $payload, [System.Text.UTF8Encoding]::new($false))
+        if (Test-Path -LiteralPath $selectionPath -PathType Leaf) {
+            [System.IO.File]::Replace($temporary, $selectionPath, [NullString]::Value)
+        } else {
+            [System.IO.File]::Move($temporary, $selectionPath)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $temporary -PathType Leaf) { Remove-Item -LiteralPath $temporary -Force }
+    }
+}
+
+# Returns one validated installation, or $null when no saved evidence can be trusted.
+# A stale selection is reported through the script flag so the caller can heal it
+# only after another source resolves the same installation.
+function Get-SavedCs2Installation {
+    $script:Cs2SelectionStale = $false
     $selectionPath = Get-Cs2SelectionPath
     if (Test-Path -LiteralPath $selectionPath -PathType Leaf) {
         try {
             $selection = Get-Content -LiteralPath $selectionPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($selection.version -ne 1 -or $selection.root -isnot [string]) { Stop-Cs2Discovery 'selection-unreadable' }
-            return $selection.root
-        } catch { Stop-Cs2Discovery 'selection-unreadable' -Cause $_.Exception }
+            if ($selection.version -ne 1 -or $selection.root -isnot [string] -or [string]::IsNullOrWhiteSpace($selection.root)) {
+                throw 'selection-unreadable'
+            }
+            return (Resolve-Cs2Input $selection.root)
+        } catch {
+            [Console]::Error.WriteLine(($_ | Format-List * -Force | Out-String))
+            $script:Cs2SelectionStale = $true
+        }
     }
     # Existing GSI selections also identify the installation used for managed launch.
     $recordPath = Join-Path (Split-Path -Parent $selectionPath) 'gsi-install\install.json'
     if (Test-Path -LiteralPath $recordPath -PathType Leaf) {
         try {
             $record = Get-Content -LiteralPath $recordPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($record.cfgPath -isnot [string] -or -not $record.cfgPath) { Stop-Cs2Discovery 'record-unreadable' }
-            return Split-Path -Parent $record.cfgPath
-        } catch { Stop-Cs2Discovery 'record-unreadable' -Cause $_.Exception }
+            if ($record.cfgPath -isnot [string] -or -not $record.cfgPath) { throw 'record-unreadable' }
+            return (Resolve-Cs2Input (Split-Path -Parent $record.cfgPath))
+        } catch {
+            [Console]::Error.WriteLine(($_ | Format-List * -Force | Out-String))
+        }
     }
     return $null
 }
@@ -201,12 +279,31 @@ function Resolve-CfgDirectory {
     param([string]$ExplicitRoot)
     $script:Cs2CandidateCount = 0
     $script:Cs2MetadataFailed = $false
-    if (-not $ExplicitRoot) { $ExplicitRoot = Get-SavedCs2Input }
+    # Priority 1: explicit target path for this operation.
     if ($ExplicitRoot) {
         $installation = Resolve-Cs2Input $ExplicitRoot
         $script:Cs2CandidateCount = 1
         return $installation.cfg
     }
+    $saved = Get-SavedCs2Installation
+    # Priority 2: reliably identified running or managed cs2.exe installation.
+    $running = @(Get-RunningCs2Installations)
+    if ($running.Count -eq 1) {
+        if ($script:Cs2SelectionStale) {
+            try { Save-Cs2Selection -Root $running[0].root } catch { }
+        }
+        $script:Cs2CandidateCount = 1
+        return $running[0].cfg
+    }
+    # Priority 3: valid saved installation path.
+    if ($saved) {
+        if ($script:Cs2SelectionStale) {
+            try { Save-Cs2Selection -Root $saved.root } catch { }
+        }
+        $script:Cs2CandidateCount = 1
+        return $saved.cfg
+    }
+    # Priority 4: unique auto-discovered valid installation.
     $libraryRoots = @()
     foreach ($steamRoot in @(Get-SteamInstallRoots)) { $libraryRoots += @(Get-SteamLibraryRoots $steamRoot) }
     $candidates = @()
@@ -229,9 +326,16 @@ function Resolve-CfgDirectory {
             if (Get-Cs2Installation $root) { $candidates += $root }
         }
     }
+    $candidates += @(Get-Cs2UninstallCandidates)
     $candidates = @(Get-UniqueSteamPaths $candidates)
     $script:Cs2CandidateCount = $candidates.Count
-    if ($candidates.Count -eq 1) { return (Get-Cs2Installation $candidates[0]).cfg }
+    if ($candidates.Count -eq 1) {
+        $resolved = Get-Cs2Installation $candidates[0]
+        if ($script:Cs2SelectionStale) {
+            try { Save-Cs2Selection -Root $resolved.root } catch { }
+        }
+        return $resolved.cfg
+    }
     if ($candidates.Count -eq 0) {
         if ($script:Cs2MetadataFailed) { Stop-Cs2Discovery 'metadata-invalid' }
         Stop-Cs2Discovery 'installation-not-found'

@@ -51,6 +51,18 @@ function Write-Utf8NoBom {
     [System.IO.File]::WriteAllText($Path, $Content, [System.Text.UTF8Encoding]::new($false))
 }
 
+# Hash through the same .NET primitive the installer already uses so restore
+# does not depend on module autoloading.
+function Get-Sha256Fingerprint {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+        $hasher = [System.Security.Cryptography.SHA256]::Create()
+        try { $bytes = $hasher.ComputeHash($stream) } finally { $hasher.Dispose() }
+    } finally { $stream.Dispose() }
+    return [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
+}
+
 function Read-JsonFile {
     param([Parameter(Mandatory = $true)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "缺少 JSON 文件：$Path" }
@@ -169,13 +181,34 @@ function Suspend-GsiEndpointConflicts {
 }
 
 function Restore-GsiEndpointConflicts {
-    param([string]$CfgDirectory)
+    param([string]$CfgDirectory, [switch]$PreserveMissingDirectory)
     $entries = @(Read-GsiConflictJournal -CfgDirectory $CfgDirectory)
+    $preserve = $PreserveMissingDirectory -and -not (Test-Path -LiteralPath $CfgDirectory)
     foreach ($entry in $entries) {
-        # Never overwrite a file recreated by another application.
-        if (-not (Test-Path -LiteralPath $entry.originalPath)) {
+        if ($preserve) {
+            $preservedDirectory = Join-Path $script:StateRoot 'data\gsi-preserved-originals'
+            New-Item -ItemType Directory -Force -Path $preservedDirectory | Out-Null
+            $preservedPath = Join-Path $preservedDirectory (([Guid]::NewGuid().ToString('N')) + '-' + (Split-Path -Leaf $entry.originalPath))
+            [System.IO.File]::Copy([string]$entry.backupPath, $preservedPath, $false)
+            if ((Get-Sha256Fingerprint -Path $preservedPath) -ine [string]$entry.fingerprint) { throw 'GSI 冲突配置保留失败，已保留原备份与记录' }
+            Write-Utf8NoBom -Path ($preservedPath + '.source.txt') -Content ([string]$entry.originalPath)
+            Write-Output "旧目录的 GSI 冲突配置已保留：$preservedPath"
+        } elseif (-not (Test-Path -LiteralPath $entry.originalPath)) {
+            # Never overwrite a file recreated by another application.
             [System.IO.File]::Copy([string]$entry.backupPath, [string]$entry.originalPath, $false)
         }
+    }
+    $journalPath = Join-Path $script:QualificationStateRoot 'conflicts.json'
+    if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
+        $null = @(Read-GsiConflictJournal -CfgDirectory $CfgDirectory)
+        if (-not $preserve) {
+            foreach ($entry in $entries) {
+                if (-not (Test-Path -LiteralPath $entry.originalPath -PathType Leaf)) { throw 'GSI 冲突配置尚未恢复，已保留备份与记录' }
+            }
+        }
+        Remove-Item -LiteralPath $journalPath -Force
+        $backupDirectory = Join-Path $script:QualificationStateRoot 'conflict-backups'
+        if (Test-Path -LiteralPath $backupDirectory) { Remove-Item -LiteralPath $backupDirectory -Recurse -Force }
     }
 }
 
@@ -215,17 +248,39 @@ function Test-ProcessRunning {
 
 function Restore-InstalledGsiConfig {
     param($State)
-    if ($null -eq $State -or $null -eq $State.cfgPath) { return }
+    if ($null -eq $State -or [string]::IsNullOrWhiteSpace([string]$State.cfgPath)) { return $true }
     $cfgPath = [string]$State.cfgPath
+    if (-not (Test-Path -LiteralPath $cfgPath)) {
+        if ([bool]$State.hadExistingConfig) {
+            Write-Warning "目标 GSI 配置已缺失，已保留原始备份：$($State.backupPath)"
+            return $false
+        }
+        return $true
+    }
+    if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf)) {
+        Write-Warning "当前 GSI 配置路径不是有效文件，已保留现有路径与原始备份：$cfgPath"
+        return $false
+    }
+    $expectedFingerprint = if ($State.PSObject.Properties.Name -contains 'cfgFingerprint') { [string]$State.cfgFingerprint } else { '' }
+    if ($expectedFingerprint -notmatch '^[a-fA-F0-9]{64}$') {
+        Write-Warning "缺少可信的 GSI 配置指纹，已保留当前文件与原始备份：$cfgPath"
+        return $false
+    }
+    $actualFingerprint = Get-Sha256Fingerprint -Path $cfgPath
+    if ($actualFingerprint -ine $expectedFingerprint) {
+        Write-Warning "当前 GSI 配置已被外部修改，已保留当前文件与原始备份：$cfgPath"
+        return $false
+    }
     if ([bool]$State.hadExistingConfig) {
         if ($null -eq $State.backupPath -or -not (Test-Path -LiteralPath $State.backupPath -PathType Leaf)) {
             throw "无法恢复原 GSI 配置：备份文件不存在"
         }
         Copy-Item -LiteralPath $State.backupPath -Destination $cfgPath -Force
-    } elseif (Test-Path -LiteralPath $cfgPath -PathType Leaf) {
+    } else {
         Remove-Item -LiteralPath $cfgPath -Force
     }
     if ($null -ne $State.backupPath -and (Test-Path -LiteralPath $State.backupPath -PathType Leaf)) {
         Remove-Item -LiteralPath $State.backupPath -Force
     }
+    return $true
 }

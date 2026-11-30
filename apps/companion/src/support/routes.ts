@@ -47,6 +47,7 @@ const cs2IssueCodes = [
   'restore-before-selection',
   'gsi-file-missing',
   'gsi-file-changed',
+  'gsi-previous-file-changed',
   'record-unreadable',
   'endpoint-conflict',
   'status-unreadable',

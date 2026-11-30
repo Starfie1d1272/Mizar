@@ -23,13 +23,20 @@ if (Test-Path -LiteralPath $path -PathType Leaf) {
         $state = Read-JsonFile $path
         $cfgPath = [string]$state.cfgPath
         if (-not $cfgPath -or (Split-Path -Leaf $cfgPath) -ine 'gamestate_integration_mizar.cfg') { Stop-Cs2Discovery 'record-unreadable' }
-        # A selected installation failure remains visible even if the old GSI file survives.
-        if ($result.detected -and $result.cfgPath -ine $cfgPath) { Stop-Cs2Discovery 'record-unreadable' }
+        if ($result.detected -and $result.cfgPath -ine $cfgPath) {
+            if (Test-Path -LiteralPath $cfgPath) {
+                if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf) -or
+                    (Get-Sha256Fingerprint -Path $cfgPath) -ine [string]$state.cfgFingerprint) {
+                    $result.fileConflict = $true; $result.issueCodes += 'gsi-previous-file-changed'
+                }
+            }
+            $cfgPath = $null
+        }
         if (-not $result.cfgPath) { $result.cfgPath = $cfgPath }
-        if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf)) {
+        if ($cfgPath -and -not (Test-Path -LiteralPath $cfgPath -PathType Leaf)) {
             $result.fileConflict = $true
             $result.issueCodes += 'gsi-file-missing'
-        } else {
+        } elseif ($cfgPath) {
             $result.installed = (Get-FileHash -LiteralPath $cfgPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() -eq [string]$state.cfgFingerprint
             if (-not $result.installed) { $result.fileConflict = $true; $result.issueCodes += 'gsi-file-changed' }
         }

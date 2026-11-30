@@ -14,6 +14,17 @@ use tauri_plugin_dialog::DialogExt;
 
 pub(crate) static GSI_OPERATION_LOCK: Mutex<()> = Mutex::new(());
 
+fn running_cs2_executable(log: &DesktopLog) -> Option<PathBuf> {
+    if let Ok(Some(record)) = crate::cs2_session::SessionStore::new(log.state_root.clone()).load() {
+        if let Some(expected) = record.process_identity() {
+            if let Ok(Some(process)) = crate::cs2_process::verified_process(Some(&expected), log) {
+                return Some(process.executable);
+            }
+        }
+    }
+    None
+}
+
 pub(crate) fn gsi_script(
     name: &str,
     root: Option<&Path>,
@@ -31,6 +42,13 @@ pub(crate) fn gsi_script(
     }
     if let Some(path) = root {
         command.arg("-Cs2Root").arg(powershell::provider_path(path));
+    } else if name != "restore-gsi.ps1" {
+        if let Some(executable) = running_cs2_executable(log) {
+            command.env(
+                "MIZAR_RUNNING_CS2_EXE",
+                powershell::provider_path(&executable),
+            );
+        }
     }
     let operation = match name {
         "gsi-status.ps1" => "CS2 与 GSI 检测",
