@@ -49,7 +49,7 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
                     if (Test-Path -LiteralPath $selectionPath -PathType Leaf) {
                         try { $selectedPath = Join-Path (Resolve-Cs2Input ([string](Read-JsonFile $selectionPath).root)).cfg $MIZAR_GSI_CFG_NAME } catch { }
                     }
-                    if (-not $Cs2Root -and $selectedPath -ine $safePath) { throw '旧目录 GSI 配置已被外部修改；已保留该文件，请显式选择新 CS2 路径后安装。' }
+                    if (-not $Cs2Root -and $selectedPath -ine $safePath) { Stop-Cs2Discovery 'gsi-previous-file-changed' }
                     Write-Warning '旧目录 GSI 配置已被外部修改，已保留该文件。'
                 } else {
                     Restore-GsiEndpointConflicts -CfgDirectory (Split-Path -Parent $existingCfgPath)

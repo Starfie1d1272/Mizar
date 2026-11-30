@@ -27,7 +27,7 @@ if (Test-Path -LiteralPath $path -PathType Leaf) {
             if (Test-Path -LiteralPath $cfgPath) {
                 if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf) -or
                     (Get-Sha256Fingerprint -Path $cfgPath) -ine [string]$state.cfgFingerprint) {
-                    $result.fileConflict = $true; $result.issueCodes += 'gsi-file-changed'
+                    $result.fileConflict = $true; $result.issueCodes += 'gsi-previous-file-changed'
                 }
             }
             $cfgPath = $null

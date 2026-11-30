@@ -10,6 +10,7 @@ pub fn message(code: &str) -> &'static str {
         "selection-unreadable" => "已保存的 CS2 位置无法读取。请重新选择安装位置。",
         "restore-before-selection" => "请先恢复当前 GSI 配置，再选择另一份 CS2 安装。原配置备份仍保留。",
         "gsi-file-missing" => "已安装的 Mizar GSI 文件缺失。点击「修复 GSI」重新生成，保留原安装备份。",
+        "gsi-previous-file-changed" => "旧目录的 GSI 配置已被修改并保留。请选择新 CS2 安装位置后继续安装。",
         "gsi-file-changed" => "Mizar GSI 文件与安装记录不一致。点击「修复 GSI」备份当前文件后重建，无需先恢复。",
         "record-unreadable" => "GSI 安装记录或配置文件无法读取。请检查文件访问权限并导出诊断包，保留现有文件和备份。",
         "endpoint-conflict" => "其他 GSI 配置也向 Mizar 的接收地址发送数据。点击「修复 GSI」自动备份并停用重复配置。",
