@@ -1,5 +1,5 @@
 import { performanceSegmentPattern } from './segments.js';
-import { findSourceEvidence, readPerformanceSource } from './delivery-source-evidence.js';
+import { readPerformanceSource } from './delivery-source-evidence.js';
 import { isDiagnosticEvent } from '@mizar/protocol';
 import {
   DIAGNOSTIC_PERMIT_BYTES,
@@ -214,8 +214,6 @@ export class DiagnosticDelivery {
     }
     this.requestedConsent = this.state.consent;
     this.requestedPause = this.state.paused;
-    // Unreferenced wire files may contain unique evidence. Initialization never
-    // deletes them; export classifies them without converting their bodies.
     this.unsubscribe = this.journal.subscribe((line) => {
       this.sourceRevision++;
       this.observe(line);
@@ -225,6 +223,16 @@ export class DiagnosticDelivery {
       await this.recover();
       await this.save();
     }
+    const terminal = this.state.queue.filter(
+      (batch) => batch.serverExpired || batch.acknowledgedAt,
+    );
+    if (terminal.length) {
+      this.state.queue = this.state.queue.filter(
+        (batch) => !batch.serverExpired && !batch.acknowledgedAt,
+      );
+      await this.save();
+    }
+    await this.pruneUnreferencedBatchFiles();
     if (startTimer) {
       this.timer = setInterval(() => {
         void this.tick(false).catch(() => {
@@ -449,8 +457,7 @@ export class DiagnosticDelivery {
           });
           this.fences.delete(name);
         }
-        // Revocation removes sending authority, not independent local evidence.
-        // Unacknowledged current wire evidence remains available to manual export.
+        await this.pruneUnreferencedBatchFiles();
       }
       this.journal.record('diagnostic_consent', {
         enabled: this.consentActive(),
@@ -1128,14 +1135,9 @@ export class DiagnosticDelivery {
     }
     const previous = structuredClone(this.state);
     if (identity.enrollmentAttempted || identity.token) this.state.retiredIdentities.push(identity);
-    let retained = 0;
-    for (const batch of this.state.queue)
-      if (sendableBatch(batch)) {
-        batch.serverExpired = true;
-        batch.unavailableReason = 'installation_lease_closed';
-        this.omitted('installation_lease_closed', batch.index.events);
-        retained++;
-      }
+    const expired = this.state.queue.filter(sendableBatch);
+    for (const batch of expired) this.omitted('installation_lease_closed', batch.index.events);
+    this.state.queue = this.state.queue.filter((batch) => !sendableBatch(batch));
     this.state.credentials = {
       installationId: diagnosticInstallationId(this.now(), randomBytes(16)),
       enrollmentSecret: randomBytes(32).toString('hex'),
@@ -1148,12 +1150,12 @@ export class DiagnosticDelivery {
       this.state = previous;
       throw error;
     }
+    await this.pruneUnreferencedBatchFiles();
     this.journal.record('diagnostic_installation_renewed', {
       previousInstallationId: identity.installationId,
       installationId: this.state.credentials.installationId,
-      retainedBatches: retained,
+      expiredBatches: expired.length,
       reason: 'installation_lease_closed',
-      oldCopies: 'retained locally for manual export; not acknowledged or re-signed',
     });
   }
   tick(forceCollection = true): Promise<void> {
@@ -1476,17 +1478,9 @@ export class DiagnosticDelivery {
         throw transportReceiptError('upload', response.status, ack);
       await this.transaction(async () => {
         if (epoch !== this.epoch || !this.consentActive()) return;
-        const sourceEvidence = await findSourceEvidence(this.directory, bytes);
-        if (epoch !== this.epoch || !this.consentActive()) return;
         const resumeCollection = this.error?.endsWith('_budget_local_journal_retained');
         const previous = structuredClone(this.state);
-        if (!sourceEvidence) {
-          const retained = this.state.queue.find((value) => value.id === batch.id)!;
-          retained.acknowledgedAt = new Date(this.now()).toISOString();
-          retained.unavailableReason = 'acknowledged_local_history';
-        } else {
-          this.state.queue = this.state.queue.filter((value) => value.id !== batch.id);
-        }
+        this.state.queue = this.state.queue.filter((value) => value.id !== batch.id);
         this.state.acknowledged++;
         this.state.lastConfirmedAt = new Date(this.now()).toISOString();
         this.state.consecutiveFailures = 0;
@@ -1500,15 +1494,12 @@ export class DiagnosticDelivery {
           throw error;
         }
         if (resumeCollection) this.nextCollectionAt = this.now();
-        if (sourceEvidence && (await sourceEvidence())) {
-          await unlink(join(this.queueDirectory, `${batch.id}.gz`)).catch((error) => {
-            if (!missing(error))
-              this.journal.record('diagnostic_acknowledged_wire_cleanup_failed', {
-                batchId: batch.id,
-                error: diagnosticValue(error),
-              });
+        await this.deleteBatchFile(batch.id).catch((error) => {
+          this.journal.record('diagnostic_acknowledged_wire_cleanup_failed', {
+            batchId: batch.id,
+            error: diagnosticValue(error),
           });
-        }
+        });
       });
     } catch (error) {
       if (epoch !== this.epoch || this.requestedPause) {
@@ -1562,6 +1553,22 @@ export class DiagnosticDelivery {
       if (this.abort === abort) this.abort = undefined;
     }
   }
+  private async deleteBatchFile(id: string): Promise<void> {
+    await unlink(join(this.queueDirectory, `${id}.gz`)).catch((error) => {
+      if (!missing(error)) throw error;
+    });
+  }
+  private async pruneUnreferencedBatchFiles(): Promise<void> {
+    const referenced = new Set(this.state.queue.map((batch) => batch.id));
+    for (const entry of await readdir(this.queueDirectory, { withFileTypes: true })) {
+      if (
+        entry.isFile() &&
+        /^[a-f0-9]{64}\.gz$/.test(entry.name) &&
+        !referenced.has(entry.name.slice(0, -3))
+      )
+        await this.deleteBatchFile(entry.name.slice(0, -3));
+    }
+  }
   private async retainExpiredBatch(
     batch: Batch,
     epoch: number,
@@ -1570,10 +1577,8 @@ export class DiagnosticDelivery {
     await this.transaction(async () => {
       if (epoch !== this.epoch || !this.consentActive()) return;
       const previous = structuredClone(this.state);
-      const retained = this.state.queue.find((value) => value.id === batch.id);
-      if (!retained || retained.serverExpired) return;
-      retained.serverExpired = true;
-      retained.unavailableReason = reason;
+      if (!this.state.queue.some((value) => value.id === batch.id)) return;
+      this.state.queue = this.state.queue.filter((value) => value.id !== batch.id);
       this.omitted(reason, batch.index.events);
       try {
         await this.save();
@@ -1581,15 +1586,12 @@ export class DiagnosticDelivery {
         this.state = previous;
         throw error;
       }
-      this.error =
-        reason === 'server_retention_expired'
-          ? 'server_retention_expired_local_copy_retained'
-          : `${reason}_local_copy_retained`;
+      await this.deleteBatchFile(batch.id);
+      this.error = reason;
       this.journal.record('diagnostic_cloud_expired', {
         batchId: batch.id,
         events: batch.index.events,
         reason,
-        localCopy: 'retained; not acknowledged or evicted',
       });
     });
   }

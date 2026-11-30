@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gzipSync } from 'node:zlib';
 import { SessionJournal } from '../../apps/companion/src/support/session-journal.js';
 import {
   DiagnosticDelivery,
@@ -14,7 +13,7 @@ import {
 import { meteredRuntime } from '../../scripts/diagnostics/capacity-runtime.mjs';
 import { migrate } from './fixture.js';
 
-test('partial producer coverage survives ACK and restart; legacy history yields manifest space', async () => {
+test('acknowledged batches are removed and capacity is recovered', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mizar-wire-history-'));
   const client = join(root, 'client');
   const outbox = join(client, 'diagnostic-outbox');
@@ -51,6 +50,7 @@ test('partial producer coverage survives ACK and restart; legacy history yields 
     await journal.recordCommitted('rotation_second', { marker: 'still-in-source' });
     await delivery.tick();
     assert.equal(delivery.status().queuedBatches, 1);
+    const originalId = (await readState()).queue[0].id;
     await delivery.close();
     await journal.close();
     for (const name of (await readdir(client)).filter((value) => value.startsWith('session-'))) {
@@ -73,44 +73,12 @@ test('partial producer coverage survives ACK and restart; legacy history yields 
     const before = delivery.status().acknowledged;
     assert(before > 0);
     assert.equal(delivery.status().queuedBatches, 0);
-    assert.equal(delivery.status().retainedAcknowledgedBatches, 1);
+    assert.equal(delivery.status().retainedAcknowledgedBatches, 0);
     await delivery.close();
     const state = await readState();
-    const [confirmed] = state.queue;
-    const confirmedBody = await readFile(join(outbox, `${confirmed.id}.gz`));
-    assert(JSON.stringify(await decodeDiagnosticBatch(confirmedBody)).includes('only-in-wire'));
+    assert(!state.queue.some((batch: { id: string }) => batch.id === originalId));
+    assert(!(await readdir(outbox)).includes(`${originalId}.gz`));
     delivery = await new DiagnosticDelivery(client, journal, options).initialize(false);
-    assert.equal(delivery.status().retainedAcknowledgedBatches, 1);
-    assert.deepEqual(await readFile(join(outbox, `${confirmed.id}.gz`)), confirmedBody);
-    await delivery.close();
-
-    const body = await decodeDiagnosticBatch(confirmedBody);
-    const historical = (index: number) =>
-      gzipSync(JSON.stringify({ ...body, coverage: { index } }));
-    state.queue = [
-      confirmed,
-      ...Array.from({ length: 2048 }, (_, index) => {
-        const bytes = historical(index);
-        return {
-          id: createHash('sha256').update(bytes).digest('hex'),
-          bytes: bytes.length,
-          index: confirmed.index,
-          serverExpired: true,
-          unavailableReason: 'server_retention_expired',
-        };
-      }),
-    ];
-    const [oldestExpired] = state.queue.slice(1);
-    await writeFile(join(outbox, `${oldestExpired.id}.gz`), historical(0));
-    await writeFile(manifest, JSON.stringify(state));
-    delivery = await new DiagnosticDelivery(client, journal, options).initialize(false);
-    assert.equal(delivery.status().blockedBatches, 2048);
-    await journal.recordCommitted('history_at_capacity', {});
-    await delivery.tick();
-    assert(delivery.status().acknowledged > before);
-    assert.deepEqual(await readFile(join(outbox, `${confirmed.id}.gz`)), confirmedBody);
-    assert.deepEqual(await readFile(join(outbox, `${oldestExpired.id}.gz`)), historical(0));
-    assert((await readState()).queue.length <= 2048);
 
     await delivery.pause(true);
     for (let index = 0; index < DELIVERY_LIMITS.batches; index++) {

@@ -1299,11 +1299,7 @@ impl ManagedCs2 {
                 // Optional evidence must not gate gameplay. Keep the old raw file
                 // untouched and disable this launch's capture, including MulNX.
                 journal.console_diagnostics = Value::Null;
-                let code = if error.starts_with("raw_console_preservation_failed:") {
-                    "raw_preservation_failed"
-                } else {
-                    "source_prepare_failed"
-                };
+                let code = "source_prepare_failed";
                 self.log.event("cs2_console_prepare", "failure", Some(&json!({"error":error,"code":code,"condebugRequested":false,"gameLaunchContinues":true}).to_string()));
                 journal.console_diagnostics_warning = json!({"code":code,"error":error});
             }

@@ -72,7 +72,7 @@ import {
   createRuntimeEvidenceStore,
 } from './support/runtime-evidence.js';
 import { registerSupportRuntime } from './support/runtime.js';
-import { createDisabledRecorder, type CaptureRecorder } from './telemetry/capture-recorder.js';
+import { createOffRecorder, type CaptureRecorder } from './telemetry/capture-recorder.js';
 import { selectCstvSources } from './telemetry/cstv-source-manager.js';
 import { subscribeObjectiveReference } from './telemetry/objective-reference.js';
 import { createObserverRuntime } from './telemetry/observer-runtime.js';
@@ -87,7 +87,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     options.localTournamentPath,
   );
   const demoMutationGuard = createDemoMutationGuard();
-  let recorder = options.recorder ?? createDisabledRecorder('recorder_not_configured');
+  let recorder = options.recorder ?? createOffRecorder();
   const currentRecorder = (): CaptureRecorder => recorder;
 
   const programRuntime = createCompanionProgramRuntime({

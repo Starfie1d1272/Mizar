@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { open, lstat, readFile, rename, unlink } from 'node:fs/promises';
+import { open, lstat, readdir, readFile, rename, unlink } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 import { z } from 'zod';
 import {
@@ -12,7 +12,6 @@ import {
 } from '@mizar/protocol/music';
 import { atomicJson, ensureDirectory, safePath } from '../resource-store/files.js';
 import { audioBytes, MUSIC_MAX_BYTES, readMusicPack } from './archive.js';
-import { preserveDamagedTrack } from './asset-repair.js';
 import type { MusicLayer } from './device.js';
 
 const playbackSchema = z
@@ -181,9 +180,18 @@ export class MusicStore {
     this.queue = result.catch(() => undefined);
     return result;
   }
+  private async cleanupDamagedTracks(): Promise<void> {
+    const directory = join(this.directory, 'tracks');
+    const names = await readdir(directory).catch(() => [] as string[]);
+    for (const name of names) {
+      if (/^[a-f0-9]{64}\.(?:wav|mp3|ogg|flac|m4a)\.damaged-[a-f0-9]{64}-[a-f0-9-]{36}$/.test(name))
+        await unlink(join(directory, name)).catch(() => undefined);
+    }
+  }
   private async loadState(defaultConfig?: () => Promise<MusicConfig | undefined>) {
     await ensureDirectory(this.directory);
     await ensureDirectory(join(this.directory, 'tracks'));
+    void this.cleanupDamagedTracks();
     await safePath(this.directory);
     const statePath = join(this.directory, 'state.json');
     const exists = await lstat(statePath).then(
@@ -301,6 +309,7 @@ export class MusicStore {
       if (this.persistence) throw new Error('music_state_invalid');
       await ensureDirectory(this.directory);
       await ensureDirectory(join(this.directory, 'tracks'));
+      void this.cleanupDamagedTracks();
       this.persistence = persistence;
       try {
         await this.loadDelegatedState();
@@ -413,7 +422,6 @@ export class MusicStore {
     const temporary = join(this.directory, 'tracks', `tmp-${randomUUID()}`);
     await ensureDirectory(join(this.directory, 'tracks'));
     await safePath(join(this.directory, 'tracks'));
-    let unchanged: (() => Promise<void>) | undefined;
     try {
       // OBS may hold the existing media file open on Windows. Reuse it only
       // after the same integrity and path checks used for playback.
@@ -423,7 +431,6 @@ export class MusicStore {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         if (!repair || !(error instanceof Error) || error.message !== 'music_track_invalid')
           throw error;
-        unchanged = await preserveDamagedTrack(this.directory, id);
       }
     }
     const fd = await this.stage('music_open_track', { name, id, target, temporary }, () =>
@@ -439,7 +446,6 @@ export class MusicStore {
     }
     try {
       await this.stage('music_commit_track', { name, id }, async () => {
-        await unchanged?.();
         try {
           await rename(temporary, target);
         } catch (error) {
