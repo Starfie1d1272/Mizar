@@ -11,7 +11,7 @@ const recommendedTypeScriptConfigs = tseslint.configs.recommended.map((config) =
 const sourceFiles = 'src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}';
 const workspaceSources = ['apps/*', 'packages/*'].map((directory) => `${directory}/${sourceFiles}`);
 const publicEntry = {
-  regex: String.raw`^(?:@mizar/[^/]+/src|(?:\.{1,2}/){2,}(?:.*/)?src)(?:/|$)`,
+  regex: String.raw`^(?:@mizar/[^/]+/(?:src|dist)|(?:\.{1,2}/){2,}(?:.*/)?(?:src|dist))(?:/|$)`,
   message: 'Use the workspace package name and its public exports.',
 };
 const cstvParser = {
@@ -63,8 +63,7 @@ const packageBoundaries = {
 
 const desktopTransport = 'apps/web/src/workspace/desktop-transport.ts';
 const desktopIpc = {
-  selector:
-    'CallExpression[callee.type="MemberExpression"]:matches([callee.property.name="invoke"][callee.computed=false], [callee.property.value="invoke"]) > MemberExpression.callee > :matches(Identifier.object[name="__TAURI_INTERNALS__"], MemberExpression.object[property.name="__TAURI_INTERNALS__"], MemberExpression.object[property.value="__TAURI_INTERNALS__"])',
+  selector: 'Identifier[name="__TAURI_INTERNALS__"], Literal[value="__TAURI_INTERNALS__"]',
   message: 'Call Desktop IPC through workspace/desktop-transport.ts.',
 };
 
@@ -116,12 +115,7 @@ export default tseslint.config(
     return directory === 'apps/web'
       ? [
           boundary,
-          importBoundary(
-            ['apps/web/src/**/*.{ts,tsx}'],
-            patterns,
-            [desktopIpc],
-            [desktopTransport],
-          ),
+          importBoundary([`apps/web/${sourceFiles}`], patterns, [desktopIpc], [desktopTransport]),
         ]
       : boundary;
   }),

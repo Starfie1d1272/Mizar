@@ -1,3 +1,4 @@
+import { isDesktopHost } from '../workspace/desktop-transport';
 import { SeriesBindingControls } from './SeriesBindingControls';
 import { MatchBpSection } from './MatchBpSection';
 import { useHudConfigClient } from '../realtime/hud-config-client';
@@ -722,7 +723,7 @@ export function PreparationPage() {
                       target="_blank"
                       rel="noreferrer"
                       onClick={(event) => {
-                        if (!window.__TAURI_INTERNALS__) return;
+                        if (!isDesktopHost()) return;
                         event.preventDefault();
                         const url = event.currentTarget.href;
                         void action(() =>

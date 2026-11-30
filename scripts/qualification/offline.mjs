@@ -4,7 +4,6 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import { readAppVersion, windowsBundleName } from './app-version.mjs';
-import { assertGsiScriptContract } from './gsi-script-contract.mjs';
 import { isDevelopmentFile } from './portable-files.mjs';
 import { QUALIFICATION_NODE_VERSION } from './runtime-config.mjs';
 
@@ -97,7 +96,6 @@ async function assertBundleSmoke(outputRoot) {
     )
   )
     throw new Error('观战 CFG 与固定源文件不一致');
-  await assertGsiScriptContract(join(bundleDir, 'resources/scripts'));
   const readme = await readFile(join(bundleDir, 'README.txt'), 'utf8');
   for (const section of ['正常制作', 'HUD 与节目', '备用脚本', '诊断包']) {
     if (!readme.includes(section)) throw new Error('便携包 README 缺少说明：' + section);

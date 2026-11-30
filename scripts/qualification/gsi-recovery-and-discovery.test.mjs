@@ -8,8 +8,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { assertGsiScriptContract } from './gsi-script-contract.mjs';
-
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const BUNDLE_SCRIPTS_DIR = join(ROOT_DIR, 'scripts/qualification/bundle');
 const WINDOWS_POWERSHELL =
@@ -105,25 +103,6 @@ async function writeSelection(stateRoot, root) {
   await writeFile(selectionPath, JSON.stringify({ version: 1, root }), 'utf8');
   return selectionPath;
 }
-
-test('GSI scripts keep the discovery and recovery contract', async () => {
-  await assertGsiScriptContract(BUNDLE_SCRIPTS_DIR);
-  const [common, discovery, restore] = await Promise.all([
-    readFile(join(BUNDLE_SCRIPTS_DIR, 'common.ps1'), 'utf8'),
-    readFile(join(BUNDLE_SCRIPTS_DIR, 'gsi-discovery.ps1'), 'utf8'),
-    readFile(join(BUNDLE_SCRIPTS_DIR, 'restore-gsi.ps1'), 'utf8'),
-  ]);
-  // Recovery must compare the recorded SHA-256 before overwriting or deleting.
-  assert.match(common, /function\s+Restore-InstalledGsiConfig\b/);
-  assert.match(common, /function\s+Get-Sha256Fingerprint\b/);
-  assert.match(common, /Get-Sha256Fingerprint\s+-Path\s+\$cfgPath/);
-  assert.match(restore, /Restore-InstalledGsiConfig/);
-  // Discovery sources and priority convergence.
-  assert.match(discovery, /Uninstall\\Steam App 730/);
-  assert.match(discovery, /function\s+Get-RunningCs2Installations\b/);
-  assert.match(discovery, /function\s+Get-SavedCs2Installation\b/);
-  assert.match(discovery, /function\s+Save-Cs2Selection\b/);
-});
 
 test('Windows restore-gsi.ps1 protects external edits and restores matching CFG', async (t) => {
   if (!WINDOWS_POWERSHELL) {

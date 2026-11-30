@@ -1,3 +1,4 @@
+import { isDesktopHost } from '../workspace/desktop-transport';
 import { useState, type ReactNode } from 'react';
 import { Button, Checkbox, Panel, StatusBanner } from '../ui';
 import './updates.css';
@@ -20,7 +21,7 @@ export function UpdateSettings({ children }: { children?: ReactNode }) {
   const [installingNow, setInstallingNow] = useState(false);
   const [error, setError] = useState('');
   const [diagnosticFeedback, setDiagnosticFeedback] = useState('');
-  const desktop = Boolean(window.__TAURI_INTERNALS__);
+  const desktop = isDesktopHost();
 
   const action = async (name: string, enabled?: boolean) => {
     if (busy || installingNow) return;

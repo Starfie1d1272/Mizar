@@ -17,6 +17,10 @@ declare global {
   }
 }
 
+export function isDesktopHost(): boolean {
+  return Boolean(window.__TAURI_INTERNALS__);
+}
+
 type DiagnosticContext = {
   diagnosticOperationId?: string;
   diagnosticTaskId?: string;

@@ -58,6 +58,23 @@ for (const module of ['observer-assist', 'lookahead', 'future', 'game-events']) 
   });
 }
 
+test('Program rejects package self-references in reachable modules', () => {
+  for (const specifier of ['@mizar/core', '@mizar/core/projection']) {
+    assert.throws(
+      () =>
+        checkProgramBoundary({
+          files: {
+            [program]: "export * from '../runtime/safe.js';",
+            'runtime/safe.ts': `import { projectObserverAssist } from '${specifier}';`,
+          },
+        }),
+      (error) =>
+        error.message.includes('must use relative Core imports') &&
+        error.message.endsWith(`runtime/safe.ts -> ${specifier}`),
+    );
+  }
+});
+
 test('Program allows a graph of Program-safe modules', () => {
   checkProgramBoundary({
     files: {
@@ -87,6 +104,11 @@ for (const [filePath, source, ruleId] of [
     "import '../../../core/src/runtime/state.js';",
     'no-restricted-imports',
   ],
+  [
+    'packages/testkit/src/probe/nested.ts',
+    "import '../../../core/dist/runtime/state.js';",
+    'no-restricted-imports',
+  ],
   ['apps/companion/src/boundary-probe.ts', "import 'cs2parser/parser';", 'no-restricted-imports'],
   ['packages/telemetry-cstv/src/boundary-probe.ts', "import 'cs2parser';", null],
   ['apps/web/src/boundary-probe.ts', "void import('node:fs/promises');", 'no-restricted-syntax'],
@@ -98,6 +120,11 @@ for (const [filePath, source, ruleId] of [
   [
     'apps/web/src/boundary-probe.ts',
     "window['__TAURI_INTERNALS__']?.['invoke']('prepare');",
+    'no-restricted-syntax',
+  ],
+  [
+    'apps/web/src/boundary-probe.js',
+    'export const getTauri = (window) => window.__TAURI_INTERNALS__;',
     'no-restricted-syntax',
   ],
   [

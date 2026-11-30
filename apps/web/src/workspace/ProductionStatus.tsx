@@ -1,3 +1,4 @@
+import { isDesktopHost } from './desktop-transport';
 import type { ProductionGuidance } from '@mizar/protocol/program-scenes';
 import { useLocalRead, type Production } from '../preparation/client';
 import type { DemoTestView } from '../preparation/demo-test';
@@ -117,7 +118,7 @@ export function ProductionStatus({
               target="_blank"
               rel="noreferrer"
               onClick={(event) => {
-                if (!window.__TAURI_INTERNALS__) return;
+                if (!isDesktopHost()) return;
                 event.preventDefault();
                 void desktopInvoke('open_rivalhub_workbench', {
                   url: event.currentTarget.href,
@@ -135,7 +136,7 @@ export function ProductionStatus({
         <a
           href="/"
           onClick={(event) => {
-            if (!window.__TAURI_INTERNALS__) return;
+            if (!isDesktopHost()) return;
             event.preventDefault();
             void desktopInvoke('open_main', { path: '/' }).catch(() =>
               setError('打开制作中心失败，请重试。'),

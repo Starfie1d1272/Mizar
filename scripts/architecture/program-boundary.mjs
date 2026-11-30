@@ -69,6 +69,11 @@ export function checkProgramBoundary({ files } = {}) {
     visited.add(file);
     for (const rawSpecifier of moduleSpecifiers(file, files[file])) {
       const specifier = rawSpecifier.replaceAll('\\', '/');
+      if (specifier === '@mizar/core' || specifier.startsWith('@mizar/core/')) {
+        throw new Error(
+          `Program projection must use relative Core imports: ${[...chain, specifier].join(' -> ')}`,
+        );
+      }
       const target = resolveModule(file, specifier, files);
       if (forbidden.test(specifier) || (target && forbidden.test(target))) {
         throw new Error(

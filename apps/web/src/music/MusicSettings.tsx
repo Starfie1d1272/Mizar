@@ -1,3 +1,4 @@
+import { isDesktopHost } from '../workspace/desktop-transport';
 import { useMusicPreview } from './useMusicPreview';
 import { MusicVolumeField } from './MusicVolumeField';
 import { controlEvidence } from '../debug/control-journal';
@@ -126,8 +127,7 @@ export function MusicSettings({ active = true }: { active?: boolean }) {
                 <Button
                   disabled={busy}
                   onClick={() => {
-                    if (window.__TAURI_INTERNALS__)
-                      void action(() => desktopInvoke('open_music_downloads'));
+                    if (isDesktopHost()) void action(() => desktopInvoke('open_music_downloads'));
                     else
                       window.open(
                         'https://box.nju.edu.cn/d/91dec4c27e5d47f38fcf/?p=/Music',

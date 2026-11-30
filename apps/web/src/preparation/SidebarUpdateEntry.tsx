@@ -1,3 +1,4 @@
+import { isDesktopHost } from '../workspace/desktop-transport';
 import { useState } from 'react';
 import { Button } from '../ui';
 import {
@@ -8,7 +9,7 @@ import {
 } from './updates-client';
 
 export function SidebarUpdateEntry() {
-  const desktop = Boolean(window.__TAURI_INTERNALS__);
+  const desktop = isDesktopHost();
   const context = useUpdateStatus();
   const status = context?.status ?? null;
   const [acting, setActing] = useState(false);
