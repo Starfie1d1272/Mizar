@@ -446,7 +446,15 @@ async function buildBundle(
           () => 0,
         );
         const redacted = String(
-          diagnosticEvidence(redactObsNativeText(raw.toString('utf8')), secrets),
+          diagnosticEvidence(
+            // Redaction patterns are line-oriented; never truncate the exported log.
+            raw
+              .toString('utf8')
+              .split(/\r?\n/)
+              .map((line) => redactObsNativeText(line, Infinity))
+              .join('\n'),
+            secrets,
+          ),
         );
         const base = name.startsWith('obs/') ? name : 'obs/' + name;
         entries.push({

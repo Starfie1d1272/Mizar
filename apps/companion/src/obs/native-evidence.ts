@@ -55,7 +55,8 @@ const target = (v: unknown) =>
       ? 'cs2.exe'
       : 'other';
 
-export function redactObsNativeText(text: string): string {
+/** Single-line summaries are capped at `limit`; whole-log export passes `Infinity`. */
+export function redactObsNativeText(text: string, limit = 320): string {
   return redactDiagnosticText(
     text.replace(/^.*\bstream[_-]?key["']?\s*[:=].*$/gim, '[credential-bearing line redacted]'),
   )
@@ -75,7 +76,7 @@ export function redactObsNativeText(text: string): string {
     .replace(/[\p{L}\p{N}\p{M}_.-]+\.exe\b/giu, (executable) =>
       /^(?:cs2|obs32|obs64)\.exe$/i.test(executable) ? executable : '[executable]',
     )
-    .slice(0, 320);
+    .slice(0, limit);
 }
 function failure(phase: string, error: unknown) {
   const e = obj(error);

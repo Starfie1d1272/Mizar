@@ -21,6 +21,7 @@ import { createDemoMutationGuard } from '../src/demo-test/mutation-guard.js';
 import { createLocalWebOriginPolicy } from '../src/local-web/origin-policy.js';
 import { PerformanceWindow } from '../src/support/performance-window.js';
 import { registerSupportRoutes } from '../src/support/routes.js';
+import { redactObsNativeText } from '../src/obs/native-evidence.js';
 import { ProgramChatNativeInput } from '../src/program-chat/native-input.js';
 import { SessionJournal } from '../src/support/session-journal.js';
 import { createSupportBundle } from '../src/support/support-bundle.js';
@@ -468,4 +469,13 @@ test('Host-shaped desktop logs are consumed by ProgramChatNativeInput', async (t
   assert.equal(records.length, 1);
   assert.equal(input.health().invalidRecords, 0);
   await input.close();
+});
+test('OBS log redaction keeps whole logs while summaries stay capped', () => {
+  const log = Array.from({ length: 200 }, (_, i) => 'info: line ' + i + ' ok').join('\n');
+  const exported = log
+    .split('\n')
+    .map((line) => redactObsNativeText(line, Infinity))
+    .join('\n');
+  assert.equal(exported, log);
+  assert.equal(redactObsNativeText('x'.repeat(1000)).length, 320);
 });
