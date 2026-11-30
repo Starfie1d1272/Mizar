@@ -216,19 +216,14 @@ export class ResourceStore {
         if (!version.isDirectory() || !versionId.test(id) || keep.has(id)) continue;
         try {
           if (this.options.references) {
-            let candidate: CachedPack | undefined;
-            try {
-              candidate = await this.cachedIdentity(packId, id, idleSignal());
-            } catch {
-              /* Invalid orphan. */
-            }
+            const candidate = await this.cachedIdentity(packId, id, idleSignal());
+            if (!candidate.descriptor.manifestSha256) continue;
             if (
-              candidate?.descriptor.manifestSha256 &&
-              (await this.options.references.isReferenced({
+              await this.options.references.isReferenced({
                 id: packId,
                 version: candidate.descriptor.packVersion,
                 digest: candidate.descriptor.manifestSha256,
-              }))
+              })
             )
               continue;
           }

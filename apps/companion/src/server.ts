@@ -124,7 +124,7 @@ if (gsiToken === undefined || gsiToken.trim().length === 0) {
   let recorder: CaptureRecorder;
   const createRecorder = () =>
     createCaptureRecorder({
-      captureDir,
+      captureDir: qualificationMode ? captureDir : join(captureDir, 'manual'),
       broadcastCommit: mizarCommit,
       gsiConfig: PRODUCTION_GSI_CONFIG,
       ...(qualificationMode

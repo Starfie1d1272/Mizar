@@ -490,24 +490,71 @@ pub fn boundary(log: &DesktopLog, executable: &Path) -> Result<Option<Value>, St
     ))
 }
 
+fn remove_legacy_history(path: &Path) -> io::Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if !metadata.is_dir() || !plain(&metadata) {
+        return Ok(());
+    }
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let owned_log = name.strip_suffix(".log").is_some_and(|hash| {
+            hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        });
+        if !(owned_log || name.starts_with(".capture-")) {
+            continue;
+        }
+        let metadata = fs::symlink_metadata(entry.path())?;
+        if metadata.is_file() && plain(&metadata) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 pub fn cleanup_legacy_history(log: &DesktopLog) {
-    let path = log.state_root.join("console-history");
-    match fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.is_dir() && plain(&metadata) => match fs::remove_dir_all(&path) {
-            Ok(()) => log.event("cs2_console_history", "removed", None),
-            Err(error) => log.event(
-                "cs2_console_history",
-                "cleanup_failed",
-                Some(&error.to_string()),
-            ),
-        },
-        Err(error) if error.kind() != io::ErrorKind::NotFound => log.event(
+    match remove_legacy_history(&log.state_root.join("console-history")) {
+        Ok(()) => log.event("cs2_console_history", "cleanup_complete", None),
+        Err(error) => log.event(
             "cs2_console_history",
             "cleanup_failed",
             Some(&error.to_string()),
         ),
-        _ => {}
     }
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_history_cleanup_preserves_other_files() -> io::Result<()> {
+    let root = std::env::temp_dir().join(format!(
+        "mizar-console-cleanup-{}-{}",
+        std::process::id(),
+        Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    ));
+    fs::create_dir(&root)?;
+    let owned = format!("{}.log", "a".repeat(64));
+    for name in [&owned, ".capture-123-456", "manual.log", "other.txt"] {
+        fs::write(root.join(name), b"data")?;
+    }
+    fs::create_dir(root.join(".capture-directory"))?;
+    let result = (|| {
+        remove_legacy_history(&root)?;
+        assert!(!root.join(&owned).exists());
+        assert!(!root.join(".capture-123-456").exists());
+        assert!(root.join("manual.log").exists());
+        assert!(root.join("other.txt").exists());
+        assert!(root.join(".capture-directory").is_dir());
+        Ok(())
+    })();
+    result.and(fs::remove_dir_all(root))
 }
 
 /// The caller must prove the actual PID, creation time and executable before constructing.

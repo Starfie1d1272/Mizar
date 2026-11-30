@@ -75,6 +75,18 @@ describe('Resource Store', () => {
     expect(await readdir(versions)).not.toContain(orphan);
     expect((await readdir(versions)).length).toBe(2);
   });
+  it('keeps versions whose identity cannot be verified', async () => {
+    const { root, store, options } = await setup({
+      references: { run: (operation) => operation(), isReferenced: () => Promise.resolve(false) },
+    });
+    const versions = join(root, hash(packId), 'versions');
+    const orphan = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    await mkdir(join(versions, orphan));
+    await store.close();
+    const restored = await ResourceStore.open(options);
+    stores.push(restored);
+    expect(await readdir(versions)).toContain(orphan);
+  });
   it('checks references from the authenticated receipt even when cached content is damaged', async () => {
     let referenced = true;
     const { store } = await setup({

@@ -671,19 +671,23 @@ export async function cleanupLegacyAutoCaptures(
     try {
       if (!(await lstat(path)).isDirectory()) continue;
       const files = await readdir(path);
-      if (!files.includes('frames.jsonl')) continue;
-      if (name.endsWith('.partial')) {
+      if (
+        !files.includes('frames.jsonl') ||
+        files.some(
+          (file) => !['frames.jsonl', 'objective-events.jsonl', 'manifest.json'].includes(file),
+        )
+      )
+        continue;
+      if (files.includes('manifest.json')) {
+        const manifest = JSON.parse(await readFile(join(path, 'manifest.json'), 'utf8'));
         if (
-          files.some(
-            (file) => !['frames.jsonl', 'objective-events.jsonl', 'manifest.json'].includes(file),
-          )
+          manifest?.formatVersion !== 1 ||
+          manifest?.captureId !== name.replace(/\.partial$/, '') ||
+          manifest?.scenario !== 'production-gsi-session' ||
+          manifest?.provenance !== undefined
         )
           continue;
-      } else if (files.includes('manifest.json')) {
-        const manifest = JSON.parse(await readFile(join(path, 'manifest.json'), 'utf8'));
-        if (manifest?.scenario !== 'production-gsi-session' || manifest?.provenance !== undefined)
-          continue;
-      }
+      } else if (!name.endsWith('.partial')) continue;
       await rm(path, { recursive: true, force: true });
       removed++;
     } catch {
