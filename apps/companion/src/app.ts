@@ -158,7 +158,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
   });
   const flushOperationDiagnostics = registerOperationDiagnostics(app, sessionJournal, controlState);
   connectWebsiteBusinessEvidence(options.rivalhubConnection, businessJournal, sessionJournal);
-  registerCompanionStaticWeb(app, options.webRoot, readResources);
+  registerCompanionStaticWeb(app, options.webRoot, () => readResources());
   const hudConfigStore = createHudConfigRuntime(
     app.log,
     options.hudConfigStore,
