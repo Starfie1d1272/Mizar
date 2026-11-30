@@ -20,6 +20,8 @@ it('keeps health normal when capture is off and closes without dropping frames',
     status: 'ok',
     recorder: { state: 'disabled', droppedFrames: 0, incomplete: false },
   });
+  expect(recorder.tryRecord({} as never)).toBe(false);
+  expect(recorder.getHealth().droppedFrames).toBe(0);
   await recorder.finalize();
   expect(recorder.getHealth().state).toBe('closed');
   await app.close();

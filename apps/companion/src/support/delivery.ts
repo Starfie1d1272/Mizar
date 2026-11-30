@@ -1135,14 +1135,9 @@ export class DiagnosticDelivery {
     }
     const previous = structuredClone(this.state);
     if (identity.enrollmentAttempted || identity.token) this.state.retiredIdentities.push(identity);
-    let retained = 0;
-    for (const batch of this.state.queue)
-      if (sendableBatch(batch)) {
-        batch.serverExpired = true;
-        batch.unavailableReason = 'installation_lease_closed';
-        this.omitted('installation_lease_closed', batch.index.events);
-        retained++;
-      }
+    const expired = this.state.queue.filter(sendableBatch);
+    for (const batch of expired) this.omitted('installation_lease_closed', batch.index.events);
+    this.state.queue = this.state.queue.filter((batch) => !sendableBatch(batch));
     this.state.credentials = {
       installationId: diagnosticInstallationId(this.now(), randomBytes(16)),
       enrollmentSecret: randomBytes(32).toString('hex'),
@@ -1155,12 +1150,12 @@ export class DiagnosticDelivery {
       this.state = previous;
       throw error;
     }
+    await this.pruneUnreferencedBatchFiles();
     this.journal.record('diagnostic_installation_renewed', {
       previousInstallationId: identity.installationId,
       installationId: this.state.credentials.installationId,
-      retainedBatches: retained,
+      expiredBatches: expired.length,
       reason: 'installation_lease_closed',
-      oldCopies: 'retained locally for manual export; not acknowledged or re-signed',
     });
   }
   tick(forceCollection = true): Promise<void> {
