@@ -54,6 +54,9 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
                     if (-not (Restore-InstalledGsiConfig -State $existing)) { throw '无法安全恢复旧目录 GSI 配置。' }
                 }
             }
+            if ([bool]$existing.hadExistingConfig -and $existing.backupPath -and (Test-Path -LiteralPath $existing.backupPath -PathType Leaf)) {
+                throw '旧目录的原始 GSI 备份仍由当前安装记录管理；请先保存并处理该备份，再安装到新目录。'
+            }
             Remove-Item -LiteralPath $script:InstallStatePath -Force
             Write-Output '已清理旧 CS2 目录的安装记录，继续安装到新目录。'
         } else {
