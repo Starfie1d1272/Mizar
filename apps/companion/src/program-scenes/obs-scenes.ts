@@ -3,11 +3,10 @@ import type { BpSession } from '../bp/controller.js';
 import type { BpPresentationMode } from '../bp/presentation-settings.js';
 import type { registerBroadcastOwners } from '../broadcast-config/live-owners.js';
 import type { LocalWebOriginPolicy } from '../local-web/origin-policy.js';
-import { createObsDisconnectCapture, type ObsNativeEvidence } from '../obs/native-evidence.js';
+import type { ObsNativeEvidence } from '../obs/native-evidence.js';
 import { registerObsRoutes } from '../obs/routes.js';
 import type { createObsRuntime } from '../obs/runtime.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
-import { diagnosticValue } from '../support/session-journal.js';
 import { ProgramSceneController } from './controller.js';
 import type { createProduction } from './production.js';
 
@@ -40,8 +39,6 @@ export function connectProgramScenes(
     sceneController: ProgramSceneController;
     production: ReturnType<typeof createProduction>;
     originPolicy: LocalWebOriginPolicy;
-    consentTime: Parameters<typeof createObsDisconnectCapture>[0];
-    recordDisconnect: Parameters<typeof createObsDisconnectCapture>[1];
     readObsCaptureEvidence: (() => Promise<ObsNativeEvidence>) | undefined;
     runtimeControlToken: string | undefined;
   },
@@ -60,15 +57,9 @@ export function connectProgramScenes(
   obsAdapter.onBpDisconnect(() =>
     sceneController.compactDisconnected(production.automaticAllowed()),
   );
-  const captureDisconnect = createObsDisconnectCapture(
-    options.consentTime,
-    options.recordDisconnect,
-    (error) => app.log.warn({ err: diagnosticValue(error) }, 'OBS 断连诊断采集未完成'),
-  );
-  obsAdapter.onProgramChanged((kind) => {
+  obsAdapter.onProgramChanged(() => {
     sceneController.obsProgramChanged();
     production.invalidateObsExit();
-    if (kind === 'disconnected') captureDisconnect();
   });
   obsAdapter.onConfigurationChanged(() => {
     sceneController.obsConfigurationChanged();

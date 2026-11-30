@@ -5,16 +5,13 @@ import { CameraSettings } from '../orchestration/CameraSettings';
 import { MulnxToolControls } from '../orchestration/MulnxToolControls';
 import type { OrchestrationView } from '@mizar/protocol/orchestration';
 import { Cs2ConsoleSettings } from '../debug/Cs2ConsoleSettings';
-import {
-  DiagnosticDeliverySettings,
-  DiagnosticProblemReport,
-} from '../debug/DiagnosticDeliverySettings';
+import { SupportExport } from '../debug/SupportExport';
 import { SoundSettings } from '../audio/SoundSettings';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Panel, StatusBanner, StatusPill } from '../ui';
 import { desktopInvoke } from '../workspace/client';
 import { RivalHubPreparationPanel } from '../operator/RivalHubPreparationPanel';
-import { openTool, useLocalRead, type Production } from './client';
+import { useLocalRead, type Production } from './client';
 import { Cs2Recovery } from './Cs2Recovery';
 import { Cs2BackupImport } from './Cs2BackupImport';
 import { Cs2LaunchSettings } from './Cs2LaunchSettings';
@@ -198,20 +195,7 @@ export function Settings({ tab }: { tab: string }) {
               <MulnxToolControls tool={camera?.tool} runtimeOnly />
             </Panel>
           </div>
-          <Panel className="settings-card advanced-settings-support">
-            <h2>诊断与支持</h2>
-            <p>遇到问题时，先记录发生时间，再导出诊断包交给维护者。</p>
-            <div className="preparation-actions">
-              <Button variant="primary" onClick={() => void action(() => openTool('diagnostics'))}>
-                导出诊断包
-              </Button>
-            </div>
-            <DiagnosticProblemReport />
-            <section className="advanced-settings-section">
-              <h3>自动发送诊断</h3>
-              <DiagnosticDeliverySettings showProblemReport={false} />
-            </section>
-          </Panel>
+          <SupportExport />
         </div>
       ) : tab === 'obs' ? (
         <>

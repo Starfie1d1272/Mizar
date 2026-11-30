@@ -78,8 +78,6 @@ macro_rules! desktop_ipc {
 
 
         $string_enum!(FrameRateAction { Inspect = "inspect", Apply = "apply", Restore = "restore" });
-        $string_enum!(PinAction { Prepare = "prepare", Commit = "commit", Release = "release" });
-        $string_enum!(PinKind { Incident = "incident", Delivery = "delivery", Active = "active" });
         $string_enum!(ObserverAction { ConnectionMode = "connection-mode", StartConfigured = "start-configured", Stop = "stop", RestoreHud = "restore-hud", Preflight = "preflight", Start = "start" });
         $string_enum!(MulnxAction { Update = "update" });
         $object!(Cs2HostStatus {
@@ -107,34 +105,6 @@ macro_rules! desktop_ipc {
         $string_enum!(FrameRateTransaction { Idle = "idle", Pending = "pending", Applied = "applied", Restored = "restored", Relinquished = "relinquished", Ended = "ended" });
         $object!(FrameRateReading { status: FrameRateStatus, current: Nullable(f64), transaction: FrameRateTransaction, can_apply: bool, can_restore: bool, message: String });
         $object!(DiagnosticReceipt { event_ids: Array(String) });
-        $string_enum!(PinReleasedState { Released = "released" });
-        $string_enum!(PinActiveState { Prepared = "prepared", Committed = "committed" });
-        $object!(PinReleased { pin_id: String, state: PinReleasedState });
-        $object!(PinSegment { name: String, bytes: u64, sha256: String });
-        $object!(PinMemoryEvidence { included: bool, events: Nullable(u64), bytes: Nullable(u64), reason: String });
-        $object!(PinLossReasons { overflow: u64, contended: u64, write_failed: u64 });
-        $object!(PinLossTotals {
-            reason: String, count: u64, bytes: u64,
-            first_observed_at: Nullable(String), last_observed_at: Nullable(String),
-        });
-        $object!(SupportLogState {
-            as_of: String,
-            memory_only: PinMemoryEvidence,
-            unreported_loss: PinLossReasons,
-            loss_totals: PinLossTotals,
-        });
-        $object!(PinSourceState {
-            as_of: String,
-            memory_only: PinMemoryEvidence,
-            unreported_loss: PinLossReasons,
-            loss_totals: PinLossTotals,
-            #[serde(default)] post_cutoff_segments: Array(String),
-        });
-        $object!(PinActive { source_state: PinSourceState, schema: String, pin_id: String, producer_kind: String, producer_run_id: String,
-            kind: String, state: PinActiveState, expires_at: Nullable(String), segments: Array(PinSegment),
-            #[serde(default, skip_serializing_if = "Option::is_none")] delivery_owner: Optional(JsonObject),
-        });
-        $union!(DiagnosticPin { Released(PinReleased), Active(PinActive) });
         $object!(GsiIssue { code: String, message: String });
         $object!(GsiOperation { code: Nullable(String), stage: Nullable(String) });
         $object!(GsiStatus { detected: bool, installed: bool, conflict: bool, file_conflict: bool, endpoint_conflict: bool, read_failed: bool,
@@ -286,12 +256,6 @@ macro_rules! desktop_ipc {
         $command!(async persist_diagnostic_events PRODUCT_WINDOWS
             (log: tauri::State<'_, DesktopLog>) required [events: Array(JsonValue)]
             () -> DiagnosticReceipt = crate::desktop_commands::persist_diagnostic_events);
-        $command!(async diagnostic_pin SUPPORT_WINDOWS
-            (log: tauri::State<'_, DesktopLog>) required [action: PinAction, pin_id: String, kind: PinKind]
-            () -> DiagnosticPin = crate::desktop_commands::diagnostic_pin);
-        $command!(async read_support_log_state SUPPORT_WINDOWS
-            (log: tauri::State<'_, DesktopLog>) required []
-            () -> SupportLogState = crate::desktop_commands::read_support_log_state);
         $command!(async save_support_bundle SUPPORT_WINDOWS
             (app: tauri::AppHandle) required [export_id: String]
             (diagnostic_operation_id: Option<String>) -> bool = crate::desktop_commands::save_support_bundle);

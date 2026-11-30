@@ -2,7 +2,7 @@
 # 47.103.131.158. Caddy manages its public certificate; never disable upstream TLS.
 diagnostics.starfie1d.top {
     request_body {
-        max_size 524288
+        max_size 11MB
     }
     handle /v1/diagnostics/* {
         reverse_proxy https://diagnostics-origin.starfie1d.top {
@@ -12,6 +12,11 @@ diagnostics.starfie1d.top {
                 dial_timeout 5s
                 response_header_timeout 25s
             }
+        }
+    }
+    handle /health {
+        reverse_proxy https://diagnostics-origin.starfie1d.top {
+            header_up Host diagnostics-origin.starfie1d.top
         }
     }
     # No administrative interface, access log, body cache or redirect proxy.

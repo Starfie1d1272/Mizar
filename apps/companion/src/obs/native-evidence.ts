@@ -669,37 +669,6 @@ export interface ObsNativeEvidence {
   interpretation: 'read_only_evidence_not_black_screen_root_cause';
 }
 
-/** Limit remote evidence to observed technical events after the active consent. */
-export function obsDisconnectEvidence(evidence: ObsNativeEvidence, consentAt: string) {
-  const since = Date.parse(consentAt);
-  const observed = Date.parse(evidence.observedAt ?? '');
-  return {
-    observedAt: evidence.observedAt,
-    collectionStatus: evidence.collectionStatus,
-    processStatus: evidence.processStatus,
-    processes: evidence.processes,
-    roots: evidence.roots.map(({ location, logs, logsStatus, directoryTruncated }) => ({
-      location,
-      logs: logs.map((log) => ({
-        slot: log.slot,
-        modifiedAt: log.modifiedAt,
-        processAssociation: log.processAssociation,
-        obsVersion: log.obsVersion,
-        timestampStatus: log.timestampStatus,
-        truncated: log.truncated,
-        scan: log.scan,
-        events: log.events.filter((event) => {
-          const time = Date.parse(event.occurredAt ?? '');
-          return log.timestampStatus === 'ordered' && time >= since && time <= observed;
-        }),
-      })),
-      logsStatus,
-      directoryTruncated,
-    })),
-    errors: evidence.errors,
-    exportTruncated: evidence.exportTruncated,
-  };
-}
 export function failedObsNativeEvidence(error: unknown): ObsNativeEvidence {
   return {
     collectionStatus: 'failed',
@@ -1443,27 +1412,5 @@ export function boundObsNativeEvidence(result: ObsNativeEvidence): ObsNativeEvid
     ...exported,
     ...(attachments ? { logAttachments: attachments } : {}),
     ...(relatedLogFiles ? { relatedLogFiles } : {}),
-  };
-}
-
-export function createObsDisconnectCapture(
-  readConsentTime: () => string | null,
-  record: ((evidence: ReturnType<typeof obsDisconnectEvidence>) => void) | undefined,
-  reportFailure: (error: unknown) => void,
-): () => void {
-  let pending: Promise<void> | undefined;
-  return () => {
-    const consentAt = readConsentTime();
-    if (!record || !consentAt || pending) return;
-    pending = collectObsNativeEvidence()
-      .then((evidence) => {
-        if (readConsentTime() === consentAt) record(obsDisconnectEvidence(evidence, consentAt));
-      })
-      .catch((error: unknown) => {
-        if (readConsentTime() === consentAt) reportFailure(error);
-      })
-      .finally(() => {
-        pending = undefined;
-      });
   };
 }

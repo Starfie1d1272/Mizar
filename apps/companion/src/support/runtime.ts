@@ -5,7 +5,6 @@ import type { ProgramChatNativeInput } from '../program-chat/native-input.js';
 import type { ProjectionBundle } from '../projections/projection-coordinator.js';
 import type { ProductRuntime } from '../runtime/product-runtime.js';
 import type { WorkspaceObserver } from '../telemetry/observer-workspace.js';
-import { registerDiagnosticDelivery } from './delivery-routes.js';
 import type { PerformanceWindow } from './performance-window.js';
 import { registerRuntimeEvidence } from './runtime-evidence.js';
 import type { BusinessJournal } from './business-journal.js';
@@ -13,14 +12,9 @@ import { registerSupportRoutes } from './routes.js';
 import type { SessionJournal } from './session-journal.js';
 import { closeSupportEvidence } from './shutdown.js';
 
-type SupportRoutes = Parameters<typeof registerSupportRoutes>[1];
-type DeliveryRoutes = Parameters<typeof registerDiagnosticDelivery>[1];
-
 export function registerSupportRuntime(
   app: FastifyInstance,
-  options: Required<
-    Pick<SupportRoutes, 'obs' | 'obsAudioDiagnostics' | 'program' | 'gsiConfigured'>
-  > & {
+  options: {
     evidence: Omit<
       Parameters<typeof registerRuntimeEvidence>[1],
       'sessionJournal' | 'performanceContext' | 'readNativeHealth'
@@ -28,9 +22,14 @@ export function registerSupportRuntime(
     businessJournal: BusinessJournal | undefined;
     supportLogsDirectory: string | undefined;
     product: ProductRuntime | undefined;
-    endpoint: DeliveryRoutes['endpoint'];
-    endpointSource: DeliveryRoutes['endpointSource'];
-    fetch: DeliveryRoutes['fetch'];
+    endpoint: string | undefined;
+    endpointSource: string | undefined;
+    fetch: typeof fetch | undefined;
+    obs: () => Promise<unknown>;
+    obsAudioDiagnostics: () => Promise<unknown>;
+    program: () => unknown;
+    gsiConfigured: boolean;
+    productStatus: () => unknown;
     workspaceObserver: WorkspaceObserver | undefined;
     originPolicy: LocalWebOriginPolicy;
     sessionJournal: SessionJournal | undefined;
@@ -75,113 +74,47 @@ export function registerSupportRuntime(
       });
     return reply.code(204).send();
   });
-  const diagnosticDelivery = registerDiagnosticDelivery(app, {
-    ...(options.supportLogsDirectory ? { directory: options.supportLogsDirectory } : {}),
-    ...(sessionJournal ? { journal: sessionJournal } : {}),
-    originPolicy: options.originPolicy,
-    ...(options.endpoint ? { endpoint: options.endpoint } : {}),
-    ...(options.endpointSource ? { endpointSource: options.endpointSource } : {}),
-    ...(options.fetch ? { fetch: options.fetch } : {}),
-    onConsent: async () => {
-      // The delivery owner invokes this only after durable consent. Do not let
-      // a stable pre-consent group carry its old interval/count into this scope.
-      flushOperationDiagnostics();
-      await recordConfiguration();
-    },
-    deliveryParticipants: () => [
-      ...(sessionJournal ? [sessionJournal.deliveryParticipant()] : []),
-      ...(performanceContext ? [performanceContext.deliveryParticipant()] : []),
-    ],
-    incidentParticipants: () => [
-      ...(sessionJournal ? [sessionJournal.incidentParticipant()] : []),
-      ...(performanceContext ? [performanceContext.incidentParticipant()] : []),
-    ],
-    onReport: () => {
-      runtimeObservation.record('problem_report');
-      performanceContext?.trigger('problem_report', {
-        interpretation:
-          'context begins at report receipt; past untriggered buffers are unavailable',
-      });
-    },
-  });
-  let captureEnabled = true;
-  const consentTime = () => {
-    if (!captureEnabled) return null;
-    const status = diagnosticDelivery.snapshotStatus().delivery;
-    return status?.consent ? status.consentAt : null;
-  };
   const unsubscribeObserverEvidence = options.workspaceObserver?.subscribeEvidence((evidence) =>
     sessionJournal?.record('observer_attempt_terminal', evidence),
   );
   registerSupportRoutes(app, {
     originPolicy: options.originPolicy,
-    ...(options.supportLogsDirectory === undefined
-      ? {}
-      : { logsDirectory: options.supportLogsDirectory }),
-    ...(options.product === undefined ? {} : { artifact: options.product }),
-    observer: () => options.workspaceObserver?.view() ?? null,
-    runtimeSummary,
-    flushLocalExportEvidence: async () => {
+    logsDirectory: options.supportLogsDirectory,
+    endpoint: options.endpoint,
+    fetch: options.fetch,
+    appVersion: options.product?.appVersion ?? 'unknown',
+    flush: async () => {
       flushOperationDiagnostics();
-      await performanceContext?.flush();
+      await recordConfiguration();
       await sessionJournal?.flush();
-      const journal = sessionJournal?.health();
-      const performance = performanceContext?.health() ?? null;
-      if (!journal) return { sessionSegments: [], session: null, performance };
-      const { retention, ...session } = journal;
-      const { segments, ...rotation } = retention;
-      return {
-        sessionSegments: segments.segments.map(({ name }) => name),
-        session: {
-          ...session,
-          retention: {
-            ...rotation,
-            removed: segments.removed,
-            removedSegments: segments.removedSegments?.map(
-              ({ name, firstObservedAt, lastObservedAt, records, removedAt, reason }) => ({
-                name,
-                firstObservedAt,
-                lastObservedAt,
-                records,
-                removedAt,
-                reason,
-              }),
-            ),
-          },
-        },
-        performance,
-      };
     },
-    diagnosticDelivery: () => diagnosticDelivery.snapshotStatus(),
-    businessLogStatus: () => options.businessJournal?.getStatus() ?? 'not_configured',
-    recorder,
-    delivery,
-    hosts: readHosts,
-    obs: options.obs,
-    obsAudioDiagnostics: options.obsAudioDiagnostics,
-    program: options.program,
-    programContext: () => {
-      const { operator, program } = options.projection();
-      return {
-        contextFreshness: operator.matchContext.freshness,
-        identity: operator.identity.state,
-        binding: program.series?.bindingState ?? null,
-      };
-    },
-    gsiConfigured: options.gsiConfigured,
+    snapshot: async () => ({
+      app: options.product && {
+        appVersion: options.product.appVersion,
+        gitSha: options.product.gitSha,
+        artifactSha256: options.product.artifactSha256,
+      },
+      obs: await options.obs().catch(() => null),
+      obsAudio: await options.obsAudioDiagnostics().catch(() => null),
+      program: options.program(),
+      runtime: runtimeSummary(),
+      hosts: readHosts(),
+      recorder: recorder(),
+      delivery: delivery(),
+      observer: options.workspaceObserver?.view() ?? null,
+      gsiConfigured: options.gsiConfigured,
+      performance: performanceContext?.snapshot() ?? null,
+      projection: options.projection(),
+      productStatus: options.productStatus(),
+    }),
   });
 
   return {
-    consentTime,
     runtimeObservation,
     getDebugResponse,
     close: (closeDiagnostic: Parameters<typeof closeSupportEvidence>[1]) =>
       closeSupportEvidence(
         {
-          revokeCapture: () => {
-            captureEnabled = false;
-          },
-          closeDelivery: () => diagnosticDelivery.close(),
           closeNativeSource: () => options.nativeSource?.close(),
           performanceContext,
           unsubscribeObserver: unsubscribeObserverEvidence,

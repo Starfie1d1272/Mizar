@@ -36,151 +36,23 @@ fn plain(metadata: &fs::Metadata) -> bool {
     }
     true
 }
-fn parents(path: &Path) -> io::Result<()> {
-    for ancestor in path
-        .parent()
-        .ok_or_else(|| io::Error::other("console parent missing"))?
-        .ancestors()
-    {
-        let metadata = fs::symlink_metadata(ancestor)?;
-        if !metadata.is_dir() || !plain(&metadata) {
-            return Err(io::Error::other("console parent is not plain"));
-        }
-    }
-    Ok(())
-}
-#[cfg(windows)]
 fn identity(file: &File) -> io::Result<String> {
-    use std::{ffi::c_void, os::windows::io::AsRawHandle};
-    #[repr(C)]
-    #[derive(Default)]
-    struct Time {
-        low: u32,
-        high: u32,
-    }
-    #[repr(C)]
-    #[derive(Default)]
-    struct Information {
-        attributes: u32,
-        creation: Time,
-        access: Time,
-        write: Time,
-        volume: u32,
-        size_high: u32,
-        size_low: u32,
-        links: u32,
-        index_high: u32,
-        index_low: u32,
-    }
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetFileInformationByHandle(file: *mut c_void, information: *mut Information) -> i32;
-    }
-    let mut value = Information::default();
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut value) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if value.links != 1 || value.attributes & 0x400 != 0 {
-        return Err(io::Error::other("console source is linked or reparsed"));
-    }
-    Ok(format!(
-        "windows:{:x}:{:x}:{:x}",
-        value.volume, value.index_high, value.index_low
-    ))
-}
-#[cfg(not(windows))]
-fn identity(file: &File) -> io::Result<String> {
-    use std::os::unix::fs::MetadataExt;
-    let metadata = file.metadata()?;
-    if metadata.nlink() != 1 {
-        return Err(io::Error::other("console source is hard-linked"));
-    }
-    Ok(format!("unix:{:x}:{:x}", metadata.dev(), metadata.ino()))
-}
-#[cfg(windows)]
-fn verify_handle_path(file: &File, path: &Path) -> io::Result<()> {
-    use std::{ffi::c_void, os::windows::io::AsRawHandle};
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetFinalPathNameByHandleW(
-            file: *mut c_void,
-            path: *mut u16,
-            length: u32,
-            flags: u32,
-        ) -> u32;
-    }
-    let mut value = vec![0u16; 32768];
-    let length = unsafe {
-        GetFinalPathNameByHandleW(
-            file.as_raw_handle(),
-            value.as_mut_ptr(),
-            value.len() as u32,
-            0,
-        )
-    };
-    if length == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if length as usize >= value.len() {
-        return Err(io::Error::other("console final path exceeds budget"));
-    }
-    let actual = String::from_utf16(&value[..length as usize]).map_err(io::Error::other)?;
-    // Windows packaged-app file virtualization can map a plain named path to
-    // LocalCache without making any visible ancestor a reparse point. Resolve
-    // the name through the same OS view and recheck ancestors before comparing
-    // it with the already-open handle. checked() also reopens and compares IDs.
-    parents(path)?;
-    let expected = fs::canonicalize(path)?;
-    parents(path)?;
-    let expected = expected
-        .to_str()
-        .ok_or_else(|| io::Error::other("console path encoding invalid"))?;
-    let normalize = |value: &str| {
-        let value = value.replace('/', "\\");
-        Path::new(value.strip_prefix("\\\\?\\").unwrap_or(&value))
-            .components()
-            .collect::<PathBuf>()
-            .to_string_lossy()
-            .to_lowercase()
-    };
-    if normalize(&actual) != normalize(expected) {
-        return Err(io::Error::other("console handle escaped fixed path"));
-    }
-    Ok(())
+    let created = file
+        .metadata()?
+        .created()
+        .ok()
+        .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    Ok(format!("{created}"))
 }
 fn checked(path: &Path) -> io::Result<(File, String)> {
-    parents(path)?;
-    let before = fs::symlink_metadata(path)?;
-    if !before.is_file() || !plain(&before) {
-        return Err(io::Error::other("console source is not a plain file"));
+    let file = File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("console source is not a file"));
     }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x00200000);
-    }
-    let file = options.open(path)?;
-    let file_id = identity(&file)?;
-    #[cfg(windows)]
-    verify_handle_path(&file, path)?;
-    #[cfg(not(windows))]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let actual = file.metadata()?;
-        if actual.ino() != before.ino() || actual.dev() != before.dev() {
-            return Err(io::Error::other("console source changed before open"));
-        }
-    }
-    let named = File::open(path)?;
-    if identity(&named)? != file_id || !plain(&file.metadata()?) {
-        return Err(io::Error::other("console source identity changed"));
-    }
-    Ok((file, file_id))
-}
-fn state_directory(log: &DesktopLog) -> PathBuf {
-    log.state_root.join("diagnostics")
+    let id = identity(&file)?;
+    Ok((file, id))
 }
 fn read_state(path: &Path) -> Result<Option<Value>, String> {
     let (mut file, _) = match checked(path) {
@@ -276,7 +148,7 @@ fn migrate_chat_default(log: &DesktopLog) -> Result<(), String> {
     }
     let directory = state_directory(log);
     fs::create_dir_all(&directory).map_err(failure)?;
-    parents(&directory.join(SETTINGS)).map_err(failure)?;
+
     // Keep the existing file and disable fence subject to the same path checks
     // as normal reads before replacing either during the one-time migration.
     read_state(&directory.join(SETTINGS)).map_err(failure)?;
@@ -295,7 +167,7 @@ fn migrate_chat_default(log: &DesktopLog) -> Result<(), String> {
         .lock()
         .map_err(failure)?
         .remove(&log.state_root);
-    parents(&marker).map_err(failure)?;
+
     crate::cs2_session::atomic_write(&marker, b"1")?;
     Ok(())
 }
@@ -316,7 +188,6 @@ pub fn set_enabled(
             .insert(log.state_root.clone(), epoch.clone());
         let marker = disabled_marker(log);
         let persist = (|| {
-            parents(&marker).map_err(failure)?;
             match checked(&marker) {
                 Ok(_) => (),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => (),
@@ -341,7 +212,7 @@ pub fn set_enabled(
     }
     let directory = state_directory(log);
     fs::create_dir_all(&directory).map_err(failure)?;
-    parents(&directory.join(SETTINGS)).map_err(failure)?;
+
     let value = json!({"version":1,"enabled":true,"generation":generation(),"changedAt":utc()});
     crate::cs2_session::atomic_write(
         &directory.join(SETTINGS),
@@ -895,15 +766,9 @@ impl Capture {
             || old_backlog != self.cursor["backlogBytes"]
             || old_invalid != self.cursor["invalid"]
         {
-            log.committed_event(
-                "cs2_console_coverage",
-                "observed",
-                Some(&self.health().to_string()),
-            )
-            .map_err(failure)?;
             let directory = state_directory(log);
             fs::create_dir_all(&directory).map_err(failure)?;
-            parents(&directory.join(CURSOR)).map_err(failure)?;
+
             let state = serde_json::to_vec(&self.cursor).map_err(failure)?;
             if state.len() > STATE_BYTES {
                 return Err("CS2 技术日志游标超过预算。".into());

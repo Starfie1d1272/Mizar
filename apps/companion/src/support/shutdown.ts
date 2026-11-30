@@ -5,8 +5,6 @@ type CloseAction = () => unknown;
 
 export async function closeSupportEvidence(
   owners: {
-    revokeCapture: () => void;
-    closeDelivery: CloseAction;
     closeNativeSource: CloseAction;
     performanceContext: PerformanceWindow | undefined;
     unsubscribeObserver: CloseAction | undefined;
@@ -16,10 +14,6 @@ export async function closeSupportEvidence(
   closeDiagnostics: (step: CloseAction) => Promise<void>,
 ): Promise<void> {
   const { performanceContext, sessionJournal } = owners;
-  // Release delivery's source holds before producers need space for their final flush.
-  // Final records remain in the journal for recovery on the next startup.
-  owners.revokeCapture();
-  await closeDiagnostics(owners.closeDelivery);
   await closeDiagnostics(owners.closeNativeSource);
   await closeDiagnostics(async () => {
     await performanceContext?.close();

@@ -93,10 +93,6 @@
     "./desktop-ipc": {
       "types": "./dist/desktop-ipc.d.ts",
       "import": "./dist/desktop-ipc.js"
-    },
-    "./diagnostics-upload": {
-      "types": "./dist/diagnostics-upload.d.ts",
-      "import": "./dist/diagnostics-upload.js"
     }
   },
   "scripts": {

@@ -36,11 +36,7 @@ export function createLocalHttpHost(options: {
     requestTimeout: GSI_REQUEST_TIMEOUT_MS,
   });
   const performanceContext = sessionJournal
-    ? new PerformanceWindow(
-        sessionJournal,
-        () => options.debugClock.nowMonotonicMs(),
-        options.supportLogsDirectory,
-      )
+    ? new PerformanceWindow(sessionJournal, () => options.debugClock.nowMonotonicMs())
     : undefined;
   return { app, sessionJournal, performanceContext };
 }
