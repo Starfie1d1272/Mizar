@@ -7,6 +7,7 @@ import type { ObsNativeEvidence } from '../obs/native-evidence.js';
 import { registerObsRoutes } from '../obs/routes.js';
 import type { createObsRuntime } from '../obs/runtime.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
+import type { SessionJournal } from '../support/session-journal.js';
 import { ProgramSceneController } from './controller.js';
 import type { createProduction } from './production.js';
 
@@ -41,6 +42,7 @@ export function connectProgramScenes(
     originPolicy: LocalWebOriginPolicy;
     readObsCaptureEvidence: (() => Promise<ObsNativeEvidence>) | undefined;
     runtimeControlToken: string | undefined;
+    sessionJournal?: SessionJournal | undefined;
   },
 ) {
   const { obsAdapter, obsConfigStore, gameAudio, media, sceneController, production } = options;
@@ -57,7 +59,14 @@ export function connectProgramScenes(
   obsAdapter.onBpDisconnect(() =>
     sceneController.compactDisconnected(production.automaticAllowed()),
   );
-  obsAdapter.onProgramChanged(() => {
+  obsAdapter.onProgramChanged((kind) => {
+    // Local, consent-free summary so an unexpected OBS drop is visible in the support bundle.
+    if (kind === 'disconnected')
+      options.sessionJournal?.record('obs_native_disconnect', {
+        reason: 'program_disconnected',
+        scene: sceneController.get().active,
+        automaticAllowed: production.automaticAllowed(),
+      });
     sceneController.obsProgramChanged();
     production.invalidateObsExit();
   });

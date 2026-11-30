@@ -29,6 +29,18 @@ fn diagnostic_uuid(value: Option<&str>) -> Option<&str> {
             })
     })
 }
+fn uuid_v4(seed: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let entropy = format!("{:x}", Sha256::digest(seed.as_bytes()));
+    format!(
+        "{}-{}-4{}-8{}-{}",
+        &entropy[..8],
+        &entropy[8..12],
+        &entropy[13..16],
+        &entropy[17..20],
+        &entropy[20..32]
+    )
+}
 pub const LOG_LIMIT: u64 = 5 * 1024 * 1024;
 const TOTAL_LIMIT: u64 = 25 * 1024 * 1024;
 #[derive(Clone)]
@@ -43,6 +55,7 @@ struct LogFile {
     directory: PathBuf,
     identity: Value,
     sequence: u64,
+    rotations: u64,
     desktop: Option<(String, BufWriter<File>, u64)>,
     document: Option<(String, BufWriter<File>, u64)>,
 }
@@ -205,37 +218,28 @@ impl DesktopLog {
         fs::create_dir_all(&directory)?;
         let _ = fs::remove_dir_all(directory.join("host-pins"));
         let _ = fs::remove_file(directory.join("host-retention.ndjson"));
-        use sha2::{Digest, Sha256};
         let ticks = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let entropy = format!(
-            "{:x}",
-            Sha256::digest(format!("{ticks}:{}", std::process::id()).as_bytes())
-        );
-        let session_id = format!(
-            "{}-{}-4{}-8{}-{}",
-            &entropy[..8],
-            &entropy[8..12],
-            &entropy[13..16],
-            &entropy[17..20],
-            &entropy[20..32]
-        );
+        let session_id = uuid_v4(&format!("{ticks}:{}", std::process::id()));
         let artifact: Value = fs::read(root.join("resources/metadata/artifact.json"))
             .ok()
             .filter(|v| v.len() <= 32768)
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or(Value::Null);
-        let identity = json!({"startupSessionId":session_id,"appVersion":env!("CARGO_PKG_VERSION"),"gitSha":artifact["gitSha"],"artifactSha256":artifact["artifactSha256"],"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"pid":std::process::id()});
+        let identity = json!({"schemaVersion":1,"startupSessionId":session_id,"appVersion":env!("CARGO_PKG_VERSION"),"gitSha":artifact["gitSha"],"artifactSha256":artifact["artifactSha256"],"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"pid":std::process::id()});
         let mut state = LogFile {
             directory: directory.clone(),
             identity,
             sequence: 0,
+            rotations: 0,
             desktop: None,
             document: None,
         };
-        Self::prune(&mut state, 0)?;
+        if let Err(error) = Self::prune(&mut state, 0) {
+            eprintln!("桌面日志清理失败，继续启动：{error}");
+        }
         let log = Self {
             inner: Arc::new(Mutex::new(state)),
             started: Instant::now(),
@@ -262,7 +266,9 @@ impl DesktopLog {
             {
                 continue;
             }
-            let metadata = entry.metadata()?;
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
             if metadata.is_file() {
                 files.push((
                     metadata.modified().unwrap_or(UNIX_EPOCH),
@@ -283,8 +289,13 @@ impl DesktopLog {
             if log.document.as_ref().is_some_and(|v| v.0 == name) {
                 log.document = None;
             }
-            fs::remove_file(log.directory.join(name))?;
-            total = total.saturating_sub(size);
+            match fs::remove_file(log.directory.join(&name)) {
+                Ok(()) => total = total.saturating_sub(size),
+                Err(error) => eprintln!("桌面日志旧文件 {name} 删除失败，已跳过：{error}"),
+            }
+        }
+        if total + incoming > TOTAL_LIMIT {
+            return Err(io::Error::other("桌面日志目录超出容量预算，已跳过本次写入"));
         }
         Ok(())
     }
@@ -310,9 +321,15 @@ impl DesktopLog {
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_nanos();
+            log.rotations += 1;
             let name = format!(
-                "{}-{stamp}.ndjson",
-                if document { "document" } else { "desktop" }
+                "{}-{}.ndjson",
+                if document { "document" } else { "desktop" },
+                uuid_v4(&format!(
+                    "{stamp}:{}:{}:{document}",
+                    std::process::id(),
+                    log.rotations
+                ))
             );
             let writer = BufWriter::new(
                 OpenOptions::new()
@@ -376,6 +393,7 @@ impl DesktopLog {
         entry["kind"] = json!(stage);
         entry["stage"] = json!(stage);
         entry["result"] = json!(result);
+        entry["time"] = json!(time);
         entry["observedAt"] = json!(time);
         entry["recordedAt"] = json!(time);
         entry["monotonicMs"] = json!(self.started.elapsed().as_millis());
@@ -553,5 +571,59 @@ impl DesktopLog {
             }
             previous(info);
         }));
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logs_keep_the_native_input_contract() -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "mizar-startup-log-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        fs::create_dir_all(&root)?;
+        let log = DesktopLog::new(&root, Some(root.join("state")))?;
+        log.committed_event("probe", "success", None)?;
+        let run = log.session_id.clone();
+        log.persist_document_events(&[json!({
+            "schema": "mizar-diagnostic-event/2",
+            "producerKind": "document",
+            "producerRunId": run,
+            "sequence": 1,
+            "eventId": format!("{run}:1"),
+            "coverage": {},
+            "evidence": {}
+        })])
+        .map_err(io::Error::other)?;
+        log.flush();
+        let directory = log.directory.clone();
+        let mut seen = 0;
+        for entry in fs::read_dir(&directory)? {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            let Some(id) = name
+                .strip_prefix("desktop-")
+                .or_else(|| name.strip_prefix("document-"))
+                .and_then(|rest| rest.strip_suffix(".ndjson"))
+            else {
+                continue;
+            };
+            assert!(diagnostic_uuid(Some(id)).is_some(), "{name}");
+            if name.starts_with("desktop-") {
+                let text = fs::read_to_string(directory.join(&name))?;
+                let first: Value = serde_json::from_str(text.lines().next().unwrap())?;
+                assert_eq!(first["schemaVersion"], 1);
+                assert_eq!(first["time"], first["observedAt"]);
+                assert!(
+                    chrono::DateTime::parse_from_rfc3339(first["time"].as_str().unwrap()).is_ok()
+                );
+            }
+            seen += 1;
+        }
+        assert_eq!(seen, 2);
+        drop(log);
+        fs::remove_dir_all(root)
     }
 }

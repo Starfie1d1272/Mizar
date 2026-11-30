@@ -18,11 +18,12 @@ export function SupportExport() {
     await flushPerformanceJournal().catch(() => undefined);
     await flushControlEvidence().catch(() => undefined);
     if (!window.__TAURI_INTERNALS__) return null;
-    const [gsi, cs2] = await Promise.all([
+    const [gsi, cs2, consoleStatus] = await Promise.all([
       desktopInvoke('gsi_status').catch(() => null),
       desktopInvoke('cs2_host_status').catch(() => null),
+      desktopInvoke('cs2_console_status').catch(() => null),
     ]);
-    return { gsi, cs2 };
+    return { gsi, cs2, console: consoleStatus };
   }
   async function save() {
     if (busy) return;
@@ -110,7 +111,7 @@ export function SupportExport() {
       />
       <details>
         <summary>查看包含的信息</summary>
-        <p>最近六小时的脱敏日志、OBS 日志、运行状态、性能窗口和存储占用摘要。</p>
+        <p>最近三天的脱敏日志、异常性能窗口、OBS 与观察器日志、运行状态和存储占用摘要。</p>
       </details>
       <p>反馈资料仅用于问题排查，云端原始资料将在约 14 天后自动清理。</p>
       <div className="support-export-actions">

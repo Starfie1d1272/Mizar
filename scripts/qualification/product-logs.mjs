@@ -13,8 +13,8 @@ import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { clearTimeout, setTimeout } from 'node:timers';
 
-const HISTORY_COUNT = 3;
-export const PRODUCT_LOG_BYTES = 25 * 1024 * 1024;
+const HISTORY_COUNT = 1;
+export const PRODUCT_LOG_BYTES = 2 * 1024 * 1024;
 const MAX_LINE_BYTES = 16 * 1024;
 
 export function startupSessionId(value) {
@@ -22,6 +22,9 @@ export function startupSessionId(value) {
 }
 
 function rotate(path) {
+  // Retired history depth: older deployments kept three previous segments.
+  rmSync(`${path}.2`, { force: true });
+  rmSync(`${path}.3`, { force: true });
   rmSync(`${path}.${HISTORY_COUNT}`, { force: true });
   for (let index = HISTORY_COUNT - 1; index >= 0; index--) {
     const source = index === 0 ? path : `${path}.${index}`;
@@ -73,7 +76,7 @@ export function createSupervisorLog(stateRoot, sessionId, { maxBytes = PRODUCT_L
   };
 }
 
-/** Keep the current segment and three previous segments, rotating during a running session. */
+/** Keep the current segment and one previous segment, rotating during a running session. */
 export function createCompanionLog(
   stateRoot,
   name,

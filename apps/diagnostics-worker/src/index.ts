@@ -7,7 +7,19 @@ interface Env {
   FEEDBACK_VIEW_BASE_URL?: string;
 }
 
-const MAX_BYTES = 10 * 1024 * 1024;
+// Whole multipart request; matches the ingress `max_size 11MB`. The ZIP attachment keeps its own cap.
+const MAX_REQUEST_BYTES = 11 * 1024 * 1024;
+const MAX_BUNDLE_BYTES = 10 * 1024 * 1024;
+// Only the domestic reverse proxy may assert the real client address.
+const TRUSTED_PROXY_IPS = new Set(['47.103.131.158']);
+
+function clientKey(request: Request): string {
+  const connecting = request.headers.get('cf-connecting-ip');
+  const forwarded = request.headers.get('x-mizar-client-ip');
+  return connecting && TRUSTED_PROXY_IPS.has(connecting) && forwarded
+    ? forwarded
+    : (connecting ?? 'unknown');
+}
 
 function error(status: number, code: string): Response {
   return Response.json({ error: code }, { status });
@@ -22,7 +34,7 @@ async function boundedBody(request: Request): Promise<Uint8Array | null> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BYTES) {
+    if (size > MAX_REQUEST_BYTES) {
       await reader.cancel();
       return null;
     }
@@ -46,6 +58,7 @@ function makeReportId(): string {
 async function notify(
   env: Env,
   reportId: string,
+  date: string,
   appVersion: string,
   os: string,
   bundleBytes: number | null,
@@ -55,6 +68,8 @@ async function notify(
   const text = [
     title,
     `编号：${reportId}`,
+    `日期：${date}`,
+    `路径：feedback/${date}/${reportId}/`,
     `版本与平台：${appVersion} / ${os}`,
     bundleBytes === null ? '无附件' : `附件大小：${bundleBytes} 字节`,
     '用户描述及联系方式保存在私有反馈记录中。',
@@ -95,14 +110,11 @@ export default {
     if (request.method !== 'POST' || path !== '/v1/diagnostics/feedback')
       return error(404, 'not_found');
     if (env.ACCEPTING === '0') return error(503, 'feedback_paused');
-    const key =
-      request.headers.get('x-mizar-client-ip') ??
-      request.headers.get('cf-connecting-ip') ??
-      'unknown';
+    const key = clientKey(request);
     if (env.FEEDBACK_LIMITER && !(await env.FEEDBACK_LIMITER.limit({ key })).success)
       return error(429, 'rate_limited');
     const length = request.headers.get('content-length');
-    if (length && Number(length) > MAX_BYTES) return error(413, 'payload_too_large');
+    if (length && Number(length) > MAX_REQUEST_BYTES) return error(413, 'payload_too_large');
     const bytes = await boundedBody(request);
     if (!bytes) return error(413, 'payload_too_large');
     let form: FormData;
@@ -144,7 +156,7 @@ export default {
       value.hasBundle !== (bundle !== null)
     )
       return error(400, 'invalid_feedback');
-    if (bundle && bundle.size > MAX_BYTES) return error(413, 'payload_too_large');
+    if (bundle && bundle.size > MAX_BUNDLE_BYTES) return error(413, 'payload_too_large');
     const receivedAt = new Date().toISOString();
     let reportId = '';
     let bundleKey: string | null = null;
@@ -180,7 +192,16 @@ export default {
         throw cause;
       }
     }
-    ctx.waitUntil(notify(env, reportId, value.appVersion, value.os, bundle?.size ?? null));
+    ctx.waitUntil(
+      notify(
+        env,
+        reportId,
+        receivedAt.slice(0, 10),
+        value.appVersion,
+        value.os,
+        bundle?.size ?? null,
+      ),
+    );
     return Response.json({ ok: true, reportId }, { status: 201 });
   },
 } satisfies ExportedHandler<Env>;

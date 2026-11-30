@@ -29,6 +29,7 @@ export function createDemoMutationGuard() {
             '/operator/program-scene',
             // Local evidence capture does not mutate trial or formal match state.
             '/operator/feedback',
+            '/operator/support-bundle',
           ].includes(path)
         )
           return;

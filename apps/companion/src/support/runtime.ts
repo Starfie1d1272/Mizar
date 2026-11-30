@@ -83,9 +83,11 @@ export function registerSupportRuntime(
     endpoint: options.endpoint,
     fetch: options.fetch,
     appVersion: options.product?.appVersion ?? 'unknown',
+    journalHealth: () => sessionJournal?.health() ?? null,
     flush: async () => {
       flushOperationDiagnostics();
       await recordConfiguration();
+      await performanceContext?.flush();
       await sessionJournal?.flush();
     },
     snapshot: async () => ({

@@ -1,10 +1,12 @@
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 import { createSupportBundle, type SupportBundleOptions } from './support-bundle.js';
 import { submitFeedback } from './feedback.js';
+
+const LOCAL_EXPORT_BYTES = 32 * 1024 * 1024;
 
 export function registerSupportRoutes(
   app: FastifyInstance,
@@ -16,25 +18,35 @@ export function registerSupportRoutes(
     appVersion: string;
     snapshot: () => unknown | Promise<unknown>;
     flush: () => Promise<void>;
+    journalHealth?: () => unknown;
   },
 ): void {
   const allowed = (origin: string | undefined) =>
     checkLocalWebOrigin(options.originPolicy, origin).allowed;
+  // Browser navigations to a same-origin download carry no Origin header.
+  const downloadAllowed = (headers: FastifyRequest['headers']) =>
+    allowed(headers.origin) ||
+    (headers.origin === undefined &&
+      options.originPolicy.mode === 'loopback' &&
+      headers['sec-fetch-site'] === 'same-origin');
   const bundle = (desktop?: unknown): SupportBundleOptions => {
     if (!options.logsDirectory) throw new Error('support_logs_unavailable');
     return {
       logsDirectory: options.logsDirectory,
       snapshot: async () => ({ runtime: await options.snapshot(), desktop }),
       flush: options.flush,
+      appVersion: options.appVersion,
+      ...(options.journalHealth ? { journalHealth: options.journalHealth } : {}),
     };
   };
   app.post('/operator/support-bundle', { bodyLimit: 32768 }, async (request, reply) => {
     if (!allowed(request.headers.origin))
       return reply.code(403).send({ error: 'operator_origin_forbidden' });
     try {
-      const result = await createSupportBundle(
-        bundle((request.body as { desktop?: unknown } | null)?.desktop),
-      );
+      const result = await createSupportBundle({
+        ...bundle((request.body as { desktop?: unknown } | null)?.desktop),
+        maxZipBytes: LOCAL_EXPORT_BYTES,
+      });
       return { exportId: result.exportId };
     } catch (error) {
       request.log.error({ err: error }, 'support bundle failed');
@@ -44,7 +56,7 @@ export function registerSupportRoutes(
   app.get<{ Params: { id: string } }>(
     '/operator/support-bundle/:id/download',
     async (request, reply) => {
-      if (!allowed(request.headers.origin))
+      if (!downloadAllowed(request.headers))
         return reply.code(403).send({ error: 'operator_origin_forbidden' });
       if (
         !options.logsDirectory ||
@@ -59,7 +71,7 @@ export function registerSupportRoutes(
         `${request.params.id}.zip`,
       );
       const info = await stat(path).catch(() => null);
-      if (!info?.isFile() || info.size > 10 * 1024 * 1024)
+      if (!info?.isFile() || info.size > LOCAL_EXPORT_BYTES)
         return reply.code(404).send({ error: 'not_found' });
       return reply
         .header('Content-Disposition', 'attachment; filename="mizar-support.zip"')
