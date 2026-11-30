@@ -474,14 +474,8 @@ export class MulnxTool {
       mirror && Date.now() - Date.parse(mirror.checkedAt) <= 6 * 60 * 60_000,
     );
     const release = mirror.release;
-    let highest: MulnxRelease | undefined;
-    try {
-      highest = releaseSchema.parse(await readJson(this.directory, 'highest.json'));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
     const installed = this.installed?.release;
-    for (const previous of [highest, installed, this.bundled]) {
+    for (const previous of [installed, this.bundled]) {
       if (!previous) continue;
       if (
         release.id === previous.id &&
@@ -489,11 +483,7 @@ export class MulnxTool {
         !sameMulnxAsset(release, previous)
       )
         throw new Error('mulnx_identity_changed');
-      if (Date.parse(release.publishedAt) < Date.parse(previous.publishedAt))
-        throw new Error('mulnx_release_rollback');
     }
-    if (!highest || !sameMulnxAsset(highest, release))
-      await atomicJson(join(this.directory, 'highest.json'), release);
     this.mirror = mirror && sameMulnxAsset(release, mirror.release) ? mirror : undefined;
     const recentlyChecked = mirrorFresh;
     this.confirmedAt = Date.parse(mirror.checkedAt);
@@ -906,12 +896,7 @@ export class MulnxTool {
     }
     this.installed = installed;
     if (this.latest && (this.checkResult === 'current' || this.checkResult === 'available'))
-      this.checkResult =
-        Date.parse(this.latest.publishedAt) < Date.parse(installed.release.publishedAt)
-          ? 'error'
-          : sameMulnxAsset(installed.release, this.latest)
-            ? 'current'
-            : 'available';
+      this.checkResult = sameMulnxAsset(installed.release, this.latest) ? 'current' : 'available';
   }
 
   private async install(release: MulnxRelease, verify: () => void) {
