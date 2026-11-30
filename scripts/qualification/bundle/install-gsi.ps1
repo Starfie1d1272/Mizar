@@ -40,7 +40,7 @@ if (Test-Path -LiteralPath $script:InstallStatePath -PathType Leaf) {
     } else {
         if ($existingCfgName -ine $MIZAR_GSI_CFG_NAME) { Stop-Cs2Discovery 'record-unreadable' }
         if ($existingCfgPath -ine $safePath) {
-            Restore-GsiEndpointConflicts -CfgDirectory (Split-Path -Parent $existingCfgPath)
+            Restore-GsiEndpointConflicts -CfgDirectory (Split-Path -Parent $existingCfgPath) -PreserveMissingDirectory
             if (Test-Path -LiteralPath $existingCfgPath) {
                 if (-not (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) -or
                     (Get-Sha256Fingerprint -Path $existingCfgPath) -ine [string]$existing.cfgFingerprint) {

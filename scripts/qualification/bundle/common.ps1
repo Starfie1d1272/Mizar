@@ -181,19 +181,30 @@ function Suspend-GsiEndpointConflicts {
 }
 
 function Restore-GsiEndpointConflicts {
-    param([string]$CfgDirectory)
+    param([string]$CfgDirectory, [switch]$PreserveMissingDirectory)
     $entries = @(Read-GsiConflictJournal -CfgDirectory $CfgDirectory)
+    $preserve = $PreserveMissingDirectory -and -not (Test-Path -LiteralPath $CfgDirectory)
     foreach ($entry in $entries) {
-        # Never overwrite a file recreated by another application.
-        if (-not (Test-Path -LiteralPath $entry.originalPath)) {
+        if ($preserve) {
+            $preservedDirectory = Join-Path $script:StateRoot 'data\gsi-preserved-originals'
+            New-Item -ItemType Directory -Force -Path $preservedDirectory | Out-Null
+            $preservedPath = Join-Path $preservedDirectory (([Guid]::NewGuid().ToString('N')) + '-' + (Split-Path -Leaf $entry.originalPath))
+            [System.IO.File]::Copy([string]$entry.backupPath, $preservedPath, $false)
+            if ((Get-Sha256Fingerprint -Path $preservedPath) -ine [string]$entry.fingerprint) { throw 'GSI 冲突配置保留失败，已保留原备份与记录' }
+            Write-Utf8NoBom -Path ($preservedPath + '.source.txt') -Content ([string]$entry.originalPath)
+            Write-Output "旧目录的 GSI 冲突配置已保留：$preservedPath"
+        } elseif (-not (Test-Path -LiteralPath $entry.originalPath)) {
+            # Never overwrite a file recreated by another application.
             [System.IO.File]::Copy([string]$entry.backupPath, [string]$entry.originalPath, $false)
         }
     }
     $journalPath = Join-Path $script:QualificationStateRoot 'conflicts.json'
     if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
         $null = @(Read-GsiConflictJournal -CfgDirectory $CfgDirectory)
-        foreach ($entry in $entries) {
-            if (-not (Test-Path -LiteralPath $entry.originalPath -PathType Leaf)) { throw 'GSI 冲突配置尚未恢复，已保留备份与记录' }
+        if (-not $preserve) {
+            foreach ($entry in $entries) {
+                if (-not (Test-Path -LiteralPath $entry.originalPath -PathType Leaf)) { throw 'GSI 冲突配置尚未恢复，已保留备份与记录' }
+            }
         }
         Remove-Item -LiteralPath $journalPath -Force
         $backupDirectory = Join-Path $script:QualificationStateRoot 'conflict-backups'
