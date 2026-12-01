@@ -13,7 +13,7 @@ import { OBS_COLLECTION, obsDesiredScenes } from '../src/obs/desired-state.js';
 import { ProgramSceneController } from '../src/program-scenes/controller.js';
 import { ProgramDirector } from '../src/program-scenes/director.js';
 import { createProduction, type ProductionDependencies } from '../src/program-scenes/production.js';
-import { repairObsConfiguration, type ObsRpc } from '../src/obs/reconcile.js';
+import type { ObsRpc } from '../src/obs/reconcile.js';
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -894,7 +894,9 @@ it('verifies instance marker before switching collection during restoreManagedCo
   f.state.marker = '00000000-0000-4000-8000-000000000099';
   f.writes.length = 0;
 
-  await expect((await f.bind()).restoreManagedCollection!()).rejects.toThrow('实例与恢复记录不匹配');
+  await expect((await f.bind()).restoreManagedCollection!()).rejects.toThrow(
+    '实例与恢复记录不匹配',
+  );
   expect(f.state.collection).toBe(OBS_COLLECTION);
   expect(f.writes).toEqual([]);
   expect(await f.store.managedResources.hasPendingReturn()).toBe(true);

@@ -920,9 +920,7 @@ function WorkspaceDockContent() {
               disabled={busy || preparingObs}
               loading={preparingObs}
               title={
-                obsOutputActive
-                  ? '当前正在直播或录像，点击确认后可在线修复场景集合'
-                  : undefined
+                obsOutputActive ? '当前正在直播或录像，点击确认后可在线修复场景集合' : undefined
               }
               onClick={() => {
                 if (obsOutputActive) setLiveRepairConfirmOpen(true);
@@ -1012,10 +1010,7 @@ function WorkspaceDockContent() {
               取消
             </Button>
             {adoptionPrompt?.adoption.canRegisterOnly ? (
-              <Button
-                disabled={busy || preparingObs}
-                onClick={() => void runObsRepair('register')}
-              >
+              <Button disabled={busy || preparingObs} onClick={() => void runObsRepair('register')}>
                 核验并恢复登记
               </Button>
             ) : null}

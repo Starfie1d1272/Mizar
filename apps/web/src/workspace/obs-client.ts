@@ -208,12 +208,14 @@ async function performObsCommand(
       ),
     ]),
   });
-  const value = (await response.json().catch(() => null)) as (ObsPreparationResponse & {
-    error?: string;
-    message?: string;
-    executablePath?: string;
-    adoption?: CollectionAdoptionPreview;
-  }) | null;
+  const value = (await response.json().catch(() => null)) as
+    | (ObsPreparationResponse & {
+        error?: string;
+        message?: string;
+        executablePath?: string;
+        adoption?: CollectionAdoptionPreview;
+      })
+    | null;
   if (!response.ok) {
     if (value?.error === 'collection_ownership_unconfirmed' && value.adoption)
       throw new ObsAdoptionRequiredError(

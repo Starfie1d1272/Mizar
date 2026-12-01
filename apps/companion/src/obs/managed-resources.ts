@@ -192,7 +192,8 @@ export class ManagedObsResources {
       const original = collection.currentSceneCollectionName;
       const exists = collection.sceneCollections.includes(OBS_COLLECTION);
       if (!allowChange && (!exists || original !== OBS_COLLECTION)) throw unconfirmed();
-      if (!allowVideoOutput || !exists || original !== OBS_COLLECTION) await assertNoVideoOutput(raw);
+      if (!allowVideoOutput || !exists || original !== OBS_COLLECTION)
+        await assertNoVideoOutput(raw);
       const marker = (await raw.call('GetPersistentData', markerArgs)).slotValue;
       const validMarker =
         typeof marker === 'string' && z.string().uuid().safeParse(marker).success
@@ -259,7 +260,11 @@ export class ManagedObsResources {
           return {};
         }
         const previous = registry;
-        if (original !== OBS_COLLECTION && (!previous || previous.instance !== validMarker) && !adopt) {
+        if (
+          original !== OBS_COLLECTION &&
+          (!previous || previous.instance !== validMarker) &&
+          !adopt
+        ) {
           throw new ObsOwnershipError(
             'OBS 中已存在「Mizar 制播」场景集合，但无法核验归属（可能为个人集合或本地记录缺失）。请先确认接管范围后再继续。',
             {
@@ -318,7 +323,12 @@ export class ManagedObsResources {
           const conflicts: string[] = [];
           for (const [name, kind] of specs) {
             if (kind === 'scene') {
-              if (scenes.some((row) => row.sceneName === name && typeof row.sceneUuid === 'string' && row.sceneUuid))
+              if (
+                scenes.some(
+                  (row) =>
+                    row.sceneName === name && typeof row.sceneUuid === 'string' && row.sceneUuid,
+                )
+              )
                 matchedRoles.push(name);
               else if (inputs.some((row) => row.inputName === name)) conflicts.push(name);
             } else {
@@ -427,7 +437,12 @@ export class ManagedObsResources {
             }
           }
         }
-        if (!verified && adopt === 'takeover' && !matchedAny && Object.keys(nextRoles).length === 0) {
+        if (
+          !verified &&
+          adopt === 'takeover' &&
+          !matchedAny &&
+          Object.keys(nextRoles).length === 0
+        ) {
           for (const [index, scene] of scenes.entries()) {
             if (typeof scene.sceneUuid !== 'string' || !scene.sceneUuid) throw unconfirmed();
             nextRoles[`bootstrap:${index}`] = { uuid: scene.sceneUuid, kind: 'scene' };
@@ -822,7 +837,9 @@ export class ManagedObsResources {
           if (!registry || !target) return;
           const marker = (await raw.call('GetPersistentData', markerArgs)).slotValue;
           if (!marker || marker !== registry.instance)
-            throw new Error('当前连接的 OBS 实例与恢复记录不匹配，恢复记录已保留，未切换场景集合。');
+            throw new Error(
+              '当前连接的 OBS 实例与恢复记录不匹配，恢复记录已保留，未切换场景集合。',
+            );
           const collection = await raw.call('GetSceneCollectionList');
           if (
             !Array.isArray(collection.sceneCollections) ||

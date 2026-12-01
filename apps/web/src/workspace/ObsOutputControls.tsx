@@ -266,11 +266,11 @@ export function ObsOutputControls({
                 onClick={() => {
                   if (streamMicPrompt.unmuting) return;
                   const cmd = streamMicPrompt.command;
-                  setStreamMicPrompt((current) => {
-                    if (!current) return current;
-                    const { error: _ignored, ...rest } = current;
-                    return { ...rest, unmuting: true };
-                  });
+                  setStreamMicPrompt((current) =>
+                    current
+                      ? { command: current.command, mode: current.mode, unmuting: true }
+                      : current,
+                  );
                   void (async () => {
                     try {
                       const result = await onUnmuteMicrophone?.();

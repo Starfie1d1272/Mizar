@@ -706,8 +706,7 @@ export function registerObsRoutes(
             body?.adopt === undefined
               ? undefined
               : z.enum(['register', 'takeover']).safeParse(body.adopt);
-          if (adopt && !adopt.success)
-            return reply.code(400).send({ error: 'obs_adopt_invalid' });
+          if (adopt && !adopt.success) return reply.code(400).send({ error: 'obs_adopt_invalid' });
           const productionValid = options.preparationValid(body?.expectedRevision);
           const valid = () =>
             productionValid() && !(entryId?.success && preparationCancelled(entryId.data));

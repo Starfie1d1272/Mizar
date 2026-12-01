@@ -24,7 +24,8 @@ const compactLabels: Record<Channel, string> = {
 const channels: Channel[] = ['game', 'remoteCommentary', 'microphone', 'music'];
 const compactChannels: Channel[] = ['microphone', 'game', 'remoteCommentary', 'music'];
 
-export type MixerUpdateResult = { readonly ok: true } | { readonly ok: false; readonly message: string };
+export type MixerUpdateResult =
+  { readonly ok: true } | { readonly ok: false; readonly message: string };
 
 export interface MixerState {
   readonly state: MixerStatus | null;
