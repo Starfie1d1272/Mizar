@@ -80,6 +80,10 @@ export async function prepareCoreCandidate(
       join(core, 'resources/metadata/artifact.json'),
       JSON.stringify(metadata, null, 2) + '\n',
     );
+    if (process.env.MIZAR_OFFICIAL_RESOURCE_MANIFEST) {
+      const manifestBody = await readFile(process.env.MIZAR_OFFICIAL_RESOURCE_MANIFEST, 'utf8');
+      await writeFile(join(core, 'official-resource-manifest.json'), manifestBody);
+    }
     await writeShaSums(core);
     await verifyPayload(core);
     return metadata;

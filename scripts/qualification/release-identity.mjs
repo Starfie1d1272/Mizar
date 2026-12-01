@@ -8,49 +8,31 @@ import { safeLogText } from './product-logs.mjs';
 
 const REPOSITORY = 'Starfie1d1272/Mizar';
 const MAIN_REF = 'refs/heads/main';
-const QUALIFICATION_WORKFLOW = '.github/workflows/release-qualification.yml';
-const PROMOTION_WORKFLOW = '.github/workflows/release-promotion.yml';
+const RELEASE_WORKFLOW = '.github/workflows/release.yml';
 const isSha = (sha) => typeof sha === 'string' && /^[a-f0-9]{40}$/.test(sha);
 
-function assertMainWorkflow(context, checkedOutSha, workflow) {
+function assertMainWorkflow(context, checkedOutSha) {
   if (
     context.repository !== REPOSITORY ||
     context.ref !== MAIN_REF ||
-    !(
-      context.event === 'workflow_dispatch' ||
-      (workflow === PROMOTION_WORKFLOW && context.event === 'workflow_run')
-    ) ||
-    context.workflowRef !== `${REPOSITORY}/${workflow}@${MAIN_REF}` ||
+    context.event !== 'workflow_dispatch' ||
+    context.workflowRef !== `${REPOSITORY}/${RELEASE_WORKFLOW}@${MAIN_REF}` ||
     !isSha(context.sha) ||
     checkedOutSha !== context.sha
   )
     throw new Error('发布工作流必须来自 main，checkout 必须等于本次工作流源码 SHA');
 }
 
-export function assertQualificationIdentity(context, checkedOutSha, requestedSha, manifestSha) {
-  assertMainWorkflow(context, checkedOutSha, QUALIFICATION_WORKFLOW);
+export function assertReleaseIdentity(context, checkedOutSha, requestedSha, manifestSha) {
+  assertMainWorkflow(context, checkedOutSha);
   if (requestedSha !== context.sha || (manifestSha !== undefined && manifestSha !== context.sha))
     throw new Error('候选、请求源码与签发工作流 SHA 必须一致');
   return context.sha;
 }
+export const assertQualificationIdentity = assertReleaseIdentity;
 
-export function assertQualificationRun(run, sourceSha) {
-  if (
-    !isSha(sourceSha) ||
-    run.status !== 'completed' ||
-    run.conclusion !== 'success' ||
-    run.event !== 'workflow_dispatch' ||
-    run.path !== QUALIFICATION_WORKFLOW ||
-    run.head_branch !== 'main' ||
-    run.head_repository?.full_name !== REPOSITORY ||
-    run.head_sha !== sourceSha
-  )
-    throw new Error('资格任务必须是 main 上产品精确源码的成功签发任务');
-}
-
-export function releaseAttestationArgs(file, sourceSha, bundle, workflow = 'qualification') {
+export function releaseAttestationArgs(file, sourceSha, bundle) {
   if (!isSha(sourceSha)) throw new Error('来源证明必须绑定有效产品源码 SHA');
-  if (!['qualification', 'promotion'].includes(workflow)) throw new Error('非法签发工作流');
   return [
     'attestation',
     'verify',
@@ -58,7 +40,7 @@ export function releaseAttestationArgs(file, sourceSha, bundle, workflow = 'qual
     '--repo',
     REPOSITORY,
     '--signer-workflow',
-    `${REPOSITORY}/.github/workflows/release-${workflow}.yml@${MAIN_REF}`,
+    `${REPOSITORY}/${RELEASE_WORKFLOW}@${MAIN_REF}`,
     '--source-ref',
     MAIN_REF,
     '--source-digest',
@@ -71,8 +53,8 @@ export function releaseAttestationArgs(file, sourceSha, bundle, workflow = 'qual
 // resource archive/publication pairs; parallel downloads do not use this owner.
 export async function verifyReleaseAttestations(subjects, execute = promisify(execFile)) {
   if (!Array.isArray(subjects) || subjects.length === 0) throw new Error('缺少待验证原始资产');
-  const argumentsBySubject = subjects.map(({ file, sourceSha, bundle, workflow }) =>
-    releaseAttestationArgs(file, sourceSha, bundle, workflow),
+  const argumentsBySubject = subjects.map(({ file, sourceSha, bundle }) =>
+    releaseAttestationArgs(file, sourceSha, bundle),
   );
   for (const args of argumentsBySubject) {
     try {
@@ -121,11 +103,17 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     );
     if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `sha=${sha}\n`);
     console.log(`候选与签发身份一致：${sha}`);
-  } else if (mode === 'promotion' && args.length === 2) {
+  } else if (mode === 'release' && args.length <= 1) {
     const checkedOutSha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    assertMainWorkflow(workflowContext(), checkedOutSha, PROMOTION_WORKFLOW);
-    const manifest = await readJson(args[1]);
-    assertQualificationRun(await readJson(args[0]), manifest.gitSha);
+    const manifest = args[0] ? await readJson(args[0]) : undefined;
+    const sha = assertReleaseIdentity(
+      workflowContext(),
+      checkedOutSha,
+      process.env.RELEASE_SOURCE_INPUT ?? process.env.QUALIFICATION_SOURCE_INPUT,
+      manifest?.gitSha,
+    );
+    if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `sha=${sha}\n`);
+    console.log(`候选与签发身份一致：${sha}`);
   } else if (mode === 'attestation' && (args.length === 2 || args.length === 4)) {
     if (args.length === 4 && args[2] !== '--bundle') throw new Error('非法证明参数');
     await verifyReleaseAttestations([{ file: args[0], sourceSha: args[1], bundle: args[3] }]);

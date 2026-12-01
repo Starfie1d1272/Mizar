@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { SteamAvatars } from './media/steam-avatars.js';
 import { existsSync } from 'node:fs';
 import { readFile, lstat } from 'node:fs/promises';
-import type { ResourceTrustPolicy } from '@mizar/resource-pack-contract/runtime';
+import { parseOfficialResourceManifest } from '@mizar/resource-pack-contract';
 import { installedWorkspaceObserver } from './telemetry/observer-workspace.js';
 import { defaultResourceRoot } from './resource-store/store.js';
 import { join, resolve } from 'node:path';
@@ -235,23 +235,18 @@ if (gsiToken === undefined || gsiToken.trim().length === 0) {
     ...(supportJournal ? { supportJournal } : {}),
     resources: {
       root: defaultResourceRoot(),
-      // This optional pin is inside the authenticated Core bundle, not mirror metadata.
       ...(process.env.MIZAR_BUNDLE_ROOT
         ? await (async () => {
             try {
-              const policy = JSON.parse(
-                await readFile(
-                  join(process.env.MIZAR_BUNDLE_ROOT!, 'resource-policy.json'),
-                  'utf8',
+              const manifest = parseOfficialResourceManifest(
+                JSON.parse(
+                  await readFile(
+                    join(process.env.MIZAR_BUNDLE_ROOT!, 'official-resource-manifest.json'),
+                    'utf8',
+                  ),
                 ),
-              ) as ResourceTrustPolicy & { cacheHistory?: ResourceTrustPolicy[] };
-              if (policy.coreVersion !== process.env.MIZAR_APP_VERSION) return {};
-              return {
-                policy,
-                ...(Array.isArray(policy.cacheHistory)
-                  ? { cacheHistory: policy.cacheHistory }
-                  : {}),
-              };
+              );
+              return { manifest };
             } catch {
               return {};
             }

@@ -1,0 +1,144 @@
+name: Release
+run-name: ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact version tag (e.g. v1.16.0 or v1.16.0-rc.1)
+        required: true
+        type: string
+      ref:
+        description: Exact SHA of this main workflow run
+        required: true
+        type: string
+      resource_pack_version:
+        description: Official EPL resource version (defaults to app version)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Publish ${{ inputs.tag }}
+    if: github.repository == 'Starfie1d1272/Mizar'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      RELEASE_SOURCE_INPUT: ${{ inputs.ref }}
+      RELEASE_BUILD_ROOT: ${{ github.workspace }}/.agent-tmp/release-build
+      RESOURCE_BUILD_ROOT: ${{ github.workspace }}/.agent-tmp/release-resources
+    steps:
+      - name: Require main release workflow
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Release must run from main' }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate tag and source identity
+        shell: pwsh
+        run: |
+          node scripts/qualification/app-version.mjs "$env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/qualification/release-identity.mjs release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/qualification/verify-source-ci.mjs --sha "$env:GITHUB_SHA"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Set up Node.js 24 and pnpm 12
+        uses: pnpm/setup@fbda4c85fc2e1e08721cd8763afea8f48d60f024 # v3.0.0
+        with:
+          runtime: node@24
+          cache: true
+          cache-dependency-path: pnpm-lock.yaml
+          require-lockfile: true
+          install: false
+
+      - name: Restore Cargo dependency and profile caches
+        id: cargo-cache
+        uses: ./.github/actions/cargo-cache
+        with:
+          profile: release
+
+      - name: Install dependencies
+        shell: pwsh
+        run: pnpm install --frozen-lockfile
+
+      - name: Build official EPL resource pack
+        shell: pwsh
+        run: |
+          $appVersion = $env:RELEASE_TAG.TrimStart('v').Split('-')[0]
+          $packVersion = if ('${{ inputs.resource_pack_version }}') { '${{ inputs.resource_pack_version }}' } else { $appVersion }
+          node scripts/asset-packs/cli.mjs build "$env:RESOURCE_BUILD_ROOT" "$packVersion"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = Get-Content -Raw "$env:RESOURCE_BUILD_ROOT/build-report.json" | ConvertFrom-Json
+          $manifest = @{
+            packId = 'official:epl-default'
+            version = $report.packVersion
+            url = "https://github.com/Starfie1d1272/Mizar/releases/download/$env:RELEASE_TAG/$($report.archive.name)"
+            sha256 = $report.archive.sha256
+            bytes = $report.archive.bytes
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content "$env:RESOURCE_BUILD_ROOT/official-resource-manifest.json" -Encoding utf8
+
+      - name: Build Full and Core Windows candidates
+        shell: pwsh
+        env:
+          MIZAR_CARGO_REGISTRY_CACHE_HIT: ${{ steps.cargo-cache.outputs.registry-hit }}
+          MIZAR_CARGO_TARGET_CACHE_HIT: ${{ steps.cargo-cache.outputs.target-hit }}
+          MIZAR_OFFICIAL_RESOURCE_MANIFEST: ${{ github.workspace }}/.agent-tmp/release-resources/official-resource-manifest.json
+        run: |
+          node scripts/qualification/build.mjs --output "$env:RELEASE_BUILD_ROOT" --label "$env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/qualification/core-candidate.mjs "$env:RELEASE_BUILD_ROOT"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $product = Get-ChildItem -LiteralPath $env:RELEASE_BUILD_ROOT -Directory | Select-Object -First 1
+          pwsh -File scripts/qualification/create-windows-setup.ps1 -ProductDir $product.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/qualification/update-manifest.mjs $product.FullName "$env:RESOURCE_BUILD_ROOT/build-report.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Attest update-manifest.json
+        id: attest-manifest
+        if: ${{ !contains(inputs.tag, '-') }}
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v3.0.0
+        with:
+          subject-path: ${{ github.workspace }}/.agent-tmp/release-build/*/update-manifest.json
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        run: |
+          $product = (Get-ChildItem -LiteralPath $env:RELEASE_BUILD_ROOT -Directory | Select-Object -First 1).FullName
+          $assets = @()
+          $assets += Get-ChildItem -LiteralPath $product -Filter '*.zip' | ForEach-Object { $_.FullName }
+          $assets += Get-ChildItem -LiteralPath $product -Filter '*.exe' | ForEach-Object { $_.FullName }
+          $assets += Get-ChildItem -LiteralPath $env:RESOURCE_BUILD_ROOT -Filter 'Mizar-official-epl-default-*.zip' | ForEach-Object { $_.FullName }
+          if (Test-Path "$product/update-manifest.json") {
+            $assets += "$product/update-manifest.json"
+            $bundle = '${{ steps.attest-manifest.outputs.bundle-path }}'
+            if ($bundle -and (Test-Path $bundle)) {
+              Copy-Item $bundle "$product/update-manifest.sigstore.json"
+              $assets += "$product/update-manifest.sigstore.json"
+            }
+          }
+          $notes = (node scripts/qualification/release-notes.mjs $env:RELEASE_TAG)
+          $prerelease = if ($env:RELEASE_TAG -match '-') { '--prerelease' } else { '' }
+          gh release create $env:RELEASE_TAG @assets --target $env:GITHUB_SHA --title "Mizar $env:RELEASE_TAG" --notes "$notes" $prerelease

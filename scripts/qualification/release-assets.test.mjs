@@ -2,12 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
-import { fileURLToPath, URL } from 'node:url';
-import { promisify } from 'node:util';
+import { join } from 'node:path';
+import { URL } from 'node:url';
 import { setImmediate } from 'node:timers/promises';
 import {
   markLatest,
@@ -100,82 +98,6 @@ function draftApi(expected, initial = []) {
     },
   };
 }
-
-test(
-  'production lookup-release finds an authenticated partial draft without a tag',
-  { skip: process.platform === 'win32' },
-  async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'mizar-lookup-test-'));
-    try {
-      const gh = join(dir, 'gh');
-      await writeFile(
-        gh,
-        `#!${process.execPath}\nconst path=process.argv[3];\nif(path.includes('/releases?')) console.log(process.env.FAKE_RELEASE_LIST);\nelse if(path.includes('/git/ref/tags/')) { console.error('(HTTP 404)'); process.exit(1); }\nelse process.exit(2);\n`,
-      );
-      await chmod(gh, 0o700);
-      const draft = {
-        id: 81,
-        draft: true,
-        prerelease: false,
-        tag_name: tag,
-        target_commitish: sha,
-        assets: [{ name: 'a.zip' }],
-      };
-      const manifest = join(dir, 'manifest.json'),
-        output = join(dir, 'release.json'),
-        envFile = join(dir, 'github-env');
-      await writeFile(
-        manifest,
-        JSON.stringify({
-          gitSha: sha,
-          archiveSha256: 'b'.repeat(64),
-          desktopBuildProfile: 'release',
-          developmentOnly: false,
-          resourceMode: 'full',
-          appVersion: '1.10.1',
-          archive: 'Mizar-v1.10.1-Windows-x64.zip',
-        }),
-      );
-      const script = fileURLToPath(new URL('../ci/resource-release.mjs', import.meta.url));
-      await promisify(execFile)(
-        process.execPath,
-        [script, 'lookup-release', dir, manifest, output],
-        {
-          env: {
-            ...process.env,
-            PATH: `${dir}${delimiter}${process.env.PATH}`,
-            GH_TOKEN: '',
-            GITHUB_TOKEN: '',
-            GITHUB_ENV: envFile,
-            RELEASE_TAG: tag,
-            FAKE_RELEASE_LIST: JSON.stringify([draft]),
-          },
-        },
-      );
-      assert.deepEqual(JSON.parse(await readFile(output, 'utf8')), draft);
-      assert.match(await readFile(envFile, 'utf8'), /RELEASE_FOUND=true/);
-      const createdOutput = join(dir, 'created-release.json');
-      await promisify(execFile)(
-        process.execPath,
-        [script, 'lookup-created-draft', dir, manifest, createdOutput],
-        {
-          env: {
-            ...process.env,
-            PATH: `${dir}${delimiter}${process.env.PATH}`,
-            GH_TOKEN: '',
-            GITHUB_TOKEN: '',
-            GITHUB_ENV: envFile,
-            RELEASE_TAG: tag,
-            FAKE_RELEASE_LIST: JSON.stringify([draft]),
-          },
-        },
-      );
-      assert.deepEqual(JSON.parse(await readFile(createdOutput, 'utf8')), draft);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  },
-);
 
 test('draft recovery checks existing bytes first, fills only missing files, and survives an uncertain write', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-draft-test-'));

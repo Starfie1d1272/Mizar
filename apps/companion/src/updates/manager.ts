@@ -1,4 +1,4 @@
-import { MACHINE_METADATA_NAME } from '@mizar/resource-pack-contract/transport';
+import { UPDATE_METADATA_CACHE_NAME } from './contract.js';
 import { diagnosticValue } from '../support/session-journal.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -244,7 +244,7 @@ export class UpdateManager {
         this.ready = null;
         this.completedReadyCleanup = true;
       } else {
-        const metaPath = join(this.root, this.ready.directory, MACHINE_METADATA_NAME);
+        const metaPath = join(this.root, this.ready.directory, UPDATE_METADATA_CACHE_NAME);
         const metaInfo = await lstat(metaPath).catch(() => null);
         if (!metaInfo || !metaInfo.isFile() || metaInfo.isSymbolicLink()) {
           this.ready = null;
@@ -673,7 +673,7 @@ export class UpdateManager {
         source: this.downloadSource,
       });
       signal.throwIfAborted();
-      await writeFile(join(directory, MACHINE_METADATA_NAME), metadataBytes, { mode: 0o600 });
+      await writeFile(join(directory, UPDATE_METADATA_CACHE_NAME), metadataBytes, { mode: 0o600 });
       signal.throwIfAborted();
       if (this.planning || this.prepared || this.closed) {
         throw new Error('update_cancelled');
@@ -762,7 +762,7 @@ export class UpdateManager {
         await this.discard();
         throw new Error('update_directory_invalid');
       }
-      const metadataPath = join(directory, MACHINE_METADATA_NAME);
+      const metadataPath = join(directory, UPDATE_METADATA_CACHE_NAME);
       const metaInfo = await lstat(metadataPath).catch(() => null);
       if (!metaInfo || !metaInfo.isFile() || metaInfo.isSymbolicLink()) {
         await this.discard();

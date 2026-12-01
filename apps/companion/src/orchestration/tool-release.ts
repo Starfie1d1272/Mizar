@@ -24,6 +24,17 @@ export interface MulnxRelease {
 export function isCompatibleMulnxRelease(release: Pick<MulnxRelease, 'tag'>) {
   return release.tag === MULNX_COMPATIBLE_TAG;
 }
+export function sameMulnxAsset(a: MulnxRelease, b: MulnxRelease) {
+  return (
+    a.id === b.id &&
+    a.assetId === b.assetId &&
+    a.sha256 === b.sha256 &&
+    a.size === b.size &&
+    a.tag === b.tag &&
+    a.publishedAt === b.publishedAt &&
+    a.url === b.url
+  );
+}
 const execute = promisify(execFile);
 export const MULNX_MAX_ARCHIVE = 64 * 1024 * 1024;
 const MAX_ARCHIVE = MULNX_MAX_ARCHIVE;

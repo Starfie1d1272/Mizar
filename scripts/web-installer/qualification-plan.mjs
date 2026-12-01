@@ -4,8 +4,8 @@ import { createReadStream } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertQualificationIdentity } from '../qualification/release-identity.mjs';
-import { qualifiedUpdateManifest } from '../qualification/update-manifest.mjs';
+import { assertReleaseIdentity } from '../qualification/release-identity.mjs';
+import { buildUpdateManifest } from '../qualification/update-manifest.mjs';
 import { verifyPayload } from '../qualification/product-runtime.mjs';
 
 async function identity(path) {
@@ -13,10 +13,9 @@ async function identity(path) {
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   return { bytes: (await stat(path)).size, sha256: hash.digest('hex') };
 }
-// Only the existing main Qualification producer can authorize embedded executable pins.
-// No mirror hashes, caller-supplied plan, development Core or second trust verifier.
+
 export async function qualificationPlan(product, coreRoot, context, checkedOutSha, requestedSha) {
-  assertQualificationIdentity(context, checkedOutSha, requestedSha);
+  assertReleaseIdentity(context, checkedOutSha, requestedSha);
   const release = JSON.parse(await readFile(join(product, 'core-release-manifest.json'), 'utf8'));
   const full = JSON.parse(await readFile(join(product, 'release-manifest.json'), 'utf8'));
   const distribution = JSON.parse(
@@ -34,10 +33,10 @@ export async function qualificationPlan(product, coreRoot, context, checkedOutSh
     distribution.gitSha !== release.gitSha ||
     distribution.appVersion !== release.appVersion
   )
-    throw new Error('A distinct qualified Core and original Full identity are required');
-  assertQualificationIdentity(context, checkedOutSha, requestedSha, release.gitSha);
-  const manifest = await qualifiedUpdateManifest(product);
-  if (!manifest) throw new Error('A stable qualified update manifest is required');
+    throw new Error('A distinct Core and original Full identity are required');
+  assertReleaseIdentity(context, checkedOutSha, requestedSha, release.gitSha);
+  const manifest = await buildUpdateManifest(product);
+  if (!manifest) throw new Error('A stable update manifest is required');
   const coreName = `Mizar-v${manifest.version}-Windows-x64-Core.zip`;
   if (release.archive !== coreName) throw new Error('Noncanonical Core archive');
   const artifact = await verifyPayload(coreRoot);
@@ -48,8 +47,7 @@ export async function qualificationPlan(product, coreRoot, context, checkedOutSh
     artifact.gitSha !== manifest.gitSha ||
     artifact.artifactSha256 !== release.contentDigest
   )
-    throw new Error('Actual Core does not match the qualification identity');
-  // Required by the actual native bridge; an old published Core cannot become a new installer.
+    throw new Error('Actual Core does not match the release identity');
   const sums = await readFile(join(coreRoot, 'resources/metadata/SHA256SUMS'), 'utf8');
   const checksummedPaths = new Set(
     sums
@@ -68,7 +66,7 @@ export async function qualificationPlan(product, coreRoot, context, checkedOutSh
     installer.sha256 !== distribution.archiveSha256 ||
     installer.bytes !== distribution.archiveBytes
   )
-    throw new Error('Qualified archive or NSIS bytes changed');
+    throw new Error('Core archive or NSIS bytes changed');
   return {
     schemaVersion: 1,
     kind: 'nsis-setup',
@@ -85,7 +83,6 @@ export async function qualificationPlan(product, coreRoot, context, checkedOutSh
     coreBytes: core.bytes,
     coreSha256: core.sha256,
     allowExecute: true,
-    publicationRequired: true,
     updateManifestSha256: createHash('sha256')
       .update(await readFile(join(product, 'update-manifest.json')))
       .digest('hex'),
@@ -105,7 +102,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       workflowRef: process.env.GITHUB_WORKFLOW_REF,
     },
     execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-    process.env.QUALIFICATION_SOURCE_INPUT,
+    process.env.RELEASE_SOURCE_INPUT ?? process.env.QUALIFICATION_SOURCE_INPUT,
   );
   await mkdir(dirname(resolve(process.argv[4])), { recursive: true });
   await writeFile(process.argv[4], `${JSON.stringify(plan, null, 2)}\n`, {

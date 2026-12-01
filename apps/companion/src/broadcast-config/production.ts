@@ -7,7 +7,7 @@ import type {
   MulnxToolRef,
   ResourceRef,
 } from '@mizar/broadcast-config';
-import { PACK_ID } from '../resource-store/runtime-adapter.js';
+import { PACK_ID } from '@mizar/resource-pack-contract';
 import type { ResourceStore } from '../resource-store/store.js';
 import type { MusicStore } from '../music/store.js';
 import { musicAssetPath } from './music-assets.js';

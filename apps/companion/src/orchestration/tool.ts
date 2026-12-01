@@ -12,14 +12,9 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
-import { dirname, join, win32 } from 'node:path';
-import {
-  readMulnxMirror,
-  mirrorArchive,
-  mirrorNotice,
-  sameMulnxAsset,
-  type MulnxMirror,
-} from './tool-mirror.js';
+import { join, win32 } from 'node:path';
+import { fetchJson } from '../distribution/http.js';
+import { fetchVerifiedMetadata } from '../distribution/transfer.js';
 import { atomicJson, ensureDirectory, readJson, safePath } from '../resource-store/files.js';
 import { prepareIsolatedPack } from './prepare-pack.js';
 import { cameraSourceTreeSha256, verifyCameraConversion } from './camera-source.js';
@@ -30,7 +25,10 @@ import {
   assertMulnxAssetUrl,
   extractMulnx,
   fileSha256,
+  latestMulnxRelease,
   MULNX_MAX_ARCHIVE,
+  MULNX_REPOSITORY,
+  sameMulnxAsset,
   SEVEN_ZIP,
   type MulnxRelease,
 } from './tool-release.js';
@@ -179,7 +177,6 @@ export class MulnxTool {
   private installed: InstalledTool | undefined;
   private latest: MulnxRelease | undefined;
   private bundled: MulnxRelease | undefined;
-  private mirror: MulnxMirror | undefined;
   private sourceName: string | null = null;
   private sourceMessage = '';
   private staged:
@@ -458,22 +455,24 @@ export class MulnxTool {
     return task;
   }
   private async resolveRelease() {
-    let mirror: MulnxMirror | undefined;
+    let release: MulnxRelease;
     try {
-      mirror = await readMulnxMirror(join(dirname(this.directory), 'updates', 'trust'));
-      this.diagnostic('mulnx_mirror_check', {
+      release = await latestMulnxRelease((url) =>
+        fetchJson(url, {
+          maxBytes: 512 * 1024,
+          signal: AbortSignal.timeout(15_000),
+          headers: { Accept: 'application/vnd.github+json' },
+        }),
+      );
+      this.diagnostic('mulnx_upstream_check', {
         result: 'success',
-        checkedAt: mirror.checkedAt,
-        fresh: Date.now() - Date.parse(mirror.checkedAt) <= 6 * 60 * 60_000,
+        tag: release.tag,
+        assetId: release.assetId,
       });
     } catch (error) {
-      this.diagnostic('mulnx_mirror_check', { result: 'failure', error });
+      this.diagnostic('mulnx_upstream_check', { result: 'failure', error });
       throw error;
     }
-    const mirrorFresh = Boolean(
-      mirror && Date.now() - Date.parse(mirror.checkedAt) <= 6 * 60 * 60_000,
-    );
-    const release = mirror.release;
     const installed = this.installed?.release;
     for (const previous of [installed, this.bundled]) {
       if (!previous) continue;
@@ -484,18 +483,13 @@ export class MulnxTool {
       )
         throw new Error('mulnx_identity_changed');
     }
-    this.mirror = mirror && sameMulnxAsset(release, mirror.release) ? mirror : undefined;
-    const recentlyChecked = mirrorFresh;
-    this.confirmedAt = Date.parse(mirror.checkedAt);
+    const now = Date.now();
+    this.confirmedAt = now;
     this.latest = release;
-    this.checkedAt = Date.now();
-    this.checkResult = !recentlyChecked
-      ? 'error'
-      : this.installed && sameMulnxAsset(this.installed.release, release)
-        ? 'current'
-        : 'available';
-    if (!recentlyChecked) throw new Error('mulnx_metadata_stale');
-    return { release, recentlyChecked };
+    this.checkedAt = now;
+    this.checkResult =
+      this.installed && sameMulnxAsset(this.installed.release, release) ? 'current' : 'available';
+    return { release, recentlyChecked: true };
   }
   check() {
     if (this.phase === 'checking' && this.pending)
@@ -942,15 +936,6 @@ export class MulnxTool {
             maxBytes: MULNX_MAX_ARCHIVE,
             sha256: release.sha256,
             integrityError: 'mulnx_download_integrity',
-            extraSources:
-              this.mirror && sameMulnxAsset(this.mirror.release, release)
-                ? [
-                    {
-                      name: '南大云盘',
-                      request: (signal, end) => mirrorArchive(this.mirror!, signal, end),
-                    },
-                  ]
-                : [],
             signal: abort.signal,
             onProgress: (bytes, source) => {
               this.phase = 'downloading';
@@ -989,11 +974,12 @@ export class MulnxTool {
         ['LICENSE.txt', 'COPYRIGHT.md', 'SECURITY.md'].map(async (name) => {
           const content = usingBundle
             ? await readFile(await safePath(this.bundle, `MulNX-${name}`))
-            : this.mirror && sameMulnxAsset(this.mirror.release, release)
-              ? await mirrorNotice(this.mirror, name as keyof MulnxMirror['notices'])
-              : (() => {
-                  throw new Error('mulnx_mirror_unavailable');
-                })();
+            : await fetchVerifiedMetadata({
+                origin: `https://github.com/${MULNX_REPOSITORY}/raw/${release.tag}/${name}`,
+                maxBytes: 256 * 1024,
+                signal: AbortSignal.timeout(15_000),
+                verify: (bytes) => bytes,
+              });
           await writeFile(join(notices, name), content, { flag: 'wx' });
         }),
       );

@@ -79,10 +79,10 @@ export async function publicProductAssets(product) {
     paths.some((name) => typeof name !== 'string' || name !== basename(name) || name.includes('..'))
   )
     throw new Error('发行路径无效');
-  if (!/^\d+\.\d+\.\d+$/.test(manifest.appVersion)) {
+  if (/^\d+\.\d+\.\d+$/.test(manifest.appVersion)) {
     try {
-      await access(join(product, 'machine-metadata.json'));
-      paths.push('machine-metadata.json');
+      await access(join(product, 'update-manifest.sigstore.json'));
+      paths.push('update-manifest.sigstore.json');
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }

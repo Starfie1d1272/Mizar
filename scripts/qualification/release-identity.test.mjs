@@ -2,11 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { verifyGroupedReleaseAttestations } from './release-identity.mjs';
-import { freezePromotionProduct } from './promotion-snapshot.mjs';
 
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const sha = 'a'.repeat(40);
@@ -47,7 +46,7 @@ test('same signed bytes share one gh verification, every named snapshot is check
   assert.equal(calls[0][calls[0].indexOf('--source-digest') + 1], sha);
   assert.match(
     calls[0][calls[0].indexOf('--signer-workflow') + 1],
-    /release-qualification\.yml@refs\/heads\/main$/,
+    /release\.yml@refs\/heads\/main$/,
   );
   await writeFile(join(dir, 'two'), 'changed');
   await assert.rejects(verifyGroupedReleaseAttestations(subjects, fakeGh), /字节不一致/);
@@ -71,57 +70,4 @@ test('same signed bytes share one gh verification, every named snapshot is check
     }),
     /字节不一致/,
   );
-});
-
-test('promotion uses frozen bytes and removes snapshot when verification fails', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'mizar-promotion-snapshot-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const source = join(dir, 'source');
-  const { mkdir } = await import('node:fs/promises');
-  await mkdir(source);
-  const version = '1.10.0';
-  const manifest = {
-    appVersion: version,
-    gitSha: sha,
-    archive: `Mizar-v${version}-Windows-x64.zip`,
-  };
-  const core = { ...manifest, archive: `Mizar-v${version}-Windows-x64-Core.zip` };
-  const files = {
-    'release-manifest.json': JSON.stringify(manifest),
-    'core-release-manifest.json': JSON.stringify(core),
-    'distribution-manifest.json': JSON.stringify({
-      archive: `Mizar-v${version}-Windows-x64-Setup.exe`,
-    }),
-    'core-distribution-manifest.json': '{}',
-    [manifest.archive]: 'full',
-    [core.archive]: 'core',
-    [core.archive.replace(/\.zip$/, '-Setup.exe')]: 'core-setup',
-    [`Mizar-v${version}-Windows-x64-Setup.exe`]: 'setup',
-    [`Mizar-v${version}-Windows-x64-WebInstaller.exe`]: 'web',
-    'web-installer-build.json': '{}',
-    'update-manifest.json': '{}',
-    'qualification-provenance.json': 'proof',
-    'update-provenance.json': 'proof',
-  };
-  for (const [name, content] of Object.entries(files)) await writeFile(join(source, name), content);
-  const destination = join(dir, 'frozen');
-  const result = await freezePromotionProduct(
-    source,
-    destination,
-    sha,
-    `v${version}`,
-    async (subjects) => {
-      assert.equal(subjects.length, 11);
-    },
-  );
-  assert.equal(result.subjectCount, 11);
-  await writeFile(join(source, manifest.archive), 'changed');
-  assert.equal(await readFile(join(destination, manifest.archive), 'utf8'), 'full');
-  const failed = join(dir, 'failed');
-  await assert.rejects(
-    freezePromotionProduct(source, failed, sha, `v${version}`, async () => {
-      throw new Error('reject');
-    }),
-  );
-  await assert.rejects(readFile(join(failed, manifest.archive)), { code: 'ENOENT' });
 });

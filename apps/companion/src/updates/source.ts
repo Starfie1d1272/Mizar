@@ -1,22 +1,29 @@
-import { MACHINE_METADATA_NAME, readMachineFile } from '@mizar/resource-pack-contract/transport';
-import { createHash } from 'node:crypto';
-import { selectQualifiedCore } from './core.js';
-import { verifyAttestation } from './attestation.js';
 import type { Bundle, BundleVerifier } from 'sigstore';
-import { createTufVerifier } from '@mizar/resource-pack-contract/attestation';
 import { z } from 'zod';
-import { MACHINE_METADATA_MAX_BYTES } from '@mizar/resource-pack-contract/transport';
 import { DistributionHttpError, type FetchLike as UpdateFetch } from '../distribution/http.js';
 import { fetchVerifiedMetadata } from '../distribution/transfer.js';
+import { createTufVerifier, verifyAttestation } from './attestation.js';
 import {
   compareVersions,
+  UPDATE_MANIFEST_NAME,
+  UPDATE_PROVENANCE_NAME,
   UPDATE_REPOSITORY,
   UPDATE_WORKFLOW,
-  PUBLICATION_WORKFLOW,
-  updatePublicationSchema,
   updateManifestSchema,
   type UpdateManifest,
 } from './contract.js';
+
+const cachedEnvelopeSchema = z.strictObject({
+  schemaVersion: z.literal('mizar.update-envelope.v1'),
+  manifestBase64: z
+    .string()
+    .max(96_000)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  provenance: z.unknown(),
+});
+
+const MAX_MANIFEST_BYTES = 64 * 1024;
+const MAX_PROVENANCE_BYTES = 2 * 1024 * 1024;
 
 export class StableSource {
   constructor(
@@ -24,10 +31,9 @@ export class StableSource {
     private readonly fetcher: UpdateFetch = globalThis.fetch,
     private readonly diagnostic?: (stage: string, error: unknown, durationMs?: number) => void,
   ) {}
+
   private async verifier(identity: string, signal: AbortSignal): Promise<BundleVerifier> {
     return this.phase('trust_metadata', signal, 20_000, async (deadline) => {
-      // SDK verifies cached roles and target hashes; expired/corrupt metadata
-      // triggers its normal root rotation and refresh. Never use a custom root.
       const pending = createTufVerifier(
         {
           certificateIssuer: 'https://token.actions.githubusercontent.com',
@@ -65,6 +71,7 @@ export class StableSource {
       }
     });
   }
+
   private async phase<T>(
     stage: string,
     signal: AbortSignal,
@@ -84,8 +91,9 @@ export class StableSource {
       throw error;
     }
   }
-  private async verify(
-    bytes: Buffer,
+
+  private async verifyManifestWithBundle(
+    manifestBytes: Buffer,
     bundle: Bundle,
     signal: AbortSignal,
   ): Promise<UpdateManifest> {
@@ -93,143 +101,99 @@ export class StableSource {
     signal.throwIfAborted();
     let commit: string;
     try {
-      commit = verifyAttestation(bytes, 'update-manifest.json', bundle, verifier);
+      commit = verifyAttestation(manifestBytes, UPDATE_MANIFEST_NAME, bundle, verifier);
     } catch (cause) {
       throw new Error('update_provenance_failed', { cause });
     }
-    const manifest = updateManifestSchema.parse(JSON.parse(bytes.toString('utf8')));
+    const manifest = updateManifestSchema.parse(JSON.parse(manifestBytes.toString('utf8')));
     if (manifest.gitSha !== commit) throw new Error('update_source_mismatch');
     return manifest;
   }
-  private async selectCore(manifest: UpdateManifest, signal: AbortSignal, carrier: Buffer) {
-    if (compareVersions(manifest.version, '1.2.0') < 0) return manifest;
-    const verifier = await this.verifier(UPDATE_WORKFLOW, signal);
-    signal.throwIfAborted();
-    return selectQualifiedCore(carrier, manifest, verifier);
-  }
-  private async verifyPublication(
-    bytes: Buffer,
-    bundle: Bundle,
-    manifestBytes: Buffer,
-    manifest: UpdateManifest,
-    signal: AbortSignal,
-  ) {
-    const verifier = await this.verifier(PUBLICATION_WORKFLOW, signal);
-    signal.throwIfAborted();
-    const promotionSha = verifyAttestation(
-      bytes,
-      'update-publication.json',
-      bundle,
-      verifier,
-      'promotion',
-    );
-    const publication = updatePublicationSchema.parse(JSON.parse(bytes.toString('utf8')));
-    if (
-      publication.promotionSha !== promotionSha ||
-      publication.version !== manifest.version ||
-      publication.gitSha !== manifest.gitSha ||
-      publication.manifestSha256 !== createHash('sha256').update(manifestBytes).digest('hex')
-    )
-      throw new Error('update_publication_mismatch');
-    return publication;
-  }
-  private async authenticateIndex(indexBytes: Buffer, signal: AbortSignal) {
-    const index = z
-      .strictObject({
-        schemaVersion: z.literal('mizar.update-index.v2'),
-        manifestBase64: z
-          .string()
-          .max(90_000)
-          .regex(/^[A-Za-z0-9+/]+={0,2}$/),
-        provenance: z.unknown(),
-        publicationBase64: z
-          .string()
-          .max(90_000)
-          .regex(/^[A-Za-z0-9+/]+={0,2}$/),
-        publicationProvenance: z.unknown(),
-      })
-      .parse(JSON.parse(indexBytes.toString('utf8')));
-    const bytes = Buffer.from(index.manifestBase64, 'base64');
-    if (bytes.length > 64 * 1024 || bytes.toString('base64') !== index.manifestBase64)
-      throw new Error('update_metadata_corrupt');
-    const manifest = await this.verify(bytes, index.provenance as Bundle, signal);
-    const publicationBytes = Buffer.from(index.publicationBase64, 'base64');
-    if (
-      publicationBytes.length > 64 * 1024 ||
-      publicationBytes.toString('base64') !== index.publicationBase64
-    )
-      throw new Error('update_metadata_corrupt');
-    const publication = await this.verifyPublication(
-      publicationBytes,
-      index.publicationProvenance as Bundle,
-      bytes,
-      manifest,
-      signal,
-    );
-    return { manifest, publication };
-  }
-  /** Authenticate raw machine-metadata.json bytes using Sigstore/TUF, update-index.v2, and Core qualification. */
+
+  /** Authenticate cached update-envelope bytes offline using Sigstore/TUF. */
   async authenticateMetadata(carrier: Buffer, signal: AbortSignal): Promise<UpdateManifest> {
-    const { manifest } = await this.authenticateIndex(
-      readMachineFile(carrier, 'update-index.json'),
-      signal,
-    );
-    return this.selectCore(manifest, signal, carrier);
+    const envelope = cachedEnvelopeSchema.parse(JSON.parse(carrier.toString('utf8')));
+    const manifestBytes = Buffer.from(envelope.manifestBase64, 'base64');
+    if (
+      manifestBytes.length > MAX_MANIFEST_BYTES ||
+      manifestBytes.toString('base64') !== envelope.manifestBase64
+    )
+      throw new Error('update_metadata_corrupt');
+    return this.verifyManifestWithBundle(manifestBytes, envelope.provenance as Bundle, signal);
   }
-  private async fetchAndVerifyManifest<T>(
+
+  private async fetchAsset(
+    path: string,
+    fileName: string,
+    maxBytes: number,
+    signal: AbortSignal,
+  ): Promise<Buffer> {
+    const origin = `https://github.com/${UPDATE_REPOSITORY}/releases/${path}/${fileName}`;
+    return fetchVerifiedMetadata({
+      origin,
+      maxBytes,
+      signal,
+      fetcher: this.fetcher,
+      verify: (bytes) => bytes,
+      onDiagnostic: (stage, { index, error }) => {
+        if (stage === 'metadata_fallback') {
+          this.diagnostic?.(
+            index === 0 ? 'github_metadata_fallback' : 'proxy_metadata_failed',
+            error,
+          );
+        }
+      },
+    });
+  }
+
+  private async fetchAndVerifyManifest(
     version: string | undefined,
     signal: AbortSignal,
-    verifyCarrier: (carrier: Buffer, attemptSignal: AbortSignal) => Promise<T>,
-  ): Promise<T> {
+  ): Promise<{ manifest: UpdateManifest; metadataBytes: Buffer }> {
     const path = version === undefined ? 'latest/download' : `download/v${version}`;
-    const origin = `https://github.com/${UPDATE_REPOSITORY}/releases/${path}/${MACHINE_METADATA_NAME}`;
     const began = Date.now();
     try {
-      const result = await fetchVerifiedMetadata({
-        origin,
-        maxBytes: MACHINE_METADATA_MAX_BYTES,
-        signal,
-        fetcher: this.fetcher,
-        verify: verifyCarrier,
-        onDiagnostic: (stage, { index, error }) => {
-          if (stage === 'metadata_fallback') {
-            this.diagnostic?.(
-              index === 0 ? 'github_metadata_fallback' : 'proxy_metadata_failed',
-              error,
-            );
-          }
-        },
-      });
+      const [manifestBytes, provenanceBytes] = await Promise.all([
+        this.fetchAsset(path, UPDATE_MANIFEST_NAME, MAX_MANIFEST_BYTES, signal),
+        this.fetchAsset(path, UPDATE_PROVENANCE_NAME, MAX_PROVENANCE_BYTES, signal),
+      ]);
+      const provenance = JSON.parse(provenanceBytes.toString('utf8')) as Bundle;
+      const manifest = await this.verifyManifestWithBundle(manifestBytes, provenance, signal);
+      const metadataBytes = Buffer.from(
+        JSON.stringify({
+          schemaVersion: 'mizar.update-envelope.v1',
+          manifestBase64: manifestBytes.toString('base64'),
+          provenance,
+        }),
+      );
       this.diagnostic?.('github_metadata', undefined, Date.now() - began);
-      return result;
+      return { manifest, metadataBytes };
     } catch (error) {
       const normalized = normalizeMetadataError(error);
       this.diagnostic?.('github_metadata', normalized, Date.now() - began);
       throw normalized;
     }
   }
+
   async latest(
     signal: AbortSignal,
     minimumVersion?: string,
   ): Promise<{ manifest: UpdateManifest; metadataBytes: Buffer }> {
-    return this.fetchAndVerifyManifest(undefined, signal, async (carrier, attemptSignal) => {
-      const manifest = await this.authenticateMetadata(carrier, attemptSignal);
-      if (minimumVersion && compareVersions(manifest.version, minimumVersion) < 0)
-        throw new Error('update_rollback_rejected');
-      return { manifest, metadataBytes: carrier };
-    });
+    const { manifest, metadataBytes } = await this.fetchAndVerifyManifest(undefined, signal);
+    if (minimumVersion && compareVersions(manifest.version, minimumVersion) < 0)
+      throw new Error('update_rollback_rejected');
+    return { manifest, metadataBytes };
   }
-  /** Fixed-version installers authenticate that version's original dual-signed index. */
+
   async authenticateVersion(version: string, signal: AbortSignal): Promise<UpdateManifest> {
     if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version))
       throw new Error('update_version_invalid');
-    return this.fetchAndVerifyManifest(version, signal, async (carrier, attemptSignal) => {
-      const manifest = await this.authenticateMetadata(carrier, attemptSignal);
-      if (manifest.version !== version) throw new Error('update_tag_mismatch');
-      return manifest;
-    });
+    const { manifest } = await this.fetchAndVerifyManifest(version, signal);
+    if (manifest.version !== version) throw new Error('update_tag_mismatch');
+    return manifest;
   }
 }
+
 function normalizeMetadataError(error: unknown): unknown {
   const cause = error instanceof AggregateError ? error.cause : error;
   if (cause instanceof DistributionHttpError) return cause;

@@ -14,7 +14,7 @@ const compare = (a, b) => {
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
   return 0;
 };
-export function makeUpdateManifest(release, distribution, policy, notes) {
+export function makeUpdateManifest(release, distribution, policy, notes, options = {}) {
   if (!stableVersion(release.appVersion)) return null;
   if (
     policy.version !== release.appVersion ||
@@ -46,6 +46,8 @@ export function makeUpdateManifest(release, distribution, policy, notes) {
     channel: 'stable',
     version: release.appVersion,
     gitSha: release.gitSha,
+    ...(options.coreArchiveSha256 ? { coreArchiveSha256: options.coreArchiveSha256 } : {}),
+    ...(options.officialResource ? { officialResource: options.officialResource } : {}),
     notes: notes.trim(),
     compatibility: {
       minimumVersion: policy.minimumVersion,
@@ -61,7 +63,7 @@ export function makeUpdateManifest(release, distribution, policy, notes) {
     },
   };
 }
-export async function qualifiedUpdateManifest(product) {
+export async function buildUpdateManifest(product, resourceReportPath) {
   const release = JSON.parse(await readFile(join(product, 'release-manifest.json'), 'utf8'));
   if (!/^\d+\.\d+\.\d+$/.test(release.appVersion)) return null;
   const policy = JSON.parse(
@@ -70,16 +72,40 @@ export async function qualifiedUpdateManifest(product) {
   const distribution = JSON.parse(
     await readFile(join(product, 'distribution-manifest.json'), 'utf8'),
   );
+  let coreArchiveSha256;
+  try {
+    const core = JSON.parse(await readFile(join(product, 'core-release-manifest.json'), 'utf8'));
+    if (core.resourceMode === 'core' && core.gitSha === release.gitSha) {
+      coreArchiveSha256 = core.archiveSha256;
+    }
+  } catch {
+    // optional
+  }
+  let officialResource;
+  if (resourceReportPath) {
+    const report = JSON.parse(await readFile(resourceReportPath, 'utf8'));
+    officialResource = {
+      packId: 'official:epl-default',
+      version: report.packVersion,
+      url: `https://github.com/Starfie1d1272/Mizar/releases/download/v${release.appVersion}/${report.archive.name}`,
+      sha256: report.archive.sha256,
+      bytes: report.archive.bytes,
+    };
+  }
   return makeUpdateManifest(
     release,
     distribution,
     policy,
     (await readReleaseNotes(release.appVersion)).text,
+    { coreArchiveSha256, officialResource },
   );
 }
+export const qualifiedUpdateManifest = buildUpdateManifest;
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const product = process.argv[2];
-  const manifest = await qualifiedUpdateManifest(product);
+  const resourceReport =
+    process.argv[3] && process.argv[3] !== '--check' ? process.argv[3] : undefined;
+  const manifest = await buildUpdateManifest(product, resourceReport);
   if (manifest) {
     const bytes = `${JSON.stringify(manifest, null, 2)}\n`;
     if (Buffer.byteLength(bytes, 'utf8') > 64 * 1024) throw new Error('更新清单超出客户端字节上限');
