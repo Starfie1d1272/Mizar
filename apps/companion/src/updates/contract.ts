@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const UPDATE_REPOSITORY = 'Starfie1d1272/Mizar';
 export const UPDATE_WORKFLOW = `https://github.com/${UPDATE_REPOSITORY}/.github/workflows/release-qualification.yml@refs/heads/main`;
+export const SINGLE_RELEASE_WORKFLOW = `https://github.com/${UPDATE_REPOSITORY}/.github/workflows/release.yml@refs/heads/main`;
 export const PUBLICATION_WORKFLOW = `https://github.com/${UPDATE_REPOSITORY}/.github/workflows/release-promotion.yml@refs/heads/main`;
 export const RELEASES_URL = `https://github.com/${UPDATE_REPOSITORY}/releases`;
 export const UPDATE_MAX_BYTES = 512 * 1024 * 1024;
@@ -71,6 +72,80 @@ export const updateManifestSchema = z
       context.addIssue({ code: 'custom', message: 'update_identity_invalid' });
   });
 export type UpdateManifest = z.infer<typeof updateManifestSchema>;
+const envelopeCoreInstallerSchema = z.strictObject({
+  platform: z.literal('win32-x64'),
+  format: z.literal('nsis-setup'),
+  name: z.string().regex(/^Mizar-v\d+\.\d+\.\d+-Windows-x64-Core-Setup\.exe$/),
+  bytes: z.number().int().positive().max(UPDATE_MAX_BYTES),
+  sha256: digest,
+  contentDigest: digest,
+  archiveSha256: digest,
+});
+export const updateEnvelopeManifestSchema = z
+  .strictObject({
+    schemaVersion: z.literal('mizar.update.v1'),
+    repository: z.literal(UPDATE_REPOSITORY),
+    channel: z.literal('stable'),
+    version,
+    gitSha: z.string().regex(/^[a-f0-9]{40}$/),
+    notes: z.string().min(1).max(48_000),
+    compatibility: z.strictObject({ minimumVersion: version, maximumVersionExclusive: version }),
+    installer: z.strictObject({
+      platform: z.literal('win32-x64'),
+      format: z.literal('nsis-setup'),
+      name: z.string().regex(/^Mizar-v\d+\.\d+\.\d+-Windows-x64-Setup\.exe$/),
+      bytes: z.number().int().positive().max(UPDATE_MAX_BYTES),
+      sha256: digest,
+      contentDigest: digest,
+    }),
+    coreInstaller: envelopeCoreInstallerSchema.optional(),
+    officialResource: z
+      .strictObject({
+        packId: z.literal('official:epl-default'),
+        version,
+        url: z.string(),
+        sha256: digest,
+        bytes: z.number().int().positive(),
+      })
+      .optional(),
+  })
+  .superRefine((m, context) => {
+    if (
+      m.installer.name !== `Mizar-v${m.version}-Windows-x64-Setup.exe` ||
+      (m.coreInstaller &&
+        m.coreInstaller.name !== `Mizar-v${m.version}-Windows-x64-Core-Setup.exe`) ||
+      compareVersions(m.compatibility.minimumVersion, m.compatibility.maximumVersionExclusive) >=
+        0 ||
+      compareVersions(m.version, m.compatibility.minimumVersion) < 0 ||
+      compareVersions(m.version, m.compatibility.maximumVersionExclusive) >= 0
+    )
+      context.addIssue({ code: 'custom', message: 'update_identity_invalid' });
+  });
+export function toLegacyUpdateManifest(
+  manifest: z.infer<typeof updateEnvelopeManifestSchema>,
+): UpdateManifest {
+  const core = manifest.coreInstaller;
+  return updateManifestSchema.parse({
+    schemaVersion: manifest.schemaVersion,
+    repository: manifest.repository,
+    channel: manifest.channel,
+    version: manifest.version,
+    gitSha: manifest.gitSha,
+    ...(core ? { coreArchiveSha256: core.archiveSha256 } : {}),
+    notes: manifest.notes,
+    compatibility: manifest.compatibility,
+    installer: core
+      ? {
+          platform: core.platform,
+          format: core.format,
+          name: core.name,
+          bytes: core.bytes,
+          sha256: core.sha256,
+          contentDigest: core.contentDigest,
+        }
+      : manifest.installer,
+  });
+}
 export function isCompatible(current: string, manifest: UpdateManifest): boolean {
   // A prerelease can move to its Stable release, but is never an offered target.
   const base = /^(\d+\.\d+\.\d+)(?:-(?:alpha|beta|rc)\.[1-9]\d*)?$/.exec(current)?.[1];

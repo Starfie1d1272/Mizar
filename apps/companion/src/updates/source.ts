@@ -10,13 +10,25 @@ import { DistributionHttpError, type FetchLike as UpdateFetch } from '../distrib
 import { fetchVerifiedMetadata } from '../distribution/transfer.js';
 import {
   compareVersions,
+  SINGLE_RELEASE_WORKFLOW,
+  toLegacyUpdateManifest,
   UPDATE_REPOSITORY,
   UPDATE_WORKFLOW,
   PUBLICATION_WORKFLOW,
+  updateEnvelopeManifestSchema,
   updatePublicationSchema,
   updateManifestSchema,
   type UpdateManifest,
 } from './contract.js';
+
+const envelopeSchema = z.strictObject({
+  schemaVersion: z.literal('mizar.update-envelope.v1'),
+  manifestBase64: z
+    .string()
+    .max(96_000)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  provenance: z.unknown(),
+});
 
 export class StableSource {
   constructor(
@@ -168,8 +180,34 @@ export class StableSource {
     );
     return { manifest, publication };
   }
-  /** Authenticate raw machine-metadata.json bytes using Sigstore/TUF, update-index.v2, and Core qualification. */
+  async authenticateEnvelope(carrier: Buffer, signal: AbortSignal): Promise<UpdateManifest> {
+    const envelope = envelopeSchema.parse(JSON.parse(carrier.toString('utf8')));
+    const bytes = Buffer.from(envelope.manifestBase64, 'base64');
+    if (bytes.length > 64 * 1024 || bytes.toString('base64') !== envelope.manifestBase64)
+      throw new Error('update_metadata_corrupt');
+    const verifier = await this.verifier(SINGLE_RELEASE_WORKFLOW, signal);
+    signal.throwIfAborted();
+    let commit: string;
+    try {
+      commit = verifyAttestation(
+        bytes,
+        'update-manifest.json',
+        envelope.provenance as Bundle,
+        verifier,
+        'release',
+      );
+    } catch (cause) {
+      throw new Error('update_provenance_failed', { cause });
+    }
+    const manifest = updateEnvelopeManifestSchema.parse(JSON.parse(bytes.toString('utf8')));
+    if (manifest.gitSha !== commit) throw new Error('update_source_mismatch');
+    return toLegacyUpdateManifest(manifest);
+  }
+  /** Authenticate raw update-envelope.json or legacy machine-metadata.json bytes using Sigstore/TUF. */
   async authenticateMetadata(carrier: Buffer, signal: AbortSignal): Promise<UpdateManifest> {
+    if (carrier.subarray(0, 64).toString('utf8').trimStart().startsWith('{')) {
+      return this.authenticateEnvelope(carrier, signal);
+    }
     const { manifest } = await this.authenticateIndex(
       readMachineFile(carrier, 'update-index.json'),
       signal,
@@ -212,6 +250,25 @@ export class StableSource {
     signal: AbortSignal,
     minimumVersion?: string,
   ): Promise<{ manifest: UpdateManifest; metadataBytes: Buffer }> {
+    const envelopeOrigin = `https://github.com/${UPDATE_REPOSITORY}/releases/latest/download/update-envelope.json`;
+    try {
+      return await fetchVerifiedMetadata({
+        origin: envelopeOrigin,
+        maxBytes: 2 * 1024 * 1024,
+        signal,
+        fetcher: this.fetcher,
+        verify: async (carrier, attemptSignal) => {
+          const manifest = await this.authenticateEnvelope(carrier, attemptSignal);
+          if (minimumVersion && compareVersions(manifest.version, minimumVersion) < 0)
+            throw new Error('update_rollback_rejected');
+          return { manifest, metadataBytes: carrier };
+        },
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      const cause = error instanceof AggregateError ? error.cause : error;
+      if (cause instanceof Error && cause.message === 'update_rollback_rejected') throw cause;
+    }
     return this.fetchAndVerifyManifest(undefined, signal, async (carrier, attemptSignal) => {
       const manifest = await this.authenticateMetadata(carrier, attemptSignal);
       if (minimumVersion && compareVersions(manifest.version, minimumVersion) < 0)

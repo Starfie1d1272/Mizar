@@ -21,6 +21,7 @@ const attestationSchema = z.object({
           path: z.enum([
             '.github/workflows/release-qualification.yml',
             '.github/workflows/release-promotion.yml',
+            '.github/workflows/release.yml',
           ]),
           ref: z.literal('refs/heads/main'),
         }),
@@ -34,7 +35,7 @@ export function verifyAttestation(
   name: string,
   bundle: Bundle,
   verifier: BundleVerifier,
-  workflow: 'qualification' | 'promotion' = 'qualification',
+  workflow: 'qualification' | 'promotion' | 'release' = 'qualification',
 ): string {
   // Verify the envelope before interpreting any of its claims. The configured
   // certificate policy is mandatory and is never taken from the envelope.
@@ -49,10 +50,11 @@ export function verifyAttestation(
   const statement = attestationSchema.parse(
     JSON.parse(Buffer.from(envelope.payload, 'base64').toString('utf8')),
   );
-  if (
-    statement.predicate.buildDefinition.externalParameters.workflow.path !==
-    `.github/workflows/release-${workflow}.yml`
-  )
+  const expectedWorkflowPath =
+    workflow === 'release'
+      ? '.github/workflows/release.yml'
+      : `.github/workflows/release-${workflow}.yml`;
+  if (statement.predicate.buildDefinition.externalParameters.workflow.path !== expectedWorkflowPath)
     throw new Error('update_provenance_invalid');
   const sha = createHash('sha256').update(bytes).digest('hex');
   const subjects = statement.subject.filter((subject) => subject.name === name);
