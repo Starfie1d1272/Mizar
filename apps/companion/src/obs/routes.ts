@@ -703,9 +703,7 @@ export function registerObsRoutes(
           if (entryId && !entryId.success)
             return reply.code(400).send({ error: 'preparation_invalid' });
           const adopt =
-            body?.adopt === undefined
-              ? undefined
-              : z.enum(['register', 'takeover']).safeParse(body.adopt);
+            body?.adopt === undefined ? undefined : z.literal('register').safeParse(body.adopt);
           if (adopt && !adopt.success) return reply.code(400).send({ error: 'obs_adopt_invalid' });
           const productionValid = options.preparationValid(body?.expectedRevision);
           const valid = () =>
@@ -724,7 +722,7 @@ export function registerObsRoutes(
                   () => valid() && connected(),
                   entryId?.success ? { id: entryId.data, valid } : undefined,
                   prepareMusic,
-                  adopt?.success ? { adopt: adopt.data } : undefined,
+                  { mode: 'prepare', ...(adopt?.success ? { adopt: adopt.data } : {}) },
                 )
               : action === 'repair'
                 ? await options.adapter.ensure(
@@ -732,7 +730,7 @@ export function registerObsRoutes(
                     () => valid() && connected(),
                     undefined,
                     prepareMusic,
-                    adopt?.success ? { adopt: adopt.data } : undefined,
+                    { mode: 'repair', ...(adopt?.success ? { adopt: adopt.data } : {}) },
                   )
                 : action === 'capture-recover'
                   ? await options.adapter.recoverCaptureWarmup(() => valid() && connected())

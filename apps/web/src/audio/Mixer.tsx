@@ -168,6 +168,21 @@ export function Mixer({
           const commit = () => {
             if (draft?.channel === channel) void commitUpdate(channel, { volume: draft.volume });
           };
+          const slider = (
+            <input
+              type="range"
+              aria-label={`${label}音量`}
+              min="0"
+              max="1"
+              step="0.01"
+              value={value ?? 0}
+              disabled={busy || !available}
+              onChange={(event) => setDraft({ channel, volume: Number(event.target.value) })}
+              onPointerUp={commit}
+              onKeyUp={commit}
+              onBlur={commit}
+            />
+          );
           if (compact) {
             return (
               <div className="audio-mixer__channel" key={channel}>
@@ -191,21 +206,7 @@ export function Mixer({
                     </button>
                   </div>
                 </div>
-                <div className="audio-mixer__control">
-                  <input
-                    type="range"
-                    aria-label={`${label}音量`}
-                    min="0"
-                    max="1"
-                    step="0.01"
-                    value={value ?? 0}
-                    disabled={busy || !available}
-                    onChange={(event) => setDraft({ channel, volume: Number(event.target.value) })}
-                    onPointerUp={commit}
-                    onKeyUp={commit}
-                    onBlur={commit}
-                  />
-                </div>
+                <div className="audio-mixer__control">{slider}</div>
               </div>
             );
           }
@@ -216,19 +217,7 @@ export function Mixer({
                 <span>{status}</span>
               </div>
               <div className="audio-mixer__control">
-                <input
-                  type="range"
-                  aria-label={`${label}音量`}
-                  min="0"
-                  max="1"
-                  step="0.01"
-                  value={value ?? 0}
-                  disabled={busy || !available}
-                  onChange={(event) => setDraft({ channel, volume: Number(event.target.value) })}
-                  onPointerUp={commit}
-                  onKeyUp={commit}
-                  onBlur={commit}
-                />
+                {slider}
                 <output>{value == null ? '—' : `${Math.round(value * 100)}%`}</output>
                 <Button
                   disabled={busy || !available}

@@ -44,9 +44,8 @@ import {
   ObsAdoptionRequiredError,
   useObsStatus,
   type CollectionAdoptionPreview,
-  type ObsPreparationResponse,
 } from './obs-client';
-import { prepareObs, useObsPreparation } from './obs-preparation';
+import { repairObs, useObsPreparation, type ObsPreparationOutcome } from './obs-preparation';
 import {
   useLocalRead,
   useLocalReadWithTime,
@@ -566,27 +565,15 @@ function WorkspaceDockContent() {
   const mode = sceneState?.director?.mode;
   const connected = obs?.connection === 'connected';
   const obsOutputActive = Boolean(obs?.streaming || obs?.recording);
-  const obsNeedsRepair = Boolean(
-    connected &&
-    ((obs.readiness?.blockingFindings?.length ?? 0) > 0 ||
-      obs.readiness?.ready === false ||
-      /未就绪|准备.*场景|尚未创建|尚未绑定|scene_missing|collection_missing|collection_inactive/.test(
-        visibleError,
-      )),
-  );
+  const obsNeedsRepair = Boolean(connected && (obs.readiness?.blockingFindings?.length ?? 0) > 0);
   const obsRepairReason =
     visibleError ||
     obs?.readiness?.blockingFindings?.[0]?.message ||
     'OBS 场景尚未就绪 · 需要准备 Mizar 专用场景，不影响个人场景集合';
-  async function runObsRepair(adopt?: 'register' | 'takeover') {
+  async function runObsRepair(adopt?: 'register') {
     await action(async () => {
       try {
-        const result: ObsPreparationResponse = await prepareObs(
-          undefined,
-          undefined,
-          undefined,
-          adopt ? { adopt } : undefined,
-        );
+        const result: ObsPreparationOutcome = await repairObs(adopt ? { adopt } : undefined);
         setAdoptionPrompt(null);
         const blocking = result.blockingFindings ?? [];
         const warnings = result.warnings ?? [];
@@ -598,9 +585,10 @@ function WorkspaceDockContent() {
           setMessage(`场景已修复，音频仍有提醒：${warnings[0]!.message}`);
           return;
         }
-        if (obs && obs.sceneAligned === false && obs.expectedScene) {
+        const freshObs = result.obs ?? obs;
+        if (freshObs && freshObs.sceneAligned === false && freshObs.expectedScene) {
           setMessage(
-            `OBS 场景结构已就绪；当前处于「${obs.currentScene ?? '其他场景'}」，可点击场景按钮切至「${obs.expectedScene}」。`,
+            `OBS 场景结构已就绪；当前处于「${freshObs.currentScene ?? '其他场景'}」，可点击场景按钮切至「${freshObs.expectedScene}」。`,
           );
           return;
         }
@@ -771,7 +759,7 @@ function WorkspaceDockContent() {
           }
           audioRepair={
             audioMissing && obs?.captureDiagnostic?.state !== 'needs_attention'
-              ? { run: () => void action(() => prepareObs()), busy }
+              ? { run: () => void runObsRepair(), busy }
               : null
           }
         />
@@ -1000,62 +988,34 @@ function WorkspaceDockContent() {
       </Dialog>
       <Dialog
         open={adoptionPrompt !== null}
-        title="确认「Mizar 制播」场景集合接管范围"
+        title="「Mizar 制播」场景集合归属未确认"
         onClose={() => {
           if (!busy) setAdoptionPrompt(null);
         }}
         actions={
           <>
             <Button disabled={busy} onClick={() => setAdoptionPrompt(null)}>
-              取消
+              {adoptionPrompt?.adoption.canRegisterOnly ? '取消' : '关闭'}
             </Button>
             {adoptionPrompt?.adoption.canRegisterOnly ? (
-              <Button disabled={busy || preparingObs} onClick={() => void runObsRepair('register')}>
+              <Button
+                variant="primary"
+                disabled={busy || preparingObs}
+                onClick={() => void runObsRepair('register')}
+              >
                 核验并恢复登记
               </Button>
             ) : null}
-            <Button
-              variant="primary"
-              disabled={busy || preparingObs}
-              onClick={() => void runObsRepair('takeover')}
-            >
-              确认接管并清理
-            </Button>
           </>
         }
       >
         <p>{adoptionPrompt?.message}</p>
-        {adoptionPrompt?.adoption.canInspectWithoutSwitch ? (
-          <div>
-            {adoptionPrompt.adoption.scenesToRemove.length > 0 ? (
-              <p>
-                将清理以下未列入 Mizar 预设的场景：
-                {adoptionPrompt.adoption.scenesToRemove.join('、')}
-              </p>
-            ) : null}
-            {adoptionPrompt.adoption.inputsToRemove.length > 0 ? (
-              <p>
-                将清理以下未列入 Mizar 预设的来源：
-                {adoptionPrompt.adoption.inputsToRemove.join('、')}
-              </p>
-            ) : null}
-            {adoptionPrompt.adoption.conflicts.length > 0 ? (
-              <p>
-                存在类型冲突的同名项目：
-                {adoptionPrompt.adoption.conflicts.join('、')}
-              </p>
-            ) : null}
-            {adoptionPrompt.adoption.scenesToRemove.length === 0 &&
-            adoptionPrompt.adoption.inputsToRemove.length === 0 ? (
-              <p>当前集合内未发现额外个人场景或来源。</p>
-            ) : null}
-          </div>
-        ) : (
-          <p>
-            当前 OBS 未激活「Mizar 制播」集合；若该集合为您个人使用，请先取消并在 OBS
-            中重命名或备份后再操作。
-          </p>
-        )}
+        {adoptionPrompt?.adoption.missingRoles.length ? (
+          <p>缺少制播项目：{adoptionPrompt.adoption.missingRoles.join('、')}</p>
+        ) : null}
+        {adoptionPrompt?.adoption.conflicts.length ? (
+          <p>存在类型冲突的同名项目：{adoptionPrompt.adoption.conflicts.join('、')}</p>
+        ) : null}
       </Dialog>
       <Dialog
         open={finishOpen}

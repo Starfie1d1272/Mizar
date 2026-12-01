@@ -12,13 +12,9 @@ import { desktopInvoke } from './client';
 
 export interface CollectionAdoptionPreview {
   readonly collectionName: string;
-  readonly canInspectWithoutSwitch: boolean;
   readonly canRegisterOnly: boolean;
-  readonly matchedRoles: readonly string[];
   readonly missingRoles: readonly string[];
   readonly conflicts: readonly string[];
-  readonly scenesToRemove: readonly string[];
-  readonly inputsToRemove: readonly string[];
 }
 
 export class ObsAdoptionRequiredError extends Error {
@@ -107,41 +103,6 @@ export function useObsStatus(): ObsStatus | null {
       setValue((current) => (current ? { ...current, captureDiagnostic: diagnostic } : current));
     };
     window.addEventListener('mizar:obs-capture-checked', checked);
-    const configured = (event: Event) => {
-      const detail = (
-        event as CustomEvent<
-          | ObsStatus['findings']
-          | {
-              findings: ObsStatus['findings'];
-              blockingFindings?: readonly { readonly code: string; readonly message: string }[];
-              warnings?: readonly { readonly code: string; readonly message: string }[];
-            }
-        >
-      ).detail;
-      const payload = 'findings' in detail ? detail : { findings: detail };
-      const { findings, blockingFindings, warnings } = payload;
-      revision++;
-      setValue((current) => {
-        if (!current) return current;
-        const nextReadiness =
-          blockingFindings !== undefined
-            ? {
-                ready: blockingFindings.length === 0,
-                reason: blockingFindings[0]?.message ?? warnings?.[0]?.message ?? '',
-                blockingFindings,
-                warnings: warnings ?? [],
-              }
-            : findings.length === 0 && current.readiness
-              ? { ...current.readiness, ready: true, blockingFindings: [] }
-              : current.readiness;
-        return {
-          ...current,
-          findings,
-          ...(nextReadiness ? { readiness: nextReadiness } : {}),
-        };
-      });
-    };
-    window.addEventListener('mizar:obs-configured', configured);
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       const requestRevision = revision;
@@ -156,14 +117,27 @@ export function useObsStatus(): ObsStatus | null {
       } catch {
         if (active && requestRevision === revision) setValue(null);
       } finally {
-        if (active) timer = setTimeout(() => void poll(), 3000);
+        if (active) {
+          clearTimeout(timer);
+          timer = setTimeout(() => void poll(), 3000);
+        }
       }
     }
+    const refresh = (event: Event) => {
+      const detail = (event as CustomEvent<ObsStatus | undefined>).detail;
+      if (detail) {
+        revision++;
+        setValue(detail);
+      } else {
+        void poll();
+      }
+    };
+    window.addEventListener('mizar:obs-refresh', refresh);
     void poll();
     return () => {
       active = false;
       window.removeEventListener('mizar:obs-capture-checked', checked);
-      window.removeEventListener('mizar:obs-configured', configured);
+      window.removeEventListener('mizar:obs-refresh', refresh);
       clearTimeout(timer);
     };
   }, []);
@@ -224,16 +198,7 @@ async function performObsCommand(
       );
     throw new Error(value?.message ?? 'OBS 操作未完成，请检查连接与配置。');
   }
-  if (value?.findings)
-    window.dispatchEvent(
-      new CustomEvent('mizar:obs-configured', {
-        detail: {
-          findings: value.findings,
-          blockingFindings: value.blockingFindings,
-          warnings: value.warnings,
-        },
-      }),
-    );
+  if (value?.findings) window.dispatchEvent(new CustomEvent('mizar:obs-refresh'));
   if (value?.captureDiagnostic)
     window.dispatchEvent(
       new CustomEvent('mizar:obs-capture-checked', { detail: value.captureDiagnostic }),
@@ -246,6 +211,21 @@ async function performObsCommand(
     return { ...value, alreadyRunning };
   }
   return value;
+}
+
+export async function refreshObsStatus(): Promise<ObsStatus | null> {
+  try {
+    const response = await fetch('/local/v1/obs', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return null;
+    const status = (await response.json()) as ObsStatus;
+    window.dispatchEvent(new CustomEvent('mizar:obs-refresh', { detail: status }));
+    return status;
+  } catch {
+    return null;
+  }
 }
 
 export type ObsConfigurationResult = DesktopResult<'finish_obs_configuration'>;

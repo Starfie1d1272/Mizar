@@ -1212,9 +1212,8 @@ export class ObsAdapter {
     valid: () => boolean = () => false,
     entry?: { id: string; valid: () => boolean },
     prepareMusic?: (valid: () => boolean, guard: (obs: ObsRpc) => ObsRpc) => Promise<void>,
-    options?: { adopt?: CollectionAdoptionMode },
+    options?: { mode?: 'prepare' | 'repair'; adopt?: CollectionAdoptionMode },
   ): Promise<readonly ObsFinding[]> {
-    const allowLiveRepair = !entry;
     const program = this.programContext.signal;
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && valid() && !program.aborted;
@@ -1226,8 +1225,10 @@ export class ObsAdapter {
       if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
       await this.outputs.read();
       if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
+      const liveRepair = !entry && options?.mode === 'repair' && this.outputs.hasRunningOutput();
       const outputEpoch = this.outputs.outputEpoch;
       const checkOutput = () => {
+        if (liveRepair) return;
         const reason = this.outputs.captureWarmupBlockReason();
         if (reason || this.outputs.outputEpoch !== outputEpoch)
           throw new ObsVideoError(
@@ -1246,7 +1247,6 @@ export class ObsAdapter {
       const preparationObs = (connection: ObsRpc): ObsRpc => {
         const assertPreparation = () => {
           if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
-          if (allowLiveRepair) return;
           try {
             checkOutput();
           } catch (error) {
@@ -1282,7 +1282,7 @@ export class ObsAdapter {
       };
       const audioFailure = (error: unknown, stage: string): ObsFinding => {
         if (!current() || error instanceof ObsPreparationWriteBlocked) throw error;
-        if (!allowLiveRepair) checkOutput();
+        checkOutput();
         this.diagnostic(stage, obsErrorEvidence(error));
         const warning: ObsFinding = {
           code: 'audio_prepare_failed',
@@ -1291,6 +1291,7 @@ export class ObsAdapter {
         this.audio.setWarning('setup', warning);
         return warning;
       };
+      const writePolicy = (obs: ObsRpc) => (liveRepair ? obs : guardedPreparationWrites(obs));
       const visualPreparation = await this.withObs(
         async (connection, endpoint) => {
           const obs = preparationObs(connection);
@@ -1299,16 +1300,13 @@ export class ObsAdapter {
           // keep their recovery evidence but do not own this graph.
           const prepResult = await obs.prepareManagedCollection?.(
             true,
-            allowLiveRepair ? obs : guardedPreparationWrites(obs),
-            {
-              allowVideoOutput: allowLiveRepair,
-              ...(options?.adopt ? { adopt: options.adopt } : {}),
-            },
+            writePolicy(obs),
+            options?.adopt ? { adopt: options.adopt } : undefined,
           );
-          const registerOnly = Boolean(
-            prepResult && typeof prepResult === 'object' && prepResult.registerOnly,
-          );
-          if (!this.outputs.hasRunningOutput()) {
+          if (prepResult && typeof prepResult === 'object' && prepResult.registerOnly) {
+            return { registerOnly: true as const };
+          }
+          if (!liveRepair) {
             await this.captureWarmup?.recoverCurrentCollection(
               obs,
               () =>
@@ -1336,10 +1334,12 @@ export class ObsAdapter {
                 : []),
             ],
           };
-          const visual = await repairObsConfiguration(obs, this.browserBaseUrl, visualProtection, {
-            allowVideoOutput: allowLiveRepair,
-            skipPrune: registerOnly,
-          });
+          const visual = await repairObsConfiguration(
+            writePolicy(obs),
+            this.browserBaseUrl,
+            visualProtection,
+            { switchToWaiting: liveRepair },
+          );
           if (
             visual.some((item) =>
               [
@@ -1350,27 +1350,46 @@ export class ObsAdapter {
               ].includes(item.code),
             )
           )
-            return { findings: visual, ready: false, visualProtection, registerOnly };
+            return {
+              registerOnly: false as const,
+              findings: visual,
+              ready: false,
+              visualProtection,
+            };
           if (audioWarning) visual.push(audioWarning);
-          return { findings: visual, ready: true, visualProtection, audioWarning, registerOnly };
+          return {
+            registerOnly: false as const,
+            findings: visual,
+            ready: true,
+            visualProtection,
+            audioWarning,
+          };
         },
         { timeoutMs: 30_000 },
       );
+      if (visualPreparation.registerOnly) {
+        this.entryPermit = undefined;
+        const findings = await this.withObs(
+          (obs, endpoint) => this.configurationFindings(obs, endpoint, true),
+          { timeoutMs: 12_000, observe: 'preparation' },
+        );
+        this.findings = findings;
+        this.configurationChanged();
+        return this.findings;
+      }
       const prepared = { ...visualPreparation, audioReady: false };
       if (prepared.ready && !visualPreparation.audioWarning) {
         try {
-          if (!visualPreparation.registerOnly) {
-            await this.withObs(
-              async (connection) => {
-                const obs = preparationObs(connection);
-                const writer = allowLiveRepair ? obs : guardedPreparationWrites(obs);
-                await obs.reconcileManagedAudioResources?.(writer, prepared.visualProtection, {
-                  allowVideoOutput: allowLiveRepair,
-                });
-              },
-              { timeoutMs: 30_000 },
-            );
-          }
+          await this.withObs(
+            async (connection) => {
+              const obs = preparationObs(connection);
+              await obs.reconcileManagedAudioResources?.(
+                writePolicy(obs),
+                prepared.visualProtection,
+              );
+            },
+            { timeoutMs: 30_000 },
+          );
           prepared.audioReady = true;
         } catch (error) {
           prepared.findings.push(audioFailure(error, 'obs_audio_prepare'));
@@ -1381,18 +1400,20 @@ export class ObsAdapter {
       await this.audio.prepareProgramAudio({
         prepared,
         current,
-        checkOutput: allowLiveRepair ? () => {} : checkOutput,
-        preparationObs,
+        checkOutput,
+        preparationObs: (connection) => writePolicy(preparationObs(connection)),
         audioFailure,
-        allowVideoOutput: allowLiveRepair,
         prepareMusic,
       });
       this.findings = prepared.findings;
       if (prepared.ready)
         await this.withObs((obs) =>
-          alignPreparationScene(preparationObs(obs), activeScene, this.browserBaseUrl, current, {
-            allowVideoOutput: allowLiveRepair,
-          }),
+          alignPreparationScene(
+            writePolicy(preparationObs(obs)),
+            activeScene,
+            this.browserBaseUrl,
+            current,
+          ),
         );
       // Observe audio on its own deadline before the final visual snapshot.
       // A late/failed audio read is a warning, never a visual entry veto. Shared

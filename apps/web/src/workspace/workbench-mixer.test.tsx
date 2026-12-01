@@ -267,7 +267,7 @@ describe('Workbench mixer, mic alerts, and in-place OBS repair', () => {
       if (url === '/local/v1/production') {
         return new Response(JSON.stringify({ mode: 'live', revision: 'prod-1' }), { status: 200 });
       }
-      if (url === '/operator/obs/ensure') {
+      if (url === '/operator/obs/repair') {
         ensureCalls.push(JSON.parse(String(init?.body)));
         return new Response(JSON.stringify({ findings: [] }), { status: 200 });
       }
@@ -433,7 +433,7 @@ describe('Workbench mixer, mic alerts, and in-place OBS repair', () => {
       if (url === '/local/v1/production') {
         return new Response(JSON.stringify({ mode: 'live', revision: 'prod-1' }), { status: 200 });
       }
-      if (url === '/operator/obs/ensure') {
+      if (url === '/operator/obs/repair') {
         ensureCalls.push(JSON.parse(String(init?.body)));
         return new Response(
           JSON.stringify({

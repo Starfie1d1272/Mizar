@@ -1,9 +1,16 @@
 import { useSyncExternalStore } from 'react';
-import { obsCommand, type ObsPreparationResponse } from './obs-client';
+import {
+  obsCommand,
+  refreshObsStatus,
+  type ObsPreparationResponse,
+  type ObsStatus,
+} from './obs-client';
+
+export type ObsPreparationOutcome = ObsPreparationResponse & { readonly obs?: ObsStatus | null };
 
 type Preparation = { phase: 'idle' | 'running' | 'completed' | 'failed'; message: string };
 let state: Preparation = { phase: 'idle', message: '' };
-let pending: Promise<ObsPreparationResponse> | null = null;
+let pending: Promise<ObsPreparationOutcome> | null = null;
 const listeners = new Set<() => void>();
 function publish(next: Preparation) {
   state = next;
@@ -26,8 +33,8 @@ export function prepareObs(
   expectedRevision?: string,
   signal?: AbortSignal,
   preparationId?: string,
-  options?: { adopt?: 'register' | 'takeover' },
-): Promise<ObsPreparationResponse> {
+  options?: { action?: 'ensure' | 'repair'; adopt?: 'register' },
+): Promise<ObsPreparationOutcome> {
   if (pending) return pending;
   const abort = new AbortController();
   const cancel = () => abort.abort();
@@ -45,8 +52,8 @@ export function prepareObs(
         if (!response.ok) throw new Error('制作状态未确认，请重试。');
         return ((await response.json()) as { revision: string }).revision;
       }));
-    return (await obsCommand(
-      'ensure',
+    const result = (await obsCommand(
+      options?.action ?? 'ensure',
       {
         expectedRevision: revision,
         ...(preparationId ? { preparationId } : {}),
@@ -54,6 +61,8 @@ export function prepareObs(
       },
       current,
     )) as ObsPreparationResponse;
+    const obs = await refreshObsStatus();
+    return { ...result, obs };
   })()
     .then((result) => {
       const blocking = result?.blockingFindings ?? [];
@@ -77,4 +86,8 @@ export function prepareObs(
       pending = null;
     });
   return pending;
+}
+
+export function repairObs(options?: { adopt?: 'register' }): Promise<ObsPreparationOutcome> {
+  return prepareObs(undefined, undefined, undefined, { action: 'repair', ...options });
 }
