@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import type { MixerChannelStatus } from '@mizar/protocol/mixer';
+import type { MixerUpdateResult } from '../audio/Mixer';
 import type { ObsOutputCommand, ObsOutputKind, ObsOutputStatus } from '@mizar/protocol/obs';
 import { Button, Dialog, StatusBanner } from '../ui';
 import { ObsOutputCommandError, useObsOutputs } from './obs-client';
@@ -46,12 +48,14 @@ export function ObsOutputControls({
   onError,
   connected,
   startWarning,
-  audioRepair,
+  microphone,
+  onUnmuteMicrophone,
 }: {
   onError: (message: string) => void;
   connected: boolean;
   startWarning: string | null;
-  audioRepair: { run: () => void; busy: boolean } | null;
+  microphone?: MixerChannelStatus | null;
+  onUnmuteMicrophone?: () => Promise<MixerUpdateResult>;
 }) {
   const {
     outputs,
@@ -63,6 +67,11 @@ export function ObsOutputControls({
     cancelStreamStart,
   } = useObsOutputs();
   const [confirmation, setConfirmation] = useState<ObsOutputCommand | null>(null);
+  const [streamMicPrompt, setStreamMicPrompt] = useState<{
+    command: ObsOutputCommand;
+    unmuting?: boolean;
+    error?: string;
+  } | null>(null);
   const cleanupPending = outputs?.preparation === 'cleanup_pending';
   const preparingStream =
     pending.stream?.action === 'start' && Boolean(outputs?.preparation) && !outputs?.stream.pending;
@@ -75,6 +84,7 @@ export function ObsOutputControls({
       (output) => output.active === false && output.phase === 'idle' && !output.pending,
     ),
   );
+  const micUnavailable = Boolean(connected && microphone && microphone.control !== 'available');
   async function run(command: ObsOutputCommand) {
     setConfirmation(null);
     onError('');
@@ -100,15 +110,9 @@ export function ObsOutputControls({
     !pending[confirmation.output];
   return (
     <>
-      {showStartWarning ? (
-        <StatusBanner tone="warning">
-          {startWarning}
-          {audioRepair && outputsIdle ? (
-            <Button disabled={audioRepair.busy} onClick={audioRepair.run}>
-              {audioRepair.busy ? '正在修复…' : '修复场景与音频'}
-            </Button>
-          ) : null}
-        </StatusBanner>
+      {showStartWarning ? <StatusBanner tone="warning">{startWarning}</StatusBanner> : null}
+      {micUnavailable ? (
+        <StatusBanner tone="info">当前麦克风状态未确认，请在现场控制调音台核对。</StatusBanner>
       ) : null}
       <div className="workspace-obs-controls" aria-label="OBS 输出控制">
         {(['stream', 'record'] as const).map((kind) => {
@@ -157,7 +161,14 @@ export function ObsOutputControls({
                   expectedRevision: state?.active === null || !state ? null : state.revision,
                 };
                 if (command.action === 'stop') setConfirmation(command);
-                else void run(command);
+                else if (
+                  kind === 'stream' &&
+                  command.action === 'start' &&
+                  microphone?.control === 'available' &&
+                  microphone.muted === true
+                ) {
+                  setStreamMicPrompt({ command });
+                } else void run(command);
               }}
             >
               {displayed}
@@ -204,6 +215,93 @@ export function ObsOutputControls({
           </StatusBanner>
         ) : null;
       })}
+      <Dialog
+        showCloseButton={false}
+        open={streamMicPrompt !== null}
+        title="麦克风当前已静音"
+        onClose={() => {
+          if (!streamMicPrompt?.unmuting) setStreamMicPrompt(null);
+        }}
+        actions={
+          streamMicPrompt ? (
+            <>
+              <Button
+                disabled={Boolean(streamMicPrompt.unmuting)}
+                onClick={() => setStreamMicPrompt(null)}
+              >
+                取消
+              </Button>
+              <Button
+                disabled={Boolean(streamMicPrompt.unmuting)}
+                onClick={() => {
+                  if (streamMicPrompt.unmuting) return;
+                  const cmd = streamMicPrompt.command;
+                  setStreamMicPrompt(null);
+                  void run(cmd);
+                }}
+              >
+                保持静音继续开播
+              </Button>
+              <Button
+                variant="primary"
+                autoFocus
+                loading={Boolean(streamMicPrompt.unmuting)}
+                disabled={Boolean(streamMicPrompt.unmuting)}
+                onClick={() => {
+                  if (streamMicPrompt.unmuting) return;
+                  const cmd = streamMicPrompt.command;
+                  setStreamMicPrompt((current) =>
+                    current ? { command: current.command, unmuting: true } : current,
+                  );
+                  void (async () => {
+                    try {
+                      const result = await onUnmuteMicrophone?.();
+                      if (result?.ok) {
+                        setStreamMicPrompt(null);
+                        await run(cmd);
+                        return;
+                      }
+                      setStreamMicPrompt((current) =>
+                        current
+                          ? {
+                              ...current,
+                              unmuting: false,
+                              error: result?.message || '麦克风解除静音未确认，尚未开始直播。',
+                            }
+                          : current,
+                      );
+                    } catch (error) {
+                      setStreamMicPrompt((current) =>
+                        current
+                          ? {
+                              ...current,
+                              unmuting: false,
+                              error:
+                                error instanceof Error
+                                  ? error.message
+                                  : '麦克风解除静音未确认，尚未开始直播。',
+                            }
+                          : current,
+                      );
+                    }
+                  })();
+                }}
+              >
+                {streamMicPrompt.unmuting
+                  ? '正在解除静音…'
+                  : streamMicPrompt.error
+                    ? '重试'
+                    : '解除静音并开播'}
+              </Button>
+            </>
+          ) : null
+        }
+      >
+        <p>当前麦克风已静音，开播前可选择解除静音或保持静音。</p>
+        {streamMicPrompt?.error ? (
+          <StatusBanner tone="warning">{streamMicPrompt.error}</StatusBanner>
+        ) : null}
+      </Dialog>
       <Dialog
         showCloseButton={false}
         open={confirmation !== null}

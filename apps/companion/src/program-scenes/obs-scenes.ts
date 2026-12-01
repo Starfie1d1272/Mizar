@@ -41,7 +41,6 @@ export function connectProgramScenes(
     production: ReturnType<typeof createProduction>;
     originPolicy: LocalWebOriginPolicy;
     readObsCaptureEvidence: (() => Promise<ObsNativeEvidence>) | undefined;
-    runtimeControlToken: string | undefined;
     sessionJournal?: SessionJournal | undefined;
   },
 ) {
@@ -91,8 +90,5 @@ export function connectProgramScenes(
     activeScene: () => sceneController.get().active,
     preparationValid: (revision) => production.preparationValid(revision),
     outputStartValidity: production.outputStartValidity,
-    ...(options.runtimeControlToken !== undefined
-      ? { runtimeControlToken: options.runtimeControlToken }
-      : {}),
   });
 }

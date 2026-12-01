@@ -410,11 +410,7 @@ export class ObsAudioCoordinator {
       try {
         const findings = await this.host.withObs(
           async (connection, endpoint) =>
-            this.converge(
-              guardedPreparationWrites(preparationObs(connection)),
-              endpoint,
-              await this.routing.preferences(),
-            ),
+            this.converge(preparationObs(connection), endpoint, await this.routing.preferences()),
           { timeoutMs: 45_000, observe: 'collection' },
         );
         prepared.findings.push(...findings);

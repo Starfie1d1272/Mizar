@@ -407,11 +407,13 @@ async fn restore_video(
 // write authority or permission to accept unverified preparation.
 const OBS_ENSURE_REQUEST_SECONDS: u64 = 240;
 fn controlled_request_timeout(path: &str) -> Duration {
-    Duration::from_secs(if path == "/operator/obs/ensure" {
-        OBS_ENSURE_REQUEST_SECONDS
-    } else {
-        40
-    })
+    Duration::from_secs(
+        if path == "/operator/obs/ensure" || path == "/operator/obs/repair" {
+            OBS_ENSURE_REQUEST_SECONDS
+        } else {
+            40
+        },
+    )
 }
 
 async fn controlled_post(
@@ -552,10 +554,35 @@ async fn prepare_obs(
                     Some("starting" | "stopping" | "reconnecting" | "paused")
                 )
         });
-        if observing {
-            // An existing output is observed, never reinitialized or switched by preparation.
-            let checked = http(&app, "POST", "/operator/obs/check", json!({})).await?;
-            if let Some(finding) = checked["blockingFindings"]
+        if !observing {
+            http(
+                &app,
+                "POST",
+                "/operator/obs/video-preflight",
+                json!({"expectedRevision":revision}),
+            )
+            .await?;
+            let video = http(
+                &app,
+                "POST",
+                "/operator/obs/video-prepare",
+                json!({"expectedRevision":revision}),
+            )
+            .await?;
+            if let Some(transaction) = video["transactionId"].as_str() {
+                update(&id, |t| t.video_transaction = Some(transaction.to_owned()));
+            }
+        }
+        let prepared = async {
+            check(&app, &id)?;
+            let ensured = controlled_post(
+                &app,
+                &id,
+                "/operator/obs/ensure",
+                json!({"expectedRevision":revision,"preparationId":id}),
+            )
+            .await?;
+            if let Some(finding) = ensured["blockingFindings"]
                 .as_array()
                 .and_then(|items| items.first())
             {
@@ -564,46 +591,20 @@ async fn prepare_obs(
                     .unwrap_or("OBS 当前配置尚未确认，请在 OBS 核对。")
                     .to_string());
             }
-            return check(&app, &id);
-        }
-        http(
-            &app,
-            "POST",
-            "/operator/obs/video-preflight",
-            json!({"expectedRevision":revision}),
-        )
-        .await?;
-        let video = http(
-            &app,
-            "POST",
-            "/operator/obs/video-prepare",
-            json!({"expectedRevision":revision}),
-        )
-        .await?;
-        if let Some(transaction) = video["transactionId"].as_str() {
-            update(&id, |t| t.video_transaction = Some(transaction.to_owned()));
-        }
-        let prepared = async {
-            check(&app, &id)?;
-            controlled_post(
-                &app,
-                &id,
-                "/operator/obs/ensure",
-                json!({"expectedRevision":revision,"preparationId":id}),
-            )
-            .await?;
-            update(&id, |t| t.obs_owned = true);
-            let obs = http(&app, "GET", "/local/v1/obs", json!({})).await?;
-            if obs["connection"] != "connected" || obs["readiness"]["ready"] != true {
-                return Err(obs["readiness"]["reason"]
-                    .as_str()
-                    .unwrap_or("OBS 准备状态未确认。")
-                    .to_string());
+            if !observing {
+                let obs = http(&app, "GET", "/local/v1/obs", json!({})).await?;
+                if obs["connection"] != "connected" || obs["readiness"]["ready"] != true {
+                    return Err(obs["readiness"]["reason"]
+                        .as_str()
+                        .unwrap_or("OBS 准备状态未确认。")
+                        .to_string());
+                }
             }
+            update(&id, |t| t.obs_owned = true);
             check(&app, &id)
         }
         .await;
-        if prepared.is_err() && !task.entered() {
+        if !observing && prepared.is_err() && !task.entered() {
             restore_video(&app, &id, false).await?;
         }
         prepared

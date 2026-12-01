@@ -47,7 +47,6 @@ export function audioDiagnosticReadFailure(error: unknown) {
     'audio_devices_changed',
     'obs_observation_changed',
     'obs_operation_cancelled',
-    'collection_ownership_unknown',
     'ECONNREFUSED',
     'ECONNRESET',
   ];

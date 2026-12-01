@@ -204,21 +204,19 @@ async function rig(scenario: 'normal' | 'starting' | 'takeover' | 'cancel' = 'no
   if (!address || typeof address === 'string') throw new Error('missing port');
   const config = new ObsConfigStore(join(dir, 'obs.json'));
   await config.save({ host: '127.0.0.1', port: address.port, password: '', executablePath: null });
+  const endpoint = `ws://127.0.0.1:${address.port}`;
   await writeFile(
     join(dir, 'obs.json.collection.json'),
-    JSON.stringify([
-      {
-        endpoint: `ws://127.0.0.1:${address.port}`,
-        instance: '3df5e4c3-569c-4a52-9c24-f409e9c57eb1',
-        collectionIdentity: '1fd3fde9-8040-407f-b738-ddb9f019c96e',
-        creating: false,
+    JSON.stringify({
+      [endpoint]: {
+        endpoint,
         roles: {
           [obsSceneName('waiting')]: { uuid: 'waiting-uuid', kind: 'scene' },
           [obsSceneName('gameplay')]: { uuid: 'gameplay-uuid', kind: 'scene' },
           游戏画面: { uuid: 'capture-uuid', kind: 'game_capture' },
         },
       },
-    ]),
+    }),
   );
   const adapter = new ObsAdapter(
     config,

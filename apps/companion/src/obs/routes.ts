@@ -1,7 +1,6 @@
 import { audioDeviceCommandSchema } from './audio-device-settings.js';
 import { preparationCancelled } from '../program-scenes/preparation-cancellation.js';
 import { z } from 'zod';
-import { timingSafeEqual } from 'node:crypto';
 import { createObsCaptureDiagnosticReader } from './capture-diagnostic.js';
 import {
   obsAudioBindCommandSchema,
@@ -28,6 +27,7 @@ import {
 } from './adapter.js';
 import { ObsConfigStore, validateObsConfig } from './config.js';
 import { ObsVideoError } from './video-transaction.js';
+
 import type { ObsRpc } from './reconcile.js';
 import { ObsCaptureWarmupError } from './capture-warmup.js';
 import { obsSceneName } from './desired-state.js';
@@ -57,35 +57,11 @@ export function registerObsRoutes(
     readonly activeScene: () => ProgramSceneId;
     readonly preparationValid: (revision: unknown) => () => boolean;
     readonly outputStartValidity?: () => () => boolean;
-    readonly runtimeControlToken?: string;
     readonly gameAudio?: GameAudioController;
     readonly prepareMusic?: (valid: () => boolean, guard: (obs: ObsRpc) => ObsRpc) => Promise<void>;
     readonly readCaptureEvidence?: () => Promise<ObsNativeEvidence>;
   },
 ) {
-  app.post('/operator/runtime/obs-entry-permit', { bodyLimit: 1024 }, async (request, reply) => {
-    const token = request.headers['x-runtime-token'];
-    const expected = Buffer.from(options.runtimeControlToken ?? '');
-    const supplied = Buffer.from(typeof token === 'string' ? token : '');
-    if (
-      options.originPolicy.mode !== 'loopback' ||
-      request.headers.origin !== undefined ||
-      expected.length === 0 ||
-      supplied.length !== expected.length ||
-      !timingSafeEqual(expected, supplied)
-    )
-      return reply.code(403).send({ error: 'runtime-control-denied' });
-    const body = z.object({ preparationId: z.string().uuid() }).strict().safeParse(request.body);
-    if (!body.success) return reply.code(400).send({ error: 'preparation_invalid' });
-    try {
-      await options.adapter.verifyEntryPermit(body.data.preparationId);
-      return { ok: true };
-    } catch (error) {
-      return reply.code(409).send({
-        message: error instanceof ObsVideoError ? error.message : 'OBS 启动准备未确认，请重试。',
-      });
-    }
-  });
   const captureDiagnostic = createObsCaptureDiagnosticReader(options.readCaptureEvidence);
   const allowed = (origin: string | undefined) =>
     options.originPolicy.mode === 'loopback' &&
@@ -711,23 +687,15 @@ export function registerObsRoutes(
                 options.prepareMusic!(() => current() && valid() && connected(), guard)
             : undefined;
           const findings =
-            action === 'ensure'
+            action === 'ensure' || action === 'repair'
               ? await options.adapter.ensure(
                   options.activeScene,
                   () => valid() && connected(),
-                  entryId?.success ? { id: entryId.data, valid } : undefined,
                   prepareMusic,
                 )
-              : action === 'repair'
-                ? await options.adapter.ensure(
-                    options.activeScene,
-                    () => valid() && connected(),
-                    undefined,
-                    prepareMusic,
-                  )
-                : action === 'capture-recover'
-                  ? await options.adapter.recoverCaptureWarmup(() => valid() && connected())
-                  : await options.adapter.check();
+              : action === 'capture-recover'
+                ? await options.adapter.recoverCaptureWarmup(() => valid() && connected())
+                : await options.adapter.check();
           request.log.info(
             {
               event: 'obs',
@@ -739,13 +707,6 @@ export function registerObsRoutes(
           );
           const readiness = obsFindingReadiness(findings);
           const diagnostic = await captureDiagnostic(true);
-          if (action === 'ensure' && entryId?.success) {
-            if (readiness.blockingFindings.length)
-              return reply.code(409).send({ message: readiness.blockingFindings[0]!.message });
-            await options.adapter.verifyEntryPermit(entryId.data);
-            if (!valid() || !connected())
-              return reply.code(409).send({ message: '制作状态已变化，请刷新后重试。' });
-          }
           const outputs =
             action === 'capture-recover' ? await options.adapter.outputStatus() : undefined;
           if (action === 'capture-recover' && (!valid() || !connected()))

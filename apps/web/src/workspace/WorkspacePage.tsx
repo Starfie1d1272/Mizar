@@ -13,6 +13,7 @@ import { CameraControls } from '../orchestration/CameraControls';
 import type { OrchestrationView } from '@mizar/protocol/orchestration';
 import type { ProductionGuidance } from '@mizar/protocol/program-scenes';
 import type { ObserverRuntimeView } from '../preparation/observer-preparation';
+import { Mixer, useMixerState } from '../audio/Mixer';
 import { MusicControls } from '../music/MusicControls';
 import { ObsOutputControls } from './ObsOutputControls';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -40,7 +41,7 @@ import {
 } from './model';
 import { workspaceLiveRosterAlert, type LiveRosterConnection } from './live-roster-model';
 import { useObsStatus } from './obs-client';
-import { prepareObs, useObsPreparation } from './obs-preparation';
+import { repairObs, useObsPreparation, type ObsPreparationOutcome } from './obs-preparation';
 import {
   useLocalRead,
   useLocalReadWithTime,
@@ -488,7 +489,6 @@ function WorkspaceDockContent() {
   const entryNotice = preparation?.message ?? '';
   const obsPreparation = useObsPreparation();
   const preparingObs = preparation?.running || obsPreparation.phase === 'running';
-  const audioMissing = obs?.readiness?.warnings?.[0]?.code === 'audio_missing';
   const [dockDetail, setDockDetail] = useState<'notices' | 'display' | 'tools' | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [finishOpen, setFinishOpen] = useState(false);
@@ -549,8 +549,44 @@ function WorkspaceDockContent() {
         setErrorMessage(error instanceof Error ? error.message : '工具窗口未能打开。');
     });
   };
+  const mixer = useMixerState();
+  const micChannel = mixer.state?.channels.microphone ?? null;
+  const micMuted = micChannel?.control === 'available' && micChannel.muted === true;
   const mode = sceneState?.director?.mode;
   const connected = obs?.connection === 'connected';
+  const obsNeedsRepair = Boolean(connected && (obs.readiness?.blockingFindings?.length ?? 0) > 0);
+  const obsRepairReason =
+    obs?.readiness?.blockingFindings?.[0]?.message ||
+    (obsPreparation.phase === 'failed' ? obsPreparation.message : '') ||
+    visibleError ||
+    'OBS 场景尚未就绪';
+  async function retryObsPreparation() {
+    await action(async () => {
+      if (preparation && !preparation.running && !preparation.cancelled && isDesktopHost()) {
+        await retryPendingPreparation();
+        return;
+      }
+      const result: ObsPreparationOutcome = await repairObs();
+      const blocking = result.blockingFindings ?? [];
+      const warnings = result.warnings ?? [];
+      if (blocking.length > 0) {
+        setErrorMessage(blocking.map((item) => item.message).join('；'));
+        return;
+      }
+      if (warnings.length > 0) {
+        setMessage(`场景已修复，音频仍有提醒：${warnings[0]!.message}`);
+        return;
+      }
+      const freshObs = result.obs ?? obs;
+      if (freshObs && freshObs.sceneAligned === false && freshObs.expectedScene) {
+        setMessage(
+          `OBS 场景结构已就绪；当前处于「${freshObs.currentScene ?? '其他场景'}」，可点击场景按钮切至「${freshObs.expectedScene}」。`,
+        );
+        return;
+      }
+      setMessage('OBS 场景已就绪，可以开始制作');
+    });
+  }
   return (
     <main
       className="workspace-dock mizar-surface"
@@ -632,7 +668,7 @@ function WorkspaceDockContent() {
           />
         </div>
       </section>
-      <section className="workspace-spectator" aria-label="观战控制">
+      <section className="workspace-spectator" aria-label="现场控制">
         <div className="workspace-section-heading">
           {exit?.windowMessage ? (
             <Button
@@ -649,8 +685,16 @@ function WorkspaceDockContent() {
               窗口告警
             </Button>
           ) : (
-            <small>观战 · 本机</small>
+            <small>现场控制</small>
           )}
+          {bp && bp.state !== 'hidden' && bp.projection ? (
+            <span>
+              BP · {bp.revealedCount} / {bp.projection.steps.length}
+            </span>
+          ) : null}
+        </div>
+        <div className="workspace-spectator__actions">
+          <Button onClick={() => setDockDetail('display')}>本机显示</Button>
           <Button
             disabled={busy || !isDesktopHost()}
             aria-busy={busy}
@@ -663,18 +707,13 @@ function WorkspaceDockContent() {
           >
             返回游戏
           </Button>
-          {bp && bp.state !== 'hidden' && bp.projection ? (
-            <span>
-              BP · {bp.revealedCount} / {bp.projection.steps.length}
-            </span>
-          ) : null}
         </div>
         {showCamera ? (
           <div role="region" aria-label="运镜控制">
             <CameraControls workspace />
           </div>
         ) : null}
-        <Button onClick={() => setDockDetail('display')}>本机显示</Button>
+        <Mixer compact mixer={mixer} />
       </section>
       <section className="workspace-production" aria-label="制作工具">
         <div className="workspace-section-heading">
@@ -694,16 +733,13 @@ function WorkspaceDockContent() {
         <ObsOutputControls
           onError={setErrorMessage}
           connected={connected}
+          microphone={micChannel}
+          onUnmuteMicrophone={() => mixer.update('microphone', { muted: false })}
           startWarning={
             connected && !preparingObs
               ? obs.captureDiagnostic?.state === 'needs_attention'
                 ? '游戏画面可能需要检查，请核对 OBS 预览。'
                 : (obs.readiness?.warnings?.[0]?.message ?? null)
-              : null
-          }
-          audioRepair={
-            audioMissing && obs?.captureDiagnostic?.state !== 'needs_attention'
-              ? { run: () => void action(() => prepareObs()), busy }
               : null
           }
         />
@@ -830,12 +866,25 @@ function WorkspaceDockContent() {
         ) : null}
       </Dialog>
       <footer className="workspace-message" role="status">
-        {!visibleError ? (
+        {micMuted ? <span className="workspace-mic-muted">麦克风已静音</span> : null}
+        {preparingObs ? (
+          <div className="workspace-obs-repair">
+            <span>{obsPreparation.message || '正在修复 OBS…'}</span>
+          </div>
+        ) : obsNeedsRepair || obsPreparation.phase === 'failed' ? (
+          <div className="workspace-obs-repair">
+            <span title={obsRepairReason}>{obsRepairReason}</span>
+            <Button variant="primary" disabled={busy} onClick={() => void retryObsPreparation()}>
+              重试
+            </Button>
+          </div>
+        ) : null}
+        {!visibleError && !preparingObs && !obsNeedsRepair && obsPreparation.phase !== 'failed' ? (
           <span title={sceneState?.director?.reason ?? undefined}>
             {sceneState?.director?.reason || '点击场景切换播出 · 切换后保持手动'}
           </span>
         ) : null}
-        {visibleError ? (
+        {visibleError && !preparingObs && !obsNeedsRepair && obsPreparation.phase !== 'failed' ? (
           <button
             className="workspace-error"
             onClick={() => {
@@ -868,6 +917,7 @@ function WorkspaceDockContent() {
           </Button>
         </div>
       </footer>
+
       <Dialog
         open={finishOpen}
         title="结束本次制作？"

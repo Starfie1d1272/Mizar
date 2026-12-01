@@ -58,10 +58,6 @@ export interface ObsRpc {
   restoreManagedCollection?(): Promise<void>;
   managedResourcesDrift?(): Promise<boolean>;
   managedResourceConflicts?(): Promise<readonly string[]>;
-  normalizeManagedResources?(
-    writer: ObsRpc,
-    protection?: ObsVisualProtection,
-  ): Promise<readonly string[] | void>;
   pruneManagedResources?(writer: ObsRpc, protection?: ObsVisualProtection): Promise<void>;
   /** Prepare the dedicated collection while preserving selected audio source identities. */
   reconcileManagedAudioResources?(writer: ObsRpc, protection?: ObsVisualProtection): Promise<void>;
@@ -509,8 +505,7 @@ export async function checkObsConfiguration(
     return [
       {
         code: 'resource_identity_missing',
-        message:
-          '「Mizar 制播」集合尚未登记，不能接管已有同名集合。请在 OBS 顶部「场景集合」重命名或删除它，再重新检测并新建场景。',
+        message: '「Mizar 制播」集合尚未绑定本地记录，请执行自动配置以接管并补齐场景。',
       },
     ];
   if (obs.managedResourcesDrift && (await obs.managedResourcesDrift()))
@@ -561,16 +556,23 @@ export async function repairObsConfiguration(
   obs: ObsRpc,
   baseUrl: string,
   protection: ObsVisualProtection = {},
+  options: {
+    hiddenHud?: { sceneUuid: string; inputUuid: string; itemId: number } | null;
+    valid?: () => boolean;
+  } = {},
 ): Promise<ObsFinding[]> {
   const desired = obsDesiredScenes(baseUrl);
-  await assertNoVideoOutput(obs);
-  obs = guardedPreparationWrites(obs);
   if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
     throw new Error('OBS 场景集合已改变，请在 OBS 中选择「Mizar 制播」后重新检查。');
-  const blocked = new Set((await obs.normalizeManagedResources?.(obs, protection)) ?? []);
-  const scenes = await obs.call('GetSceneList');
+
+  const hiddenHud = options.hiddenHud ?? null;
+  const [scenes, inputs, conflictsList] = await Promise.all([
+    obs.call('GetSceneList'),
+    obs.call('GetInputList'),
+    obs.managedResourceConflicts?.() ?? Promise.resolve([]),
+  ]);
+  const blocked = new Set<string>(conflictsList);
   const sceneNames = new Set(names(scenes.scenes, 'sceneName'));
-  const inputs = await obs.call('GetInputList');
   const inputKinds = new Map(
     objects(inputs.inputs).map((item) => [String(item.inputName), String(item.inputKind)]),
   );
@@ -583,8 +585,17 @@ export async function repairObsConfiguration(
     )
       blocked.add(scene.browserInput);
   }
-  if (!blocked.has(OBS_CAPTURE_INPUT) && inputKinds.get(OBS_CAPTURE_INPUT) === 'game_capture') {
-    const target = await cs2CaptureWindow(obs);
+
+  const syncCaptureSettings = async () => {
+    if (blocked.has(OBS_CAPTURE_INPUT) || inputKinds.get(OBS_CAPTURE_INPUT) !== 'game_capture')
+      return;
+    const [capture, target] = await Promise.all([
+      obs.call('GetInputSettings', { inputName: OBS_CAPTURE_INPUT }),
+      cs2CaptureWindow(obs),
+    ]);
+    const settings = capture.inputSettings as Record<string, unknown> | undefined;
+    const windowMismatch = target.source === 'enumerated' && settings?.window !== target.window;
+    if (settings?.capture_mode === 'window' && settings?.priority === 2 && !windowMismatch) return;
     await obs.call('SetInputSettings', {
       inputName: OBS_CAPTURE_INPUT,
       inputSettings: {
@@ -595,9 +606,10 @@ export async function repairObsConfiguration(
       },
       overlay: true,
     });
-  }
-  for (const scene of desired) {
-    if (blocked.has(scene.sceneName)) continue;
+  };
+
+  const repairSingleScene = async (scene: (typeof desired)[number]) => {
+    if (blocked.has(scene.sceneName)) return;
     if (!sceneNames.has(scene.sceneName)) {
       await obs.call('CreateScene', { sceneName: scene.sceneName });
       sceneNames.add(scene.sceneName);
@@ -622,7 +634,7 @@ export async function repairObsConfiguration(
       });
       inputKinds.set(OBS_CAPTURE_INPUT, 'game_capture');
       const target = await cs2CaptureWindow(obs);
-      if (target.source === 'enumerated')
+      if (target.source === 'enumerated' && target.window !== CS2_WINDOW_FALLBACK)
         await obs.call('SetInputSettings', {
           inputName: OBS_CAPTURE_INPUT,
           inputSettings: { window: target.window },
@@ -640,11 +652,19 @@ export async function repairObsConfiguration(
         });
         inputKinds.set(scene.browserInput, 'browser_source');
       } else {
-        await obs.call('SetInputSettings', {
-          inputName: scene.browserInput,
-          inputSettings: { url: scene.browserUrl, width: OBS_WIDTH, height: OBS_HEIGHT },
-          overlay: false,
-        });
+        const settings = (await obs.call('GetInputSettings', { inputName: scene.browserInput }))
+          .inputSettings as Record<string, unknown> | undefined;
+        if (
+          settings?.url !== scene.browserUrl ||
+          settings.width !== OBS_WIDTH ||
+          settings.height !== OBS_HEIGHT
+        ) {
+          await obs.call('SetInputSettings', {
+            inputName: scene.browserInput,
+            inputSettings: { url: scene.browserUrl, width: OBS_WIDTH, height: OBS_HEIGHT },
+            overlay: false,
+          });
+        }
       }
     }
     let items = objects(
@@ -668,35 +688,53 @@ export async function repairObsConfiguration(
       if (blocked.has(source)) continue;
       const item = items.find((candidate) => candidate.sourceName === source);
       if (!item) continue;
-      if (
-        item.sceneItemEnabled === false &&
-        !protection?.items?.some(
+      const isProtected = Boolean(
+        protection?.items?.some(
           (ref) =>
             ref.sceneName === scene.sceneName &&
             ref.sceneItemId === item.sceneItemId &&
             ref.sourceUuid === item.sourceUuid,
-        )
-      )
+        ),
+      );
+      if (item.sceneItemEnabled === false && !isProtected)
         await obs.call('SetSceneItemEnabled', {
           sceneName: scene.sceneName,
           sceneItemId: item.sceneItemId,
           sceneItemEnabled: true,
         });
-      await obs.call('SetSceneItemTransform', {
-        sceneName: scene.sceneName,
-        sceneItemId: item.sceneItemId,
-        sceneItemTransform: transform,
-      });
-      if (source === scene.browserInput && scene.composition === 'gameplay_overlay')
-        await obs.call('SetSceneItemIndex', {
+      const measured = (
+        await obs.call('GetSceneItemTransform', {
           sceneName: scene.sceneName,
           sceneItemId: item.sceneItemId,
-          sceneItemIndex: items.length - 1,
+        })
+      ).sceneItemTransform as Record<string, unknown> | undefined;
+      if (!transformMatches(measured, transform))
+        await obs.call('SetSceneItemTransform', {
+          sceneName: scene.sceneName,
+          sceneItemId: item.sceneItemId,
+          sceneItemTransform: transform,
         });
+      if (
+        source === scene.browserInput &&
+        scene.composition === 'gameplay_overlay' &&
+        !isProtected
+      ) {
+        const captureItem = items.find((candidate) => candidate.sourceName === OBS_CAPTURE_INPUT);
+        if (captureItem && !(Number(item.sceneItemIndex) > Number(captureItem.sceneItemIndex)))
+          await obs.call('SetSceneItemIndex', {
+            sceneName: scene.sceneName,
+            sceneItemId: item.sceneItemId,
+            sceneItemIndex: items.length - 1,
+          });
+      }
     }
-  }
+  };
+
+  await syncCaptureSettings();
+  for (const scene of desired) await repairSingleScene(scene);
   await obs.pruneManagedResources?.(obs, protection);
-  return checkObsConfiguration(obs, baseUrl);
+
+  return checkObsConfiguration(obs, baseUrl, hiddenHud);
 }
 
 export async function switchObsScene(
@@ -805,7 +843,7 @@ export async function alignPreparationScene(
   if (typeof initial !== 'string') throw new Error('OBS 当前场景状态未确认。');
   if (!valid() || activeScene() !== target) throw new Error('OBS 准备请求已失效，请重试。');
   if (initial === obsSceneName(target)) return;
-  const stable: ObsRpc = guardedPreparationWrites({
+  const stable: ObsRpc = {
     ...obs,
     call: async (type, data, onDispatch) => {
       if (type === 'SetCurrentProgramScene') {
@@ -815,7 +853,7 @@ export async function alignPreparationScene(
       if (!valid() || activeScene() !== target) throw new Error('OBS 准备请求已失效，请重试。');
       return obs.call(type, data, onDispatch);
     },
-  });
+  };
   await switchObsScene(stable, target, baseUrl, {
     transition: { kind: 'cut', durationMs: 0 },
     valid,

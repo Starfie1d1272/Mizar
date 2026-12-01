@@ -1,9 +1,16 @@
 import { useSyncExternalStore } from 'react';
-import { obsCommand } from './obs-client';
+import {
+  obsCommand,
+  refreshObsStatus,
+  type ObsPreparationResponse,
+  type ObsStatus,
+} from './obs-client';
+
+export type ObsPreparationOutcome = ObsPreparationResponse & { readonly obs?: ObsStatus | null };
 
 type Preparation = { phase: 'idle' | 'running' | 'completed' | 'failed'; message: string };
 let state: Preparation = { phase: 'idle', message: '' };
-let pending: Promise<void> | null = null;
+let pending: Promise<ObsPreparationOutcome> | null = null;
 const listeners = new Set<() => void>();
 function publish(next: Preparation) {
   state = next;
@@ -26,7 +33,8 @@ export function prepareObs(
   expectedRevision?: string,
   signal?: AbortSignal,
   preparationId?: string,
-) {
+  options?: { action?: 'ensure' | 'repair' },
+): Promise<ObsPreparationOutcome> {
   if (pending) return pending;
   const abort = new AbortController();
   const cancel = () => abort.abort();
@@ -44,14 +52,25 @@ export function prepareObs(
         if (!response.ok) throw new Error('制作状态未确认，请重试。');
         return ((await response.json()) as { revision: string }).revision;
       }));
-    return obsCommand(
-      'ensure',
-      { expectedRevision: revision, ...(preparationId ? { preparationId } : {}) },
+    const result = (await obsCommand(
+      options?.action ?? 'ensure',
+      {
+        expectedRevision: revision,
+        ...(preparationId ? { preparationId } : {}),
+      },
       current,
-    );
+    )) as ObsPreparationResponse;
+    const obs = await refreshObsStatus();
+    return { ...result, obs };
   })()
-    .then(() => {
-      publish({ phase: 'completed', message: '' });
+    .then((result) => {
+      const blocking = result?.blockingFindings ?? [];
+      if (blocking.length > 0) {
+        publish({ phase: 'failed', message: blocking[0]!.message });
+      } else {
+        publish({ phase: 'completed', message: '' });
+      }
+      return result;
     })
     .catch((error: unknown) => {
       publish({
@@ -66,4 +85,8 @@ export function prepareObs(
       pending = null;
     });
   return pending;
+}
+
+export function repairObs(): Promise<ObsPreparationOutcome> {
+  return prepareObs(undefined, undefined, undefined, { action: 'repair' });
 }
