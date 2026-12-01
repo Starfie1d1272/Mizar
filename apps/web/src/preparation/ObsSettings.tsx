@@ -1,4 +1,3 @@
-import { isDesktopHost } from '../workspace/desktop-transport';
 import { prepareObs, useObsPreparation } from '../workspace/obs-preparation';
 import { useEffect, useRef, useState } from 'react';
 import type { ProgramSceneState } from '@mizar/protocol/program-scenes';
@@ -48,7 +47,7 @@ export function ObsSettings() {
   const configuration = useRef<ReturnType<typeof beginObsConfiguration> | null>(null);
   const latestConfiguration = useRef<ReturnType<typeof beginObsConfiguration> | null>(null);
   useEffect(() => {
-    if (!isDesktopHost()) return;
+    if (!window.__TAURI_INTERNALS__) return;
     let active = true;
     let opened = false;
     const session = beginObsConfiguration();
@@ -148,7 +147,7 @@ export function ObsSettings() {
       setBusy(false);
     }
   }
-  const obsPathControl = isDesktopHost() ? (
+  const obsPathControl = window.__TAURI_INTERNALS__ ? (
     <details>
       <summary>OBS 路径</summary>
       <Button
@@ -243,7 +242,7 @@ export function ObsSettings() {
                     disabled={busy || preparing}
                     onClick={() =>
                       void action(
-                        chooseExecutable && isDesktopHost()
+                        chooseExecutable && window.__TAURI_INTERNALS__
                           ? selectExecutable
                           : processStopped
                             ? () => obsCommand('open')
@@ -251,7 +250,7 @@ export function ObsSettings() {
                       )
                     }
                   >
-                    {chooseExecutable && isDesktopHost()
+                    {chooseExecutable && window.__TAURI_INTERNALS__
                       ? '选择 OBS 程序'
                       : processStopped
                         ? '打开 OBS'
@@ -265,7 +264,7 @@ export function ObsSettings() {
             !chooseExecutable &&
             !processStopped &&
             !listenerRefused &&
-            isDesktopHost() ? (
+            window.__TAURI_INTERNALS__ ? (
               <Button
                 disabled={busy || preparing}
                 onClick={() =>
@@ -567,7 +566,7 @@ export function ObsSettings() {
           </details>
         </Panel>
       </div>
-      {isDesktopHost() ? (
+      {window.__TAURI_INTERNALS__ ? (
         <details className="obs-settings-session">
           <summary>OBS 配置窗口管理</summary>
           <p>

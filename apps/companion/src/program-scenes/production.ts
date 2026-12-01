@@ -12,6 +12,7 @@ import type { ProgramSceneController } from './controller.js';
 import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 
 import type { ObsAdapter } from '../obs/adapter.js';
+import type { MusicAudioRecovery } from '../music/device.js';
 import type { CameraDirector } from '../orchestration/director.js';
 import type { ObserverSettingsStore } from '../telemetry/observer-settings.js';
 import type { DemoTestController } from '../demo-test/controller.js';
@@ -36,9 +37,11 @@ export type ProductionDependencies = {
         | 'restoreProgram'
         | 'pauseAutomatic'
         | 'resumeAutomatic'
-        | 'startRecovery'
+        | 'startCommentaryRecovery'
+        | 'startBrowserRecovery'
       >
     | undefined;
+  music: () => MusicAudioRecovery | undefined;
   camera: () => Pick<CameraDirector, 'beginProduction' | 'finishProduction'> | undefined;
   demo: () => Pick<DemoTestController, 'openFormalBoundary' | 'finish'> | undefined;
   observer: Pick<ObserverSettingsStore, 'endProduction'>;
@@ -408,6 +411,9 @@ export function createProduction(options: ProductionDependencies) {
           handoffPromise = undefined;
           releaseGeneration++;
           options.obs?.resumeAutomatic();
+          options.obs?.startCommentaryRecovery(options.music(), () =>
+            production.automaticAllowed(),
+          );
           options.camera()?.beginProduction();
           statsActive = true;
           const binding = options.binding();
@@ -575,7 +581,7 @@ export function createProduction(options: ProductionDependencies) {
         lastFinish = { requestedRevision: body.expectedRevision, committedRevision: revision };
       if (entering) {
         sessionGeneration++;
-        options.obs?.startRecovery(production.sessionValid());
+        options.obs?.startBrowserRecovery(production.sessionValid());
         // A new production starts automatic; returning from hidden mode above
         // preserves an operator's existing manual hold.
         options.scenes.resumeAutomatic?.(options.scenes.get().revision);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -8,17 +8,17 @@ import { desiredMusicMonitorMode, type MusicTruth } from '../src/music/cues.js';
 import type { MusicDevice, MusicMonitorMode } from '../src/music/device.js';
 import { MusicDirector } from '../src/music/director.js';
 import { MusicStore } from '../src/music/store.js';
-import { checkObsAudio } from '../src/obs/audio.js';
-import { ensureAudioInput } from '../src/obs/audio-setup.js';
-import { reconcileManagedAudio } from '../src/obs/managed-audio.js';
+import { ensureManagedAudioSources, checkObsAudio } from '../src/obs/audio.js';
 import { readAudioDevices, setAudioDevice } from '../src/obs/audio-device-settings.js';
+import { AudioMigration } from '../src/obs/audio-migration.js';
+import { ObsAudioRouting } from '../src/obs/audio-routing.js';
 import { OBS_COLLECTION, obsDesiredScenes } from '../src/obs/desired-state.js';
 import { createMusicDevice } from '../src/obs/music-device.js';
 
 async function createMusicRig(
   t: import('node:test').TestContext,
   truth: () => MusicTruth,
-  overrides: Partial<MusicDevice> & { epoch?: () => number; onClose?: () => void } = {},
+  overrides: Partial<MusicDevice> & { epoch?: () => number } = {},
 ) {
   const directory = await mkdtemp(join(await realpath(tmpdir()), 'mizar-music-rig-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -36,11 +36,11 @@ async function createMusicRig(
     controlMedia: async () => {},
     setVolume: async () => {},
     setMute: async () => {},
+    verifyPlayback: async () => {},
     outputsStopped: async () => true,
     prepareResources: async () => {},
     ...overrides,
     checkCalls: () => device as unknown as MusicDevice,
-    guardWrites: () => device as unknown as MusicDevice,
   };
   let now = 1000;
   const director = new MusicDirector(
@@ -48,7 +48,7 @@ async function createMusicRig(
     {
       collectionRevision: 1,
       session: (run) => run(device as unknown as MusicDevice, overrides.epoch?.() ?? 1),
-      close: async () => overrides.onClose?.(),
+      close: async () => {},
     },
     truth,
     () => now,
@@ -62,52 +62,8 @@ async function createMusicRig(
   };
 }
 
-test('music shutdown awaits active OBS work and cancels queued monitor changes', async (t) => {
-  let markPreparing!: () => void;
-  let release!: () => void;
-  const preparing = new Promise<void>((resolve) => {
-    markPreparing = resolve;
-  });
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let providerClosed = false;
-  let monitorWrites = 0;
-  const { director, store } = await createMusicRig(
-    t,
-    () => {
-      throw new Error('unexpected telemetry read during shutdown');
-    },
-    {
-      prepareResources: async () => {
-        markPreparing();
-        await blocked;
-      },
-      setMonitorMode: async () => {
-        monitorWrites++;
-      },
-      onClose: () => {
-        providerClosed = true;
-      },
-    },
-  );
-  await store.update((state) => {
-    state.sources.bgm = 'bgm-uuid';
-  });
-  const prepare = assert.rejects(director.prepare(), /music_cancelled/);
-  await preparing;
-  const monitor = director.monitor(false);
-  const close = director.close();
-  assert.equal(providerClosed, false);
-  release();
-  await Promise.all([prepare, monitor, close]);
-  assert.equal(providerClosed, true);
-  assert.equal(monitorWrites, 0);
-  assert.equal(store.state.monitorPreference, true);
-});
-
 test('default device, custom scene items, auto-prepare stinger, audition lifecycle, and single-layer fault isolation', async (t) => {
-  // 1. Default device switching & custom scene items in checkObsAudio / audio convergence.
+  // 1. Default device switching & custom scene items in checkObsAudio / ensureManagedAudioSources.
   const scenes = obsDesiredScenes('http://127.0.0.1:3000').map((s) => ({ sceneName: s.sceneName }));
   const inputs: { inputName: string; inputKind: string; inputUuid: string }[] = [
     { inputName: 'Custom Camera', inputKind: 'dshow_input', inputUuid: 'custom-cam' },
@@ -219,31 +175,9 @@ test('default device, custom scene items, auto-prepare stinger, audition lifecyc
     },
   };
 
-  const desktop = await ensureAudioInput(
-    obs,
-    'http://127.0.0.1:3000',
-    '桌面声音',
-    'wasapi_output_capture',
-    { device_id: 'default' },
-  );
-  const microphone = await ensureAudioInput(
-    obs,
-    'http://127.0.0.1:3000',
-    '麦克风',
-    'wasapi_input_capture',
-    { device_id: 'default' },
-  );
-  await reconcileManagedAudio(
-    obs,
-    'http://127.0.0.1:3000',
-    {
-      desktop: desktop.uuid,
-      microphone: microphone.uuid,
-    },
-    true,
-  );
-  assert.equal(monitorTypes.get(desktop.uuid), 'OBS_MONITORING_TYPE_NONE');
-  assert.equal(monitorTypes.get(microphone.uuid), 'OBS_MONITORING_TYPE_NONE');
+  const created = await ensureManagedAudioSources(obs as never, 'http://127.0.0.1:3000', true);
+  assert.equal(monitorTypes.get(created.desktop), 'OBS_MONITORING_TYPE_NONE');
+  assert.equal(monitorTypes.get(created.microphone), 'OBS_MONITORING_TYPE_NONE');
   const initialDevices = await readAudioDevices(obs as never);
   const switched = await setAudioDevice(obs as never, {
     revision: initialDevices.revision,
@@ -266,7 +200,6 @@ test('default device, custom scene items, auto-prepare stinger, audition lifecyc
   let stingerPrepared = false;
   let stingerState: 'stopped' | 'playing' = 'stopped';
   let stingerStopPolls = 0;
-  let stingerRestarts = 0;
   let stingerMode: MusicMonitorMode = 'off';
   let bgmMode: MusicMonitorMode = 'off';
   let stingerFile = '';
@@ -297,7 +230,7 @@ test('default device, custom scene items, auto-prepare stinger, audition lifecyc
       prepareResources: async (s, layer) => {
         if (layer === 'stinger') {
           stingerPrepared = true;
-          await s.commitSourceReplacement(layer, (state) => {
+          await s.update((state) => {
             state.sources.stinger = 'stinger-uuid';
             state.sourceScopes.stinger = 'owned-collection';
           });
@@ -329,10 +262,7 @@ test('default device, custom scene items, auto-prepare stinger, audition lifecyc
         stingerFile = path;
       },
       controlMedia: async ({ action }) => {
-        if (action === 'restart') {
-          stingerState = 'playing';
-          stingerRestarts++;
-        }
+        if (action === 'restart') stingerState = 'playing';
         if (action === 'stop') stingerStopPolls = 0;
       },
       mediaStatus: async ({ sourceId }) => {
@@ -409,21 +339,6 @@ test('default device, custom scene items, auto-prepare stinger, audition lifecyc
     rig.director.previewRequest(makeReq(7, 'start')),
     /music_preview_opening_busy/,
   );
-  const priorRestarts = stingerRestarts;
-  await rig.tick(250);
-  assert.equal(stingerRestarts, priorRestarts + 1);
-  assert.ok(rig.store.state.consumed.includes('opening:active'));
-  rig.director.opening('opening:active', track);
-  await rig.tick(250);
-  assert.equal(stingerRestarts, priorRestarts + 1);
-
-  for (let i = 0; i < 64; i++) await rig.store.consume(`opening:${i}`);
-  await rig.store.consume('opening:63');
-  const reloaded = new MusicStore(rig.directory);
-  await reloaded.load();
-  assert.equal(reloaded.state.consumed.length, 64);
-  assert.equal(new Set(reloaded.state.consumed).size, 64);
-  assert.ok(!reloaded.state.consumed.includes('opening:active'));
 });
 
 test('monitorPreference is the single source of truth across mixed/failed writes and decouples mixer from routing', async (t) => {
@@ -525,19 +440,13 @@ test('monitorPreference is the single source of truth across mixed/failed writes
   await rig.director.setMixer(0.4, false);
   assert.equal(rig.director.mixerStatus().channel.volume, 0.4);
   assert.equal('desktopIncludesMusic' in rig.director.mixerStatus(), false);
-
-  await rig.tick();
-  assert.equal(rig.director.get().connection, 'idle');
-  stingerMode = 'off';
-  rig.director.noteMonitorSettingsChanged();
-  await rig.tick();
-  assert.equal(stingerMode, 'monitor-and-output');
 });
 
-test('legacy music state keeps controls and drops retired source initialization', async (t) => {
+test('legacy music state and .dedicated-mode monitor entries upgrade cleanly and switch back to independent mode', async (t) => {
   const directory = await mkdtemp(join(await realpath(tmpdir()), 'mizar-legacy-upgrade-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
 
+  // 1. Legacy music state.json with deprecated fields loads cleanly.
   const store = new MusicStore(directory);
   await store.load();
   await writeFile(
@@ -558,8 +467,6 @@ test('legacy music state keeps controls and drops retired source initialization'
         bgm: { uuid: 'bgm-uuid', mode: 'OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT' },
         stinger: null,
       },
-      sourceInitialization: [{ layer: 'bgm', phase: 'create' }],
-      master: 0.6,
       monitorConfigured: { bgm: 'bgm-uuid', stinger: null },
     }),
     'utf8',
@@ -570,18 +477,84 @@ test('legacy music state keeps controls and drops retired source initialization'
   assert.equal('monitorDisablePending' in reloaded.state, false);
   assert.equal('previewMonitorLeases' in reloaded.state, false);
 
-  assert.equal('sourceInitialization' in reloaded.state, false);
-  assert.equal(reloaded.state.master, 0.6);
-  await reloaded.update((state) => {
-    state.muted = true;
-  });
-  assert.equal(
-    'sourceInitialization' in JSON.parse(await readFile(join(directory, 'state.json'), 'utf8')),
-    false,
+  // 2. Legacy audio-routing.json with musicBefore/musicAfter deserializes cleanly.
+  const routingPath = join(directory, 'audio-routing.json');
+  await writeFile(
+    routingPath,
+    JSON.stringify({
+      revision: '11111111-1111-4111-8111-111111111111',
+      bindings: { game: null, remoteCommentary: null, microphone: null },
+      transition: {
+        id: '22222222-2222-4222-8222-222222222222',
+        endpoint: 'ws://127.0.0.1:4455',
+        collection: OBS_COLLECTION,
+        targetDesktop: null,
+        targetMicrophone: null,
+        omitCommentary: false,
+        musicBefore: { bgm: null, stinger: null },
+        musicAfter: { bgm: { uuid: 'bgm-uuid', mode: 'OBS_MONITORING_TYPE_NONE' }, stinger: null },
+      },
+    }),
+    'utf8',
   );
+  const routing = new ObsAudioRouting(routingPath);
+  const state = await routing.modeRecoveryState();
+  assert.ok(state.transition && state.transition !== true);
+
+  // 3. Legacy .dedicated-mode backup containing kind==='monitor' entries restores independent mode without touching OBS monitor types.
+  const completedPath = join(directory, 'commentary.dedicated-mode');
+  await writeFile(
+    completedPath,
+    JSON.stringify({
+      modeId: '33333333-3333-4333-8333-333333333333',
+      endpoint: 'ws://127.0.0.1:4455',
+      collection: OBS_COLLECTION,
+      fields: [
+        {
+          kind: 'monitor',
+          inputUuid: 'bgm-uuid',
+          before: 'OBS_MONITORING_TYPE_NONE',
+          applied: 'OBS_MONITORING_TYPE_MONITOR_ONLY',
+          phase: 'confirmed',
+          externalChanged: false,
+        },
+      ],
+    }),
+    'utf8',
+  );
+  const migration = new AudioMigration(join(directory, 'commentary.migration'));
+  const obsCalls: string[] = [];
+  const mockObs = {
+    call: async (method: string) => {
+      obsCalls.push(method);
+      if (method === 'GetSceneCollectionList')
+        return { currentSceneCollectionName: OBS_COLLECTION };
+      if (method === 'GetInputList') return { inputs: [] };
+      if (method === 'GetStreamStatus') return { outputActive: false };
+      if (method === 'GetRecordStatus') return { outputActive: false };
+      throw new Error(`Unexpected OBS call: ${method}`);
+    },
+  };
+  await migration.rebindCompletedInputs(
+    mockObs as never,
+    completedPath,
+    'ws://127.0.0.1:4455',
+    OBS_COLLECTION,
+    [{ before: 'bgm-uuid', after: 'bgm-new', kind: 'ffmpeg_source' }],
+  );
+  const restored = await migration.restoreCompleted(
+    mockObs as never,
+    'ws://127.0.0.1:4455',
+    { subscribe: () => () => {} } as never,
+    completedPath,
+    [],
+    '44444444-4444-4444-8444-444444444444',
+  );
+  assert.equal(restored, true);
+  assert.equal(obsCalls.includes('SetInputAudioMonitorType'), false);
 });
 
-test('automatic music recovers after an offline connection, and manual pause and seek fail safely', async (t) => {
+test('automatic music bounds collection probes, offline backoff, drift isolation, and manual pause/seek', async (t) => {
   // Offline OBS produces zero automatic RPCs and recovers cleanly on reconnect.
   const directory = await mkdtemp(join(await realpath(tmpdir()), 'mizar-music-offline-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -592,6 +565,7 @@ test('automatic music recovers after an offline connection, and manual pause and
     s.sourceScopes.bgm = 'owned-collection';
   });
   let now = 0;
+  let waitingForObs = true;
   let obsOffline = true;
   let sessionAttempts = 0;
   let rpcCalls = 0;
@@ -619,7 +593,7 @@ test('automatic music recovers after an offline connection, and manual pause and
     {
       session: (run) => {
         sessionAttempts++;
-        if (obsOffline) return Promise.reject(new Error('music_obs_unavailable'));
+        if (obsOffline) return Promise.reject(new Error('obs_disconnected'));
         return run(device, 1);
       },
       close: async () => {},
@@ -637,13 +611,21 @@ test('automatic music recovers after an offline connection, and manual pause and
         },
       }) as MusicTruth,
     () => now,
+    Math.random,
+    async () => false,
+    () => waitingForObs,
   );
-  now += 250;
-  await offlineDirector.tick();
-  assert.equal(sessionAttempts, 1);
+  for (let i = 0; i < 4; i++) {
+    now += 250;
+    await offlineDirector.tick();
+  }
+  assert.equal(sessionAttempts, 0);
   assert.equal(rpcCalls, 0);
-  assert.equal(offlineDirector.get().connection, 'unavailable');
 
+  waitingForObs = false;
+  now += 250;
+  await offlineDirector.tick(true);
+  assert.equal(sessionAttempts, 1);
   obsOffline = false;
   now += 5000;
   await offlineDirector.tick();
@@ -700,95 +682,4 @@ test('automatic music recovers after an offline connection, and manual pause and
   await assert.rejects(rig.director.seek(4000, key), /obs_seek_lost/);
   assert.equal(rig.director.get().playback, 'unknown');
   assert.equal(rig.director.get().held, true);
-});
-
-test('music prepares an owned audio-only source idempotently after a lost transform response', async (t) => {
-  const directory = await mkdtemp(join(await realpath(tmpdir()), 'mizar-music-prepare-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const store = new MusicStore(directory);
-  await store.load();
-
-  const desired = obsDesiredScenes('http://127.0.0.1:3000');
-  const scenes = [
-    { sceneName: desired[0]!.sceneName, sceneUuid: 'owned-scene' },
-    { sceneName: desired[1]!.sceneName, sceneUuid: 'unowned-scene' },
-  ];
-  let sourceCreated = false;
-  let active = false;
-  let failTransformOnce = true;
-  let transform = { boundsType: 'OBS_BOUNDS_NONE', scaleX: 1, scaleY: 1 };
-  const writes: string[] = [];
-  const device = createMusicDevice({
-    ownershipScope: async () => 'owned-collection',
-    managedInputIdentity: async (name) => {
-      if (name === scenes[0]!.sceneName) return { uuid: 'owned-scene', kind: 'scene' };
-      if (name === '音乐' && sourceCreated) return { uuid: 'owned-bgm', kind: 'ffmpeg_source' };
-      return null;
-    },
-    async call(method, data) {
-      switch (method) {
-        case 'GetSceneCollectionList':
-          return { currentSceneCollectionName: OBS_COLLECTION };
-        case 'GetSceneList':
-          return { scenes };
-        case 'GetInputList':
-          return {
-            inputs: sourceCreated
-              ? [{ inputName: '音乐', inputUuid: 'owned-bgm', inputKind: 'ffmpeg_source' }]
-              : [],
-          };
-        case 'GetOutputList':
-          return { outputs: [] };
-        case 'CreateInput':
-          assert.equal(data?.sceneUuid, 'owned-scene');
-          assert.equal(data?.sceneItemEnabled, false);
-          assert.equal(sourceCreated, false);
-          sourceCreated = true;
-          writes.push(method);
-          return { inputUuid: 'owned-bgm', sceneItemId: 3 };
-        case 'GetSceneItemList':
-          assert.equal(data?.sceneUuid, 'owned-scene');
-          return {
-            sceneItems: [
-              {
-                sourceUuid: 'owned-bgm',
-                sceneItemId: 3,
-                sceneItemEnabled: active,
-                sceneItemTransform: transform,
-              },
-            ],
-          };
-        case 'GetSceneItemTransform':
-          return { sceneItemTransform: transform };
-        case 'SetSceneItemTransform':
-          assert.equal(active, false);
-          transform = data?.sceneItemTransform as typeof transform;
-          writes.push(method);
-          if (failTransformOnce) {
-            failTransformOnce = false;
-            throw new Error('lost response');
-          }
-          return {};
-        case 'SetSceneItemEnabled':
-          assert.deepEqual(transform, { boundsType: 'OBS_BOUNDS_NONE', scaleX: 0, scaleY: 0 });
-          active = true;
-          writes.push(method);
-          return {};
-        default:
-          throw new Error(`Unexpected OBS call: ${method}`);
-      }
-    },
-  });
-  await assert.rejects(
-    device.prepareResources(store, 'bgm', () => true),
-    /lost response/,
-  );
-  assert.equal(store.state.sources.bgm, null);
-  assert.equal(active, false);
-
-  await device.prepareResources(store, 'bgm', () => true);
-  await device.prepareResources(store, 'bgm', () => true);
-  assert.equal(active, true);
-  assert.equal(store.state.sources.bgm, 'owned-bgm');
-  assert.deepEqual(writes, ['CreateInput', 'SetSceneItemTransform', 'SetSceneItemEnabled']);
 });

@@ -86,14 +86,14 @@ export async function writeRuntimeFlushReceipt(
 export function registerRuntimeHealth(
   app: FastifyInstance,
   options: {
-    recorder: CaptureRecorder;
+    currentRecorder: () => CaptureRecorder;
     cstvSources: Pick<CstvSourceManagers, 'program' | 'lookahead'>;
     runtimeDegraded: () => boolean;
     product: ProductRuntime | undefined;
   },
 ): void {
   app.get('/health', () => {
-    const recorderHealth = options.recorder.getHealth();
+    const recorderHealth = options.currentRecorder().getHealth();
     const recorderDegraded =
       recorderHealth.state === 'degraded' || recorderHealth.state === 'failed';
     const cstvHealth = {

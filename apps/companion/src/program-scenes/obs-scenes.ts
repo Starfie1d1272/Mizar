@@ -74,7 +74,7 @@ export function connectProgramScenes(
     sceneController.obsConfigurationChanged();
   });
   app.addHook('onListen', () => {
-    obsAdapter.waitForAutomaticAudioConnection();
+    obsAdapter.startCommentaryRecovery(media?.music, () => production.automaticAllowed());
     return Promise.resolve();
   });
   registerObsRoutes(app, {
@@ -82,6 +82,7 @@ export function connectProgramScenes(
     configStore: obsConfigStore,
     adapter: obsAdapter,
     ...(gameAudio ? { gameAudio } : {}),
+    musicAudio: () => media?.music,
     prepareMusic: async (valid, guard) => {
       await media?.prepareMusic(valid, guard);
     },

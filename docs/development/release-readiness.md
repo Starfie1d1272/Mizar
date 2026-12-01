@@ -1,6 +1,6 @@
 # 版本与发布
 
-本文说明 Mizar 的版本规范、发布流程与实机验收要求；具体工作流以单一正式发布工作流 [Release](../../.github/workflows/release.yml) 为准。
+本文说明 Mizar 的版本规范、发布流程与实机验收要求；具体工作流以 [Release Qualification](../../.github/workflows/release-qualification.yml)、[Release Promotion](../../.github/workflows/release-promotion.yml) 和 [Box Sync](../../.github/workflows/box-sync.yml) 为准。
 
 ## 版本与兼容性
 
@@ -15,13 +15,13 @@
 
 ## 正式发布不变量
 
-1. **单一工作流构建与签发**：正式资产（Full / Core、NSIS 安装器、WebInstaller、EPL 资源包与 `update-manifest.json`）在 `main` 的单一 `Release` 工作流中一次生成、签发并发布到 GitHub Release（启用 Immutable Releases）。
-2. **先验证再发布**：通过 CI 与对应风险的 Windows / CS2 / OBS 实机验收（安装、升级、卸载、带空格/中文路径、制播保护与用户资料保留）。
+1. **构建身份唯一**：可晋级产物只从 `main` 触发 Release Qualification 生成，Promotion 直接发布该次冻结的原资产与 Sigstore/TUF 来源证明，不在晋级时重编。
+2. **先验证再晋级**：通过 CI 与对应风险的 Windows / CS2 / OBS 实机验收（安装、升级、卸载、带空格/中文路径、制播保护与用户资料保留）。
 3. **保留证据**：发布页与元数据保留源码 SHA、SHA-256 与构建证明链接。
 
 ## 精简 Windows 制播实测矩阵
 
-使用目标 Windows 候选包的正常制播入口进行实测。桌面冒烟使用 [desktop-smoke.mjs](../../scripts/qualification/desktop-smoke.mjs)，更新恢复通过[受控 Windows 工作流](development-validation.md#ci-检查)验证。发布前按受影响范围核对：
+发布前在目标 Windows 候选包上按受影响范围核对：
 
 | 场景             | 核对要点                                                                    |
 | ---------------- | --------------------------------------------------------------------------- |
@@ -32,13 +32,14 @@
 ## 发布过程
 
 1. **准备版本与更新日志**：先在 [CHANGELOG.md](../../CHANGELOG.md) 编写合法的 `## [Unreleased]` 或目标版本日志（预发布 `RC` 记录本轮增量；正式版 `Stable` 需由人工或 Agent 汇总上一正式版以来的累计变化），再执行 `pnpm release:prepare <version>`（例如 `pnpm release:prepare 1.14.0-rc.1` 或 `pnpm release:prepare 1.14.0`，支持 `--dry-run` 预览）。该命令仅同步更新本地版本文件并做自检，不会自动执行 `git commit`、`git tag` 或 `git push`。
-2. 在 `main` 触发 `Release` 工作流（输入 `tag`、`ref` 与可选 `resource_pack_version`），完成 Full / Core 构建、EPL 资源包构建、单层 `update-manifest.json` Sigstore 签发并公开 GitHub Release。
+2. 在 `main` 触发 `Release Qualification`（输入 `tag`、`ref`、`resource_pack_version`、`resource_sequence` 或复用 `resource_source_run`）。
+3. 资格通过后自动触发 `Release Promotion` 创建并公开 GitHub Release（生成并签发 `update-manifest.json`、`update-publication.json`、`update-index.json` 与 `machine-metadata.json`）。
+4. 稳定版晋级完成后自动触发 `Box Sync` 同步兼容元数据与 `Diagnostics Release`。
 
 ## 分发、镜像与应用内更新
 
-- **GitHub Releases** 是完整正式资产与可信元数据的唯一公开入口，国内网络环境通过 `config/distribution.json` 中的 `githubReleaseProxies` 加速回退；Box 镜像与跨工作流晋级链路已全面退役。
-- 客户端更新先通过 Sigstore / TUF 验证单层 `update-envelope.json` 来源证明，再校验安装包大小与 SHA-256。
-- **过渡升级说明**：使用旧双层 `update-index.v2` / `machine-metadata.json` 协议的历史版本客户端，需通过发布页下载新版安装包手动覆盖升级一次，即可切入新的单层签名更新链路。
+- **GitHub Releases** 是完整正式资产与可信元数据的公开入口；**Box** 仅保留旧客户端兼容元数据（`/Updates/latest.json` 与 `/Runtime/v<版本>/machine-metadata.json`）。
+- 客户端更新先通过 Sigstore / TUF 验证签名索引与发布来源，再校验安装包大小与 SHA-256；`<= 1.11.27` 旧架构超出 `minimumVersion` 时自动提示用户从发布页下载新版安装包手动覆盖迁移。
 
 ## 更新日志与发布正文
 

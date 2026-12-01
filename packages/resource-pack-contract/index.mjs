@@ -131,19 +131,3 @@ export function parsePackManifest(value, { coreVersion } = {}) {
   );
   return value;
 }
-
-export function parseOfficialResourceManifest(value) {
-  requireValue(
-    value &&
-      value.packId === PACK_ID &&
-      isVersion(value.version) &&
-      typeof value.url === 'string' &&
-      value.url.startsWith('https://github.com/Starfie1d1272/Mizar/releases/download/') &&
-      isSha256(value.sha256) &&
-      Number.isSafeInteger(value.bytes) &&
-      value.bytes > 0 &&
-      value.bytes <= LIMITS.archiveBytes,
-    '官方资源清单无效',
-  );
-  return value;
-}

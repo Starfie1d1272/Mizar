@@ -1,4 +1,3 @@
-import { isDesktopHost } from '../workspace/desktop-transport';
 import type {
   AssistPayload,
   ObserverSettings,
@@ -34,7 +33,7 @@ export async function resumeObserverReceiver(view: ConnectionPreparationView, ta
     },
     task,
   );
-  if (isDesktopHost())
+  if (window.__TAURI_INTERNALS__)
     return desktopInvoke(
       'observer_command',
       { action: 'start-configured', expectedRevision },

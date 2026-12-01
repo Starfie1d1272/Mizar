@@ -1,4 +1,3 @@
-import { isDesktopHost } from '../workspace/desktop-transport';
 import { RivalHubMatchLibrary, type WebsiteSchedule } from './RivalHubMatchLibrary';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { switchToRivalhubBp, useBpWorkspace } from '../bp/client';
@@ -172,7 +171,7 @@ export function RivalHubPreparationPanel({
   }, [pairing, refresh]);
 
   async function handlePair() {
-    const popup = isDesktopHost() ? null : window.open('', 'mizar-rivalhub');
+    const popup = window.__TAURI_INTERNALS__ ? null : window.open('', 'mizar-rivalhub');
     setPairingStarting(true);
     setError(null);
     setMessage(null);

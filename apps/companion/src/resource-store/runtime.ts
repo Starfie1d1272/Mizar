@@ -1,13 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PACK_ID, type OfficialResourceManifest } from '@mizar/resource-pack-contract';
+import { registerStaticHost } from '../local-web/static-host.js';
+import type { ResourceTrustPolicy } from '@mizar/resource-pack-contract/runtime';
 import type { FastifyInstance } from 'fastify';
 import type { LocalWebOriginPolicy } from '../local-web/origin-policy.js';
-import { registerStaticHost } from '../local-web/static-host.js';
 import type { ProductRuntime } from '../runtime/product-runtime.js';
 import { diagnosticValue } from '../support/session-journal.js';
-import { isOfficialWebResource, prepareCurrentResource } from './recovery.js';
+import { prepareCurrentResource } from './recovery.js';
 import { registerResourceRoutes } from './routes.js';
+import { createRuntimeVerifier, isOfficialWebResource, PACK_ID } from './runtime-adapter.js';
 import { ResourceStore } from './store.js';
 
 type StoreOptions = Parameters<typeof ResourceStore.open>[0];
@@ -18,11 +19,13 @@ export function registerResourceRuntime(
     config: {
       root: string;
       required?: boolean;
-      manifest?: OfficialResourceManifest;
+      policy?: ResourceTrustPolicy;
+      cacheHistory?: readonly ResourceTrustPolicy[];
     };
     product: ProductRuntime | undefined;
     originPolicy: () => LocalWebOriginPolicy;
     activateWhenSafe: NonNullable<StoreOptions['activateWhenSafe']>;
+    references?: StoreOptions['references'];
   },
 ): () => ResourceStore | undefined {
   let resources: ResourceStore | undefined;
@@ -30,9 +33,13 @@ export function registerResourceRuntime(
   registerResourceRoutes(
     app,
     () => resources,
-    options.config.manifest
+    options.product?.appVersion
       ? {
-          manifest: options.config.manifest,
+          core: {
+            appVersion: options.product.appVersion,
+            gitSha: options.product.gitSha,
+          },
+          root: options.config.root,
           originPolicy: options.originPolicy,
         }
       : undefined,
@@ -52,14 +59,20 @@ export function registerResourceRuntime(
             },
             '官方素材缓存验证失败。',
           ),
+        verifyTrustedPack: createRuntimeVerifier(
+          options.config.policy,
+          options.config.cacheHistory,
+          options.product?.appVersion
+            ? {
+                appVersion: options.product.appVersion,
+                gitSha: options.product.gitSha,
+              }
+            : undefined,
+        ),
         activateWhenSafe: (commit) => options.activateWhenSafe(commit),
+        ...(options.references ? { references: options.references } : {}),
       });
-      const currentStatus = resources.getStatus(PACK_ID);
-      if (
-        options.config.manifest &&
-        (currentStatus.activeVersion !== options.config.manifest.version ||
-          currentStatus.activeSha256 !== options.config.manifest.sha256)
-      ) {
+      if (options.product?.appVersion && !resources.getStatus(PACK_ID).activeVersion) {
         const bundleRoot = process.env.MIZAR_BUNDLE_ROOT;
         let isCore = options.config.required === true;
         if (!isCore && bundleRoot) {
@@ -74,7 +87,13 @@ export function registerResourceRuntime(
         }
         if (isCore) {
           void resources
-            .repair(PACK_ID, prepareCurrentResource(options.config.manifest))
+            .repair(
+              PACK_ID,
+              prepareCurrentResource(
+                { appVersion: options.product.appVersion, gitSha: options.product.gitSha },
+                options.config.root,
+              ),
+            )
             .catch((error: unknown) => {
               app.log.warn(
                 {
@@ -99,13 +118,12 @@ export function registerResourceRuntime(
         '官方素材缓存不可用；保留原 Full 资源路径。',
       );
       if (options.config.required) {
-        app.log.error('缺少必需的官方资源库，Core 无法提供 EPL 默认素材。');
+        throw new Error('resource_store_open_failed', { cause: error });
       }
     }
   });
   app.addHook('onClose', async () => {
-    await resources?.close();
-    resources = undefined;
+    await resources?.shutdown();
   });
   return () => resources;
 }
@@ -113,15 +131,17 @@ export function registerResourceRuntime(
 export function registerCompanionStaticWeb(
   app: FastifyInstance,
   webRoot: string | undefined,
+  qualificationMode: boolean,
   readResources: () => ResourceStore | undefined,
-): boolean {
-  return registerStaticHost(app, {
+): void {
+  registerStaticHost(app, {
     ...(webRoot === undefined ? {} : { webRoot }),
+    qualificationMode,
     readResource: async (path, range, signal) => {
-      const store = readResources();
-      if (!store || !isOfficialWebResource(path) || !store.getStatus(PACK_ID).activeVersion)
+      const resources = readResources();
+      if (!resources || !isOfficialWebResource(path) || !resources.getStatus(PACK_ID).activeVersion)
         return undefined;
-      return store.read(PACK_ID, path, range, signal);
+      return resources.read(PACK_ID, path, range, signal);
     },
   });
 }

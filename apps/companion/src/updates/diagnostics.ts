@@ -20,7 +20,7 @@ export function diagnosticNetworkCode(value: unknown): string | undefined {
     : undefined;
 }
 
-export function redactDiagnosticText(value: string, limit = 4096): string {
+export function redactDiagnosticText(value: string): string {
   const clean = value
     .replace(/https?:\/\/[^\s"'<>]+/gi, (url) => {
       try {
@@ -40,7 +40,5 @@ export function redactDiagnosticText(value: string, limit = 4096): string {
         : line,
     )
     .join('\n');
-  return clean.length > limit
-    ? clean.slice(0, limit) + ` [truncated at ${limit} characters]`
-    : clean;
+  return clean.length > 4096 ? clean.slice(0, 4096) + ' [truncated at 4096 characters]' : clean;
 }

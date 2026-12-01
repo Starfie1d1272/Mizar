@@ -8,7 +8,6 @@ export interface VerifiedPackContent {
 }
 export function sha256(bytes: Uint8Array | string): string;
 export function jsonBytes(value: unknown): Buffer;
-export function encodeArchive(entries: Map<string, Buffer>): Buffer;
 /** 只证明完整性，不代表来源授权。 */
 export function verifyPackBytes(
   archive: Buffer,

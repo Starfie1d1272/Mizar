@@ -2,11 +2,12 @@ import { SessionJournal, diagnosticValue } from './support/session-journal.js';
 import { randomUUID } from 'node:crypto';
 import { SteamAvatars } from './media/steam-avatars.js';
 import { existsSync } from 'node:fs';
-import { readFile, lstat } from 'node:fs/promises';
-import { parseOfficialResourceManifest } from '@mizar/resource-pack-contract';
+import { mkdir, writeFile, readFile, lstat } from 'node:fs/promises';
+import type { ResourceTrustPolicy } from '@mizar/resource-pack-contract/runtime';
 import { installedWorkspaceObserver } from './telemetry/observer-workspace.js';
 import { defaultResourceRoot } from './resource-store/store.js';
-import { join, resolve } from 'node:path';
+import { version as osVersion } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 
 import { buildApp } from './app.js';
 import { UpdateManager } from './updates/manager.js';
@@ -26,6 +27,7 @@ import {
 import { PRODUCTION_GSI_CONFIG } from './telemetry/gsi-ingress.js';
 import { parseAllowedOrigins } from './local-web/origin-policy.js';
 import { HudConfigStore } from './hud-config/store.js';
+import type { QualificationProfile } from './qualification/evidence.js';
 
 const host = process.env.HOST ?? '127.0.0.1';
 const port = Number.parseInt(process.env.PORT ?? '3000', 10);
@@ -38,7 +40,29 @@ const hudConfigPath = process.env.HUD_CONFIG_PATH ?? join(captureDir, '..', 'hud
 const seriesProgressCheckpointPath =
   process.env.SERIES_PROGRESS_CHECKPOINT_PATH ?? join(captureDir, '..', 'series-progress.json');
 const mizarCommit = process.env.MIZAR_COMMIT ?? 'unknown';
-const captureEnabled = /^(?:1|true)$/i.test(process.env.MIZAR_ENABLE_CAPTURE ?? '');
+const qualificationMode = /^(?:1|true)$/i.test(process.env.QUALIFICATION_MODE ?? '');
+const captureEnabled =
+  qualificationMode || /^(?:1|true)$/i.test(process.env.MIZAR_ENABLE_CAPTURE ?? '');
+const qualificationProfile: QualificationProfile =
+  process.env.QUALIFICATION_PROFILE === 'release'
+    ? 'release'
+    : process.env.QUALIFICATION_PROFILE === 'objective-timing'
+      ? 'objective-timing'
+      : 'base';
+const qualificationControlToken = process.env.QUALIFICATION_CONTROL_TOKEN;
+const qualificationRunId = process.env.QUALIFICATION_RUN_ID ?? randomUUID();
+const qualificationEvidenceDir = process.env.QUALIFICATION_EVIDENCE_DIR;
+const qualificationScenarioPath =
+  process.env.QUALIFICATION_SCENARIO_PATH ?? join(captureDir, '..', 'scenario.jsonl');
+const qualificationHostCheckpointsPath =
+  process.env.QUALIFICATION_HOST_CHECKPOINTS_PATH ??
+  (qualificationEvidenceDir
+    ? join(qualificationEvidenceDir, 'host-checkpoints.jsonl')
+    : join(captureDir, '..', 'host-checkpoints.jsonl'));
+const qualificationFinalRuntimePath =
+  qualificationMode && qualificationEvidenceDir !== undefined
+    ? join(qualificationEvidenceDir, 'debug', 'final-runtime.json')
+    : undefined;
 const COMPANION_SHUTDOWN_WATCHDOG_TIMEOUT_MS = 30_000;
 const producerInstanceId = randomUUID();
 
@@ -57,6 +81,8 @@ try {
   httpOutputConfigError = 'HTTP 输出配置不完整或不安全';
 }
 
+let receiverSequence = 0;
+
 function logRecorderDiagnostic(diagnostic: RecorderDiagnostic): void {
   const fields = {
     code: diagnostic.code,
@@ -74,22 +100,49 @@ function logRecorderDiagnostic(diagnostic: RecorderDiagnostic): void {
   );
 }
 
+async function writeFinalRuntime(path: string, response: unknown): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `${JSON.stringify(response, null, 2)}\n`, {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+}
+
 if (gsiToken === undefined || gsiToken.trim().length === 0) {
   console.error('Companion 启动失败：GSI_TOKEN 必须设置为非空值');
+  process.exitCode = 1;
+} else if (qualificationMode && (qualificationControlToken?.trim().length ?? 0) === 0) {
+  console.error('Companion 启动失败：现场验收模式下必须设置 QUALIFICATION_CONTROL_TOKEN');
+  process.exitCode = 1;
+} else if (qualificationMode && host !== '127.0.0.1') {
+  console.error('Companion 启动失败：现场验收模式必须监听本机回环地址 127.0.0.1');
   process.exitCode = 1;
 } else if (httpOutputConfigError !== undefined) {
   console.error(`Companion 启动失败：${httpOutputConfigError}`);
   process.exitCode = 1;
 } else {
   let recorder: CaptureRecorder;
+  const createRecorder = () =>
+    createCaptureRecorder({
+      captureDir: qualificationMode ? captureDir : join(captureDir, 'manual'),
+      broadcastCommit: mizarCommit,
+      gsiConfig: PRODUCTION_GSI_CONFIG,
+      ...(qualificationMode
+        ? {
+            windowsVersion: process.env.QUALIFICATION_WINDOWS_VERSION ?? osVersion(),
+            cs2Build: process.env.QUALIFICATION_CS2_VERSION ?? 'unknown',
+            ...(process.env.QUALIFICATION_ARTIFACT_SHA256 === undefined
+              ? {}
+              : { artifactSha256: process.env.QUALIFICATION_ARTIFACT_SHA256 }),
+            qualificationRunId,
+          }
+        : {}),
+      onDiagnostic: logRecorderDiagnostic,
+    });
+
   if (captureEnabled) {
     try {
-      recorder = await createCaptureRecorder({
-        captureDir: join(captureDir, 'manual'),
-        broadcastCommit: mizarCommit,
-        gsiConfig: PRODUCTION_GSI_CONFIG,
-        onDiagnostic: logRecorderDiagnostic,
-      });
+      recorder = await createRecorder();
     } catch (error: unknown) {
       recorder = createDisabledRecorder('recorder_start_failed');
       console.error(`Companion 采集记录不可用：${String(error)}`);
@@ -161,7 +214,9 @@ if (gsiToken === undefined || gsiToken.trim().length === 0) {
   const productInstance = process.env.MIZAR_PRODUCT_INSTANCE;
   const diagnosticsEndpoint =
     process.env.MIZAR_DIAGNOSTICS_ENDPOINT ??
-    (productInstance !== undefined ? 'https://diagnostics.starfie1d.top' : undefined);
+    (productInstance !== undefined && !qualificationMode
+      ? 'https://diagnostics.starfie1d.top'
+      : undefined);
   const rehearsalCandidates = [
     resolve(process.cwd(), 'fixtures/epl-s24/rehearsal.generated.json'),
     resolve(process.cwd(), '../../fixtures/epl-s24/rehearsal.generated.json'),
@@ -169,13 +224,15 @@ if (gsiToken === undefined || gsiToken.trim().length === 0) {
   const detectedRehearsalPath = rehearsalCandidates.find((candidate) => existsSync(candidate));
   const rehearsalFixturePath =
     productInstance === undefined &&
-    (process.argv.includes('--rehearsal') || detectedRehearsalPath !== undefined)
+    (process.argv.includes('--rehearsal') ||
+      (qualificationMode && process.env.MIZAR_REHEARSAL === '1') ||
+      detectedRehearsalPath !== undefined)
       ? detectedRehearsalPath
       : undefined;
   const productArtifact = process.env.MIZAR_ARTIFACT_SHA256;
   const productToken = process.env.MIZAR_RUNTIME_TOKEN;
-  if (productInstance !== undefined && (!productArtifact || !productToken)) {
-    throw new Error('便携产品运行身份不完整');
+  if (productInstance !== undefined && (qualificationMode || !productArtifact || !productToken)) {
+    throw new Error('便携产品运行身份不完整或模式冲突');
   }
   const supportJournal = productInstance
     ? new SessionJournal(resolve(captureDir, '../../logs'), {
@@ -235,18 +292,23 @@ if (gsiToken === undefined || gsiToken.trim().length === 0) {
     ...(supportJournal ? { supportJournal } : {}),
     resources: {
       root: defaultResourceRoot(),
+      // This optional pin is inside the authenticated Core bundle, not mirror metadata.
       ...(process.env.MIZAR_BUNDLE_ROOT
         ? await (async () => {
             try {
-              const manifest = parseOfficialResourceManifest(
-                JSON.parse(
-                  await readFile(
-                    join(process.env.MIZAR_BUNDLE_ROOT!, 'official-resource-manifest.json'),
-                    'utf8',
-                  ),
+              const policy = JSON.parse(
+                await readFile(
+                  join(process.env.MIZAR_BUNDLE_ROOT!, 'resource-policy.json'),
+                  'utf8',
                 ),
-              );
-              return { manifest };
+              ) as ResourceTrustPolicy & { cacheHistory?: ResourceTrustPolicy[] };
+              if (policy.coreVersion !== process.env.MIZAR_APP_VERSION) return {};
+              return {
+                policy,
+                ...(Array.isArray(policy.cacheHistory)
+                  ? { cacheHistory: policy.cacheHistory }
+                  : {}),
+              };
             } catch {
               return {};
             }
@@ -281,6 +343,11 @@ if (gsiToken === undefined || gsiToken.trim().length === 0) {
     logger: true,
     gsiToken,
     recorder,
+    ...(qualificationMode
+      ? {
+          gsiSequenceSource: () => receiverSequence++,
+        }
+      : {}),
     programRuntime,
     ...(webRoot === undefined ? {} : { webRoot }),
     host,
@@ -288,6 +355,8 @@ if (gsiToken === undefined || gsiToken.trim().length === 0) {
     localWebLanMode,
     localWebAllowedOrigins,
 
+    qualificationMode,
+    ...(qualificationControlToken === undefined ? {} : { qualificationControlToken }),
     matchManifestPath: join(captureDir, '..', 'match-context.json'),
     localTournamentPath: join(captureDir, '..', 'local-tournament.json'),
     reliableOutboxPath: join(captureDir, '..', 'reliable-outbox.json'),
@@ -311,10 +380,43 @@ if (gsiToken === undefined || gsiToken.trim().length === 0) {
     ...(process.env.MIZAR_MULNX_CAM_PACKS_ROOT
       ? { mulnxCamPacksRoot: process.env.MIZAR_MULNX_CAM_PACKS_ROOT }
       : {}),
+    ...(qualificationMode
+      ? {
+          qualificationRunId,
+          qualificationScenarioPath,
+          qualificationHostCheckpointsPath,
+          qualificationProfile,
+          onQualificationRestart: () => shutdown('qualification-restart', 75),
+          onQualificationRecorderRotate: async (currentRecorder) => {
+            if (currentRecorder !== recorder) {
+              throw new Error('采集记录在切换过程中发生了意外变化。');
+            }
+            const nextRecorder = await createRecorder();
+            const previousCaptureId = currentRecorder.captureId;
+            recorder = nextRecorder;
+            return {
+              previousCaptureId,
+              captureId: nextRecorder.captureId,
+              nextRecorder,
+            };
+          },
+          onQualificationFinish: async ({ debug }: { readonly debug: unknown }) => {
+            try {
+              if (qualificationFinalRuntimePath !== undefined) {
+                await writeFinalRuntime(qualificationFinalRuntimePath, debug);
+              }
+            } catch (error: unknown) {
+              console.error(`现场验收最终运行状态快照获取失败：${String(error)}`);
+            } finally {
+              shutdown('qualification-finish');
+            }
+          },
+        }
+      : {}),
   });
   let shutdownPromise: Promise<void> | undefined;
 
-  function shutdown(signal: string): void {
+  function shutdown(signal: string, exitCode = 0): void {
     shutdownPromise ??= (async () => {
       let appClosed = false;
       const watchdog = setTimeout(() => {
@@ -329,8 +431,8 @@ if (gsiToken === undefined || gsiToken.trim().length === 0) {
       try {
         await app.close();
         appClosed = true;
-        app.log.info({ signal, exitCode: 0 }, 'Companion 已停止');
-        process.exitCode = 0;
+        app.log.info({ signal, exitCode }, 'Companion 已停止');
+        process.exitCode = exitCode;
       } catch (error: unknown) {
         app.log.error(error, 'Companion 关闭失败');
         process.exitCode = 1;

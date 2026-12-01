@@ -656,6 +656,25 @@ importers:
         version: typescript@7.0.2
 
   packages/resource-pack-contract:
+    dependencies:
+      '@sigstore/bundle':
+        specifier: 5.0.0
+        version: 5.0.0
+      '@sigstore/protobuf-specs':
+        specifier: 0.5.2
+        version: 0.5.2
+      '@sigstore/tuf':
+        specifier: 5.0.0
+        version: 5.0.0(supports-color@10.2.2)
+      '@sigstore/verify':
+        specifier: 4.1.2
+        version: 4.1.2
+      '@tufjs/models':
+        specifier: 5.0.0
+        version: 5.0.0
+      sigstore:
+        specifier: 5.0.0
+        version: 5.0.0(supports-color@10.2.2)
     devDependencies:
       '@typescript/native':
         specifier: 'catalog:'

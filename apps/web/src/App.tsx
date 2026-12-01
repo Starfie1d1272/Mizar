@@ -75,6 +75,26 @@ export function App() {
   const pathname = window.location.pathname;
   if (pathname === LOCAL_TOOL_PATHS.packages) return <ResourceLibraryPage />;
   if (PREPARATION_PATHS.includes(pathname)) return <PreparationPage />;
+  if (pathname === LOCAL_TOOL_PATHS.qualification)
+    return (
+      <OperatorShell active="/qualification">
+        <main className="operator-shell">
+          <header className="product-heading">
+            <h1>现场验收</h1>
+            <p>当前服务未开启现场验收模式。</p>
+          </header>
+          <section className="operator-panel">
+            <h2>准备现场验收</h2>
+            <p>
+              请使用现场验收包的启动脚本运行验收服务，再访问此页面。验收需要真实 Windows、CS2 与 OBS
+              环境。
+            </p>
+            <p>普通制作模式不会自动开启验收记录。</p>
+            <a href="/">返回准备中心</a>
+          </section>
+        </main>
+      </OperatorShell>
+    );
   const radarRoute = /^\/__visual\/radar\/([^/]+)\/?$/.exec(pathname);
   if (radarRoute && import.meta.env.DEV && import.meta.env.VITE_VISUAL_FIXTURES === '1')
     return <RadarVisualFixturePage id={radarRoute[1]!} />;

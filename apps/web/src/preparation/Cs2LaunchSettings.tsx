@@ -1,4 +1,3 @@
-import { isDesktopHost } from '../workspace/desktop-transport';
 import { useState } from 'react';
 import { Button, Panel, Select, StatusBanner } from '../ui';
 import { desktopInvoke } from '../workspace/client';
@@ -7,7 +6,7 @@ import { CS2_FRAME_RATE_OPTIONS, type Cs2FrameRateLimit } from './cs2-frame-rate
 import { useCs2Status, type Cs2ConfigStatus } from './cs2-status';
 
 export function Cs2LaunchSettings() {
-  const desktop = isDesktopHost();
+  const desktop = Boolean(window.__TAURI_INTERNALS__);
   const { status, refresh, error: statusError } = useCs2Status();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

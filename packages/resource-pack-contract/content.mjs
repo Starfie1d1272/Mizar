@@ -7,8 +7,7 @@ import {
   assertResourcePath,
   requireValue,
 } from './index.mjs';
-import { decodeArchive, encodeArchive } from './archive.mjs';
-export { encodeArchive };
+import { decodeArchive } from './archive.mjs';
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const jsonBytes = (value) => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 

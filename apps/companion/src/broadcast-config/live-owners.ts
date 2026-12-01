@@ -1,3 +1,4 @@
+import type { registerResourceRuntime } from '../resource-store/runtime.js';
 import { lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -6,13 +7,14 @@ import type { HudConfigStore } from '../hud-config/store.js';
 import type { LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 import type { ObsAdapter } from '../obs/adapter.js';
 import type { ObsRpc } from '../obs/reconcile.js';
+import type { ObsAudioRouting } from '../obs/audio-routing.js';
 import type { GameAudioController } from '../obs/audio-policy-controller.js';
 import type { ObsConfigStore } from '../obs/config.js';
 import type { ProgramSceneController } from '../program-scenes/controller.js';
 import type { ProgramPresentationStore } from '../program-scenes/presentation.js';
 import type { createProduction } from '../program-scenes/production.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
-import { PACK_ID } from '@mizar/resource-pack-contract';
+import { PACK_ID } from '../resource-store/runtime-adapter.js';
 import type { ResourceStore } from '../resource-store/store.js';
 import type { UpdateManager } from '../updates/manager.js';
 import { CameraConfigResolver } from './camera.js';
@@ -51,6 +53,7 @@ export function registerBroadcastOwners(
     originPolicy: LocalWebOriginPolicy;
     baseUrl: string;
     obsConfigStore: ObsConfigStore;
+    obsAudioRouting: ObsAudioRouting | undefined;
     obsAdapter: ObsAdapter | undefined;
     gameAudio: GameAudioController | undefined;
     hudConfigStore: HudConfigStore;
@@ -67,6 +70,7 @@ export function registerBroadcastOwners(
 ) {
   const {
     obsConfigStore,
+    obsAudioRouting,
     obsAdapter,
     gameAudio,
     hudConfigStore,
@@ -82,17 +86,27 @@ export function registerBroadcastOwners(
     (stage, evidence) => options.record(stage, evidence),
     options.builtinMusicPack,
   );
-  const musicProvider = new ObsMusicProvider(obsConfigStore, () =>
-    music.noteMonitorSettingsChanged(),
+  const musicProvider = new ObsMusicProvider(
+    obsConfigStore,
+    (stage, evidence) => options.record(stage, evidence),
+    () => music.noteMonitorSettingsChanged(),
   );
-  const music = new MusicDirector(musicStore, musicProvider, () => ({
-    program: projectionCoordinator.getCurrent().program,
-    active: sceneController.get().active,
-    presentation: presentation.get(),
-    production:
-      production.automaticAllowed() &&
-      projectionCoordinator.getCurrent().operator.matchContext.origin !== 'fixture',
-  }));
+  const music = new MusicDirector(
+    musicStore,
+    musicProvider,
+    () => ({
+      program: projectionCoordinator.getCurrent().program,
+      active: sceneController.get().active,
+      presentation: presentation.get(),
+      production:
+        production.automaticAllowed() &&
+        projectionCoordinator.getCurrent().operator.matchContext.origin !== 'fixture',
+    }),
+    Date.now,
+    Math.random,
+    () => obsAudioRouting?.modePending() ?? Promise.resolve(false),
+    () => obsAdapter?.waitForAutomaticAudioConnection() ?? false,
+  );
   registerMusicRoutes(app, musicStore, music, options.originPolicy);
   if (obsAdapter) registerMixerRoutes(app, obsAdapter, music, gameAudio, options.originPolicy);
   const cameraStore = new OrchestrationStore(
@@ -123,7 +137,7 @@ export function registerBroadcastOwners(
       async (ref) => {
         const resources = options.readResources();
         if (ref.resource.id !== PACK_ID || !resources) throw new Error('dependency_missing');
-        await resources.assertExactFile(ref.resource, ref.fileId);
+        await resources.readExact(ref.resource, ref.fileId);
       },
       musicPacks,
       cameraResolver,
@@ -264,6 +278,28 @@ export function registerBroadcastOwners(
         clockState = state;
         options.record('program_clock', { state });
       }
+    },
+  };
+}
+
+export function broadcastResourceReferences(
+  readMedia: () =>
+    Pick<ReturnType<typeof registerBroadcastOwners>, 'config' | 'broadcast'> | undefined,
+  fallbackConfig: Parameters<typeof registerBroadcastOwners>[1]['broadcastConfig'],
+): NonNullable<Parameters<typeof registerResourceRuntime>[1]['references']> {
+  return {
+    run: (operation) => (readMedia()?.config ?? fallbackConfig)!.references.run(operation),
+    isReferenced: (ref) => {
+      const media = readMedia();
+      if (!media) throw new Error('broadcast_config_unavailable');
+      return Promise.resolve(
+        media.broadcast
+          .referencedResources()
+          .some(
+            (used) =>
+              used.id === ref.id && used.version === ref.version && used.digest === ref.digest,
+          ),
+      );
     },
   };
 }

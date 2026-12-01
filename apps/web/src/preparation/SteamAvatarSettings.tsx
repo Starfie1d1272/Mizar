@@ -1,4 +1,3 @@
-import { isDesktopHost } from '../workspace/desktop-transport';
 import { useState } from 'react';
 import { Button, Field, Panel, StatusBanner } from '../ui';
 import { useLocalRead } from './client';
@@ -90,7 +89,7 @@ export function SteamAvatarSettings() {
             target="_blank"
             rel="noopener noreferrer"
             onClick={(event) => {
-              if (!isDesktopHost()) return;
+              if (!window.__TAURI_INTERNALS__) return;
               event.preventDefault();
               void desktopInvoke('open_steam_api_key').catch(() =>
                 setMessage('浏览器未能打开，请手动访问 https://steamcommunity.com/dev/apikey。'),

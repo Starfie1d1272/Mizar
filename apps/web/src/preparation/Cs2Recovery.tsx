@@ -1,4 +1,3 @@
-import { isDesktopHost } from '../workspace/desktop-transport';
 import { browserErrorEvidence } from '../debug/control-journal';
 import { userFacingError } from '../workspace/error-copy';
 import { ControlTask } from '../debug/control-task';
@@ -100,7 +99,7 @@ export function Cs2Recovery({
       setBusy(false);
     }
   }
-  if (!isDesktopHost()) return null;
+  if (!window.__TAURI_INTERNALS__) return null;
   if (exit?.busy || exit?.message) {
     const uncertain = status?.phase === 'uncertain';
     return (

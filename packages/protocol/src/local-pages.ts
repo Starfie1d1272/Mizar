@@ -19,6 +19,7 @@ export const LOCAL_TOOL_PATHS = {
   workspaceReview: '/workspace/review',
   workspaceConnection: '/workspace/connection',
   workspaceGamePicture: '/workspace/game-picture',
+  qualification: '/qualification',
 } as const;
 
 export const PUBLIC_PROGRAM_PATHS = {

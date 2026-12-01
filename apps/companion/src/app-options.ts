@@ -1,6 +1,6 @@
 import type { UpdateManager } from './updates/manager.js';
 import type { SeriesProgressCheckpointStore } from '@mizar/core/series-progress';
-import type { OfficialResourceManifest } from '@mizar/resource-pack-contract';
+import type { ResourceTrustPolicy } from '@mizar/resource-pack-contract/runtime';
 import type { BroadcastRuntimeDependencies } from './broadcast-config/runtime.js';
 import type { HudConfigStore } from './hud-config/store.js';
 import type { OnlineManifestConfig } from './match-context/http-source.js';
@@ -11,6 +11,7 @@ import type { ObsNativeEvidence } from './obs/native-evidence.js';
 import type { OutputServiceOptions } from './output/service.js';
 import type { ProgramCueCoordinator } from './projections/program-cue-coordinator.js';
 import type { ProjectionCoordinator } from './projections/projection-coordinator.js';
+import type { QualificationOptions } from './qualification/runtime.js';
 import type { DebugEvidenceStore, DebugRuntimeClock } from './runtime/debug-state.js';
 import type { LatestWinsConsumerHealth } from './runtime/latest-wins.js';
 import type { ProductRuntime } from './runtime/product-runtime.js';
@@ -22,15 +23,18 @@ import type {
   AcceptedRawSink,
   GsiClock,
   GsiDiagnosticsSink,
+  GsiSequenceSource,
   ObservationSink,
 } from './telemetry/gsi-ingress.js';
+import type { ObjectiveReferenceSource } from './telemetry/objective-reference.js';
 import type { WorkspaceObserver } from './telemetry/observer-workspace.js';
 
-export interface CompanionAppOptions {
+export interface CompanionAppOptions extends QualificationOptions {
   readonly resources?: {
     readonly root: string;
     readonly required?: boolean;
-    readonly manifest?: OfficialResourceManifest;
+    readonly policy?: ResourceTrustPolicy;
+    readonly cacheHistory?: readonly ResourceTrustPolicy[];
   };
   readonly updates?: UpdateManager;
   readonly steamAvatars?: SteamAvatars;
@@ -41,6 +45,7 @@ export interface CompanionAppOptions {
   readonly gsiToken?: string;
   readonly recorder?: CaptureRecorder;
   readonly producerInstanceId?: string;
+  readonly gsiSequenceSource?: GsiSequenceSource;
   readonly programRuntime?: ProgramRuntime;
   readonly seriesProgressCheckpointStore?: SeriesProgressCheckpointStore;
   readonly onSeriesProgressDiagnostic?: (diagnostic: { readonly code: string }) => void;
@@ -78,6 +83,7 @@ export interface CompanionAppOptions {
   readonly mulnxCamPacksRoot?: string;
   readonly mulnxBundle?: string;
   readonly readObsCaptureEvidence?: () => Promise<ObsNativeEvidence>;
+  readonly objectiveReferenceSource?: ObjectiveReferenceSource;
   readonly webRoot?: string;
   readonly host?: string;
   readonly port?: number;

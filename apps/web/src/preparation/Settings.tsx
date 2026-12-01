@@ -1,4 +1,3 @@
-import { isDesktopHost } from '../workspace/desktop-transport';
 import type { DesktopResult } from '@mizar/protocol/desktop-ipc';
 import { ObserverSettingsPanel, GameAutomationSettingsPanel } from './ObserverSettings';
 import { ObsSettings } from './ObsSettings';
@@ -36,7 +35,9 @@ export function Settings({ tab }: { tab: string }) {
   const camera = useLocalRead<OrchestrationView>(
     tab === 'advanced' ? '/local/v1/orchestration' : null,
   );
-  const production = useLocalRead<Production>(isDesktopHost() ? '/local/v1/production' : null);
+  const production = useLocalRead<Production>(
+    window.__TAURI_INTERNALS__ ? '/local/v1/production' : null,
+  );
   const readiness =
     useLocalRead<{ id: string; label: string; ready: boolean; reason: string }[]>(
       '/local/v1/readiness',
@@ -46,8 +47,12 @@ export function Settings({ tab }: { tab: string }) {
   const [busy, setBusy] = useState(false);
   const [gsi, setGsi] = useState<DesktopResult<'gsi_status'> | null>(null);
   const [cs2, setCs2] = useState<DesktopResult<'cs2_host_status'> | null>(null);
-  const [gsiPhase, setGsiPhase] = useState<ReadPhase>(isDesktopHost() ? 'checking' : 'unknown');
-  const [cs2Phase, setCs2Phase] = useState<ReadPhase>(isDesktopHost() ? 'checking' : 'unknown');
+  const [gsiPhase, setGsiPhase] = useState<ReadPhase>(
+    window.__TAURI_INTERNALS__ ? 'checking' : 'unknown',
+  );
+  const [cs2Phase, setCs2Phase] = useState<ReadPhase>(
+    window.__TAURI_INTERNALS__ ? 'checking' : 'unknown',
+  );
   const [gsiError, setGsiError] = useState('');
   const [cs2Error, setCs2Error] = useState('');
   const statusRequest = useRef(0);
@@ -57,7 +62,7 @@ export function Settings({ tab }: { tab: string }) {
     product?: { appVersion?: string; gitSha?: string; artifactSha256?: string };
   }>('/health', 60_000);
   const readStatus = useCallback(async () => {
-    if (!isDesktopHost()) return null;
+    if (!window.__TAURI_INTERNALS__) return null;
     const request = ++statusRequest.current;
     const [nextGsi] = await Promise.all([
       desktopInvoke('gsi_status')
@@ -198,7 +203,7 @@ export function Settings({ tab }: { tab: string }) {
         </>
       ) : (
         <div className="game-settings-layout">
-          {!isDesktopHost() ? (
+          {!window.__TAURI_INTERNALS__ ? (
             <div className="game-settings-desktop-notice">
               <StatusBanner tone="info">请在 Mizar 桌面应用中管理 CS2 与 GSI。</StatusBanner>
             </div>
@@ -277,7 +282,7 @@ export function Settings({ tab }: { tab: string }) {
                   </p>
                 </>
               ) : null}
-              {isDesktopHost() ? (
+              {window.__TAURI_INTERNALS__ ? (
                 <>
                   <div className="preparation-actions">
                     <Button
@@ -302,7 +307,7 @@ export function Settings({ tab }: { tab: string }) {
             <Panel className="settings-card game-settings-maintenance">
               <h2>安装位置与维护</h2>
               <p>安装位置、GSI 配置与游戏设置备份在这里分别管理。</p>
-              {isDesktopHost() ? (
+              {window.__TAURI_INTERNALS__ ? (
                 <details
                   key={String(Boolean(gsi && !gsi.detected))}
                   open={Boolean(gsi && !gsi.detected)}
@@ -392,7 +397,7 @@ export function Settings({ tab }: { tab: string }) {
                 </p>
                 {gsi ? <p>安装候选数量：{gsi.candidateCount ?? 0}</p> : null}
               </details>
-              {isDesktopHost() ? (
+              {window.__TAURI_INTERNALS__ ? (
                 <details>
                   <summary>游戏设置备份</summary>
                   <Cs2BackupImport />

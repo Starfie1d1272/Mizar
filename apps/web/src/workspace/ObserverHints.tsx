@@ -1,4 +1,3 @@
-import { isDesktopHost } from './desktop-transport';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useLocalChannelClient } from '../realtime';
 import { Button, StatusPill } from '../ui';
@@ -63,7 +62,7 @@ export function ObserverHints() {
     failureMessage: string,
     desktopOnly = true,
   ) =>
-    !desktopOnly || isDesktopHost() ? (
+    !desktopOnly || window.__TAURI_INTERNALS__ ? (
       <Button
         disabled={retrying || !runtime?.retryAvailable}
         aria-busy={retrying}
