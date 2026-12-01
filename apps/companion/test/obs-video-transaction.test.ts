@@ -98,7 +98,6 @@ for (const condition of ['external output', 'OBS closed', 'control changed'] as 
       } as unknown as ProgramSceneController;
       const production = createProduction({
         scenes,
-        music: () => undefined,
         camera: () => undefined,
         demo: () => undefined,
         observer: { endProduction: () => {} } as ProductionDependencies['observer'],
@@ -110,9 +109,8 @@ for (const condition of ['external output', 'OBS closed', 'control changed'] as 
         obs: {
           pauseAutomatic: () => {},
           resumeAutomatic: () => {},
-          startCommentaryRecovery: () => {},
           settleAutomatic: async () => {},
-          startBrowserRecovery: () => {},
+          startRecovery: () => {},
           restoreProgram: async () => {},
           restoreVideo: (id, valid) =>
             tx.restore(
