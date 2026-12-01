@@ -13,7 +13,7 @@ export const obsAudioBindingSchema = z
 export const obsAudioBindCommandSchema = z
   .object({
     role: obsAudioRoleSchema,
-    inputUuid: z.string().min(1).max(256).nullable(),
+    selectionId: z.string().uuid().nullable(),
     revision: z.string().uuid(),
   })
   .strict();
@@ -35,13 +35,14 @@ export interface ObsAudioRoutingStatus {
   collection: string;
   desktop: ObsAudioBinding | null;
   desktopMicrophone?: (ObsAudioBinding & { valid: boolean; name: string | null }) | null;
-  mode: 'desktop' | 'independent';
+  transition: boolean;
+  waitingIndependent?: boolean;
   independentCommentaryDisabled?: boolean;
   bindings: Record<
     ObsAudioRole,
     (ObsAudioBinding & { valid: boolean; name: string | null }) | null
   >;
-  candidates: { name: string; kind: string; uuid: string }[];
+  candidates: { selectionId: string; name: string; kind: string; uuid: string }[];
   findings: string[];
 }
 

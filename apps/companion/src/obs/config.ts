@@ -1,5 +1,3 @@
-import { ObsConnection } from './connection.js';
-
 import { ManagedObsResources } from './managed-resources.js';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -77,7 +75,6 @@ export class ObsConfigStore {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-  readonly connection = new ObsConnection(this);
   readonly managedResources: ManagedObsResources;
   constructor(private readonly filePath: string) {
     this.managedResources = new ManagedObsResources(`${filePath}.collection.json`);

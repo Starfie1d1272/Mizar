@@ -41,19 +41,35 @@ export function obsErrorEvidence(error: unknown, password = ''): unknown {
 
 export function obsAudioModeFailureEvidence(error: unknown) {
   const message = error instanceof Error ? error.message : '';
-  const reasons = [
+  const exactReasons = [
+    'audio_desktop_choice_required',
     'audio_selection_changed',
     'audio_revision_changed',
+    'audio_mode_already_desktop',
     'audio_commentary_unavailable',
-    'audio_collection_changed',
-    'audio_binding_changed',
+    'audio_mode_pending',
+    'audio_mode_target_changed',
+    'audio_migration_identity_changed',
+    'audio_migration_external_change',
+    'audio_migration_backup_conflict',
+    'audio_migration_recovery_required',
+    'audio_migration_write_uncertain',
+    'audio_setup_context_changed',
+    'audio_configuration_timeout',
+    'audio_configuration_disconnected',
+    'audio_configuration_busy',
+  ];
+  const parameterReasons = [
     'audio_nested_shared_path',
+    'audio_video_path_unresolved',
+    'audio_monitor_shared',
     'audio_global_path_unresolved',
-    'audio_old_path_unconfirmed',
-    'audio_capture_path_unconfirmed',
   ];
   return {
-    code: reasons.includes(message) ? message : 'hidden',
+    code:
+      exactReasons.find((code) => message === code) ??
+      parameterReasons.find((code) => message === code || message.startsWith(`${code}:`)) ??
+      'hidden',
     failureKind: obsFailureKind(error),
     detailStatus: 'classification_only',
     message: '此摘要仅含安全分类，不包含原始错误详情。',
@@ -71,4 +87,27 @@ export function obsFindingReadiness(findings: readonly ObsFinding[]) {
     (audioWarning ? warnings : blockingFindings).push(finding);
   }
   return { blockingFindings, warnings };
+}
+
+const commentaryPreparationMessages: Record<string, string> = {
+  audio_global_path_unresolved: 'OBS 仍启用了全局音频，请先关闭重复的全局采集，再重试自动配置。',
+  audio_nested_path_unresolved:
+    'Mizar 场景包含嵌套音频路径，请先将音频改为直接来源，再重试自动配置。',
+  audio_video_path_unresolved:
+    '画面来源仍附带采集声音，请将它选为对应音频分路，或关闭附带音频后重试。',
+  audio_bindings_incomplete: '已选择的音频来源已失效，请在声音设置中重新选择。',
+  audio_game_target_changed: '游戏声音来源的目标已变化，请在声音设置中重新选择游戏声音并录制试听。',
+  audio_game_capture_missing: '未找到游戏画面来源，请先核对游戏采集，再选择游戏声音来源。',
+  audio_game_missing: '游戏声音来源已不存在，请在声音设置中重新选择并录制试听。',
+};
+export function commentaryPreparationFinding(error: unknown, uncertain: boolean): ObsFinding {
+  const reason = error instanceof Error ? error.message : '';
+  return {
+    code: reason.startsWith('audio_game_') ? reason : 'commentary_pending',
+    message:
+      commentaryPreparationMessages[reason] ??
+      (uncertain
+        ? '解说来源切换结果待核对，请在 OBS 中检查后处理。'
+        : '场景已准备，音频分路尚未确认。请在声音设置中核对来源并录制试听。'),
+  };
 }

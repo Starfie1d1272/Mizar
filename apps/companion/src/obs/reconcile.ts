@@ -63,7 +63,7 @@ export interface ObsRpc {
     protection?: ObsVisualProtection,
   ): Promise<readonly string[] | void>;
   pruneManagedResources?(writer: ObsRpc, protection?: ObsVisualProtection): Promise<void>;
-  /** Prepare the dedicated collection while preserving selected audio source identities. */
+  /** Audio graph cleanup runs only after its journals and bindings are confirmed. */
   reconcileManagedAudioResources?(writer: ObsRpc, protection?: ObsVisualProtection): Promise<void>;
   call(
     type: string,

@@ -4,7 +4,10 @@ import type { MusicSourceState, MusicStore } from './store.js';
 export type MusicLayer = 'bgm' | 'stinger';
 type Source = { sourceId: string | null | undefined };
 type SourceState = { readonly state: MusicSourceState };
-export type MusicSourceSetup = SourceState & Pick<MusicStore, 'commitSourceReplacement'>;
+export type MusicSourceSetup = SourceState &
+  Pick<MusicStore, 'commitSourceReplacement'> & {
+    update(change: (state: MusicSourceState) => void): Promise<void>;
+  };
 export type MusicMonitorMode = 'off' | 'monitor-only' | 'monitor-and-output';
 export type MusicMediaState =
   | 'playing'
@@ -41,14 +44,20 @@ export interface MusicDevice {
   checkCalls(guard: () => void, checkAfter?: boolean): MusicDevice;
   ownershipScope(): Promise<string | undefined>;
   hasSource(store: SourceState, layer: MusicLayer, valid: () => boolean): Promise<boolean>;
+  verifyPlayback(store: SourceState, layer: MusicLayer, valid: () => boolean): Promise<void>;
   prepareResources(store: MusicSourceSetup, layer: MusicLayer, valid: () => boolean): Promise<void>;
   outputsStopped(): Promise<boolean>;
 }
 
 export interface MusicDeviceProvider {
   readonly collectionRevision?: number;
+  readonly nextConnectionAttemptAt?: number;
   session<T>(run: (device: MusicDevice, epoch: number) => Promise<T>): Promise<T>;
   close(): Promise<void>;
+}
+
+export interface MusicAudioRecovery {
+  withAudioModeRecovery<T>(run: (current: () => boolean) => Promise<T>): Promise<T>;
 }
 
 export interface MusicMixerControl {

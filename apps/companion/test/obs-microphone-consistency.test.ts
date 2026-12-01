@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest';
 import {
   checkObsAudio,
+  ensureManagedAudioSources,
   syncManagedMicrophoneAcrossScenes,
   type ObsInventorySnapshot,
 } from '../src/obs/audio.js';
-import { reconcileManagedAudio } from '../src/obs/managed-audio.js';
 import { checkObsConfiguration } from '../src/obs/reconcile.js';
 import { OBS_COLLECTION, obsDesiredScenes } from '../src/obs/desired-state.js';
 import type { ObsRpc } from '../src/obs/reconcile.js';
@@ -64,8 +64,6 @@ function createManagedSceneRig(initial: {
           currentSceneCollectionName: state.collection,
           sceneCollections: [OBS_COLLECTION, '个人'],
         };
-      if (type === 'GetSceneList')
-        return { scenes: [...state.sceneItems.keys()].map((sceneName) => ({ sceneName })) };
       if (type === 'GetCurrentProgramScene') return { currentProgramSceneName: state.activeScene };
       if (type === 'GetInputList')
         return {
@@ -89,7 +87,7 @@ function createManagedSceneRig(initial: {
       return {};
     },
   };
-  return { desired, micUuid, desktopUuid, state, setCalls, otherWrites, rpc };
+  return { desired, micUuid, state, setCalls, otherWrites, rpc };
 }
 
 it('propagates microphone enable/disable across all managed scenes without touching non-managed targets', async () => {
@@ -154,15 +152,12 @@ it('propagates microphone enable/disable across all managed scenes without touch
   expect(rig.setCalls.length).toBe(callsBefore);
 });
 
-it('reconciles mismatched scenes toward active scene and preserves active scene choice in audio convergence', async () => {
+it('reconciles mismatched scenes toward active scene and preserves active scene choice in ensureManagedAudioSources', async () => {
   const rig = createManagedSceneRig({
     activeScene: '比赛中',
     micEnabledByScene: { 赛前等待: true, 比赛中: false },
   });
-  await reconcileManagedAudio(rig.rpc, 'http://127.0.0.1:3000', {
-    desktop: rig.desktopUuid,
-    microphone: rig.micUuid,
-  });
+  await ensureManagedAudioSources(rig.rpc, 'http://127.0.0.1:3000', false);
   for (const scene of rig.desired) {
     expect(
       rig.state.sceneItems.get(scene.sceneName)!.find((i) => i.sourceUuid === rig.micUuid)!
@@ -205,10 +200,6 @@ it('rejects unreadable scene item responses instead of creating duplicate source
   const rpc: ObsRpc = {
     call: async (type) => {
       if (type === 'GetSceneCollectionList') return { currentSceneCollectionName: OBS_COLLECTION };
-      if (type === 'GetSceneList')
-        return {
-          scenes: obsDesiredScenes('http://127.0.0.1:3000').map(({ sceneName }) => ({ sceneName })),
-        };
       if (type === 'GetInputList')
         return {
           inputs: [
@@ -228,12 +219,9 @@ it('rejects unreadable scene item responses instead of creating duplicate source
       return {};
     },
   };
-  await expect(
-    reconcileManagedAudio(rpc, 'http://127.0.0.1:3000', {
-      desktop: 'desktop-uuid',
-      microphone: 'mic-uuid',
-    }),
-  ).rejects.toThrow('audio_scene_items_unknown');
+  await expect(ensureManagedAudioSources(rpc, 'http://127.0.0.1:3000', false)).rejects.toThrow(
+    'audio_response_unknown',
+  );
   expect(created).toEqual([]);
 });
 

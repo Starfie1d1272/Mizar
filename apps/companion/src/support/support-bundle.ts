@@ -9,6 +9,10 @@ import { diagnosticEvidence } from './diagnostic-value.js';
 const MIB = 1024 * 1024;
 const DEFAULT_MAX_ZIP_BYTES = 10 * MIB;
 const THREE_DAYS = 3 * 24 * 60 * 60 * 1000;
+const OBS_FULL_FILE_BYTES = 512 * 1024;
+const OBS_HEAD_BYTES = 128 * 1024;
+const OBS_TAIL_BYTES = 384 * 1024;
+const OBS_TRUNCATION_MARK = '\n... [truncated] ...\n';
 const OBSERVER_REPORT_LIMIT = 20;
 const OBSERVER_REPORT_BYTES = 128 * 1024;
 const OBSERVER_BUDGET = 1 * MIB;
@@ -55,7 +59,6 @@ export interface SupportBundleOptions {
   maxZipBytes?: number;
   appVersion?: string;
   journalHealth?: () => unknown;
-  collectObsEvidence?: typeof collectObsNativeEvidence;
 }
 
 export function createSupportBundle(
@@ -406,31 +409,53 @@ async function buildBundle(
 
   const obsStats = emptyStats();
   let obsRemaining = budgets.obs;
-  const nativeObs = await (options.collectObsEvidence ?? collectObsNativeEvidence)({
+  const nativeObs = await collectObsNativeEvidence({
     includeRelatedLogs: true,
     maxLogAgeMs: THREE_DAYS,
     retainRelatedLog: async ({ name, handle, bytes, secrets }) => {
       try {
-        if (bytes > obsRemaining) {
+        let raw: Buffer;
+        let truncated = false;
+        const wanted = bytes <= OBS_FULL_FILE_BYTES ? bytes : OBS_HEAD_BYTES + OBS_TAIL_BYTES;
+        if (wanted > obsRemaining && obsRemaining < 16 * 1024) {
           obsStats.skipped++;
           obsStats.truncated = true;
           return;
         }
-        const raw = Buffer.alloc(bytes);
-        let offset = 0;
-        while (offset < bytes) {
-          const { bytesRead } = await handle.read(raw, offset, bytes - offset, offset);
-          if (!bytesRead) throw new Error('obs_log_snapshot_changed');
-          offset += bytesRead;
+        const read = async (start: number, length: number) => {
+          const buffer = Buffer.alloc(length);
+          const { bytesRead } = await handle.read(buffer, 0, length, start);
+          return buffer.subarray(0, bytesRead);
+        };
+        if (bytes <= OBS_FULL_FILE_BYTES && bytes <= obsRemaining) {
+          raw = await read(0, bytes);
+        } else if (bytes > OBS_FULL_FILE_BYTES && wanted <= obsRemaining) {
+          raw = Buffer.concat([
+            await read(0, OBS_HEAD_BYTES),
+            Buffer.from(OBS_TRUNCATION_MARK),
+            await read(bytes - OBS_TAIL_BYTES, OBS_TAIL_BYTES),
+          ]);
+          truncated = true;
+        } else {
+          // Not enough budget for the preferred shape: keep the tail with the most recent errors.
+          raw = await read(Math.max(0, bytes - obsRemaining), Math.min(bytes, obsRemaining));
+          truncated = true;
         }
         const mtimeMs = await handle.stat().then(
           (info) => info.mtimeMs,
           () => 0,
         );
-        const redacted = String(diagnosticEvidence(raw.toString('utf8'), secrets))
-          .split(/\r?\n/)
-          .map((line) => redactObsNativeText(line, Infinity))
-          .join('\n');
+        const redacted = String(
+          diagnosticEvidence(
+            // Redaction patterns are line-oriented; never truncate the exported log.
+            raw
+              .toString('utf8')
+              .split(/\r?\n/)
+              .map((line) => redactObsNativeText(line, Infinity))
+              .join('\n'),
+            secrets,
+          ),
+        );
         const base = name.startsWith('obs/') ? name : 'obs/' + name;
         entries.push({
           path: base.endsWith('.log') ? base : base + '.log',
@@ -442,6 +467,7 @@ async function buildBundle(
         obsRemaining -= raw.length;
         obsStats.files++;
         obsStats.bytes += raw.length;
+        if (truncated) obsStats.truncated = true;
       } catch (error) {
         obsStats.skipped++;
         warnings.push('obs:' + name + ':read_failed:' + errorCode(error));

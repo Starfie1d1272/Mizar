@@ -224,6 +224,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     configStore: obsConfigStore,
     adapter: obsAdapter,
     gameAudio,
+    audioRouting: obsAudioRouting,
   } = createObsRuntime(app, {
     configPath: options.obsConfigPath,
     httpOrigin: `http://${options.host ?? '127.0.0.1'}:${options.port ?? 3000}`,
@@ -307,6 +308,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
   const production = createProduction({
     scenes: sceneController,
     obs: obsAdapter,
+    music: () => media?.music,
     camera: () => media?.camera,
     demo: () => demoTest,
     observer: observerSettings,
@@ -405,6 +407,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
           originPolicy,
           baseUrl: `http://${options.host ?? '127.0.0.1'}:${options.port ?? 3000}`,
           obsConfigStore,
+          obsAudioRouting,
           obsAdapter,
           gameAudio,
           hudConfigStore,

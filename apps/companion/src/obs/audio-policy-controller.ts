@@ -1,19 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { obsGameAudioPolicySchema, type ObsAudioBinding } from '@mizar/protocol/obs';
+import { obsGameAudioPolicySchema } from '@mizar/protocol/obs';
 import type { ObsConfigStore } from './config.js';
 import type { ObsAudioRouting } from './audio-routing.js';
 import { FileAudioLeaseStore, GameAudioPolicy, type AudioPolicy } from './audio-policy.js';
-import type { ObsRpc } from './reconcile.js';
+import { GameAudioConnection } from './audio-policy-connection.js';
 
 export class GameAudioController {
   private policy: AudioPolicy = { mode: 'keep' };
   private revision = randomUUID();
   private readonly owner: GameAudioPolicy;
+  private readonly connection: GameAudioConnection;
   private desired: 'halftime' | 'gameplay' | 'unknown' = 'unknown';
   private generation = 0;
-  private watchedInput: string | undefined;
   private busy = false;
   private ready = false;
   private closed = false;
@@ -21,33 +21,19 @@ export class GameAudioController {
   private unsubscribe: (() => void)[];
   constructor(
     private readonly routing: ObsAudioRouting,
-    private readonly config: ObsConfigStore,
+    config: ObsConfigStore,
     private readonly path: string,
   ) {
     this.owner = new GameAudioPolicy(new FileAudioLeaseStore(`${path}.lease`));
-    const connection = config.connection;
+    this.connection = new GameAudioConnection(config, this.owner);
     this.unsubscribe = [
       routing.onChanged(() => this.invalidate()),
-      connection.subscribe('ConnectionClosed', () => this.invalidate()),
-      connection.subscribe('CurrentSceneCollectionChanging', () => this.invalidate()),
-      connection.subscribe('InputRemoved', (event) => {
-        if (event.inputUuid === this.watchedInput) this.invalidate();
-      }),
-      connection.subscribe('InputSettingsChanged', (event) => {
-        if (event.inputUuid === this.watchedInput) this.invalidate();
-      }),
-      connection.subscribe('InputVolumeChanged', (event) =>
-        this.owner.observe(event.inputUuid, 'volume', event.inputVolumeMul),
-      ),
-      connection.subscribe('InputMuteStateChanged', (event) =>
-        this.owner.observe(event.inputUuid, 'mute', event.inputMuted),
-      ),
+      config.onChanged(() => this.invalidate()),
     ];
   }
   private invalidate() {
     this.generation++;
-    this.watchedInput = undefined;
-    this.owner.disconnect();
+    this.connection.invalidate();
   }
   async load() {
     try {
@@ -67,7 +53,7 @@ export class GameAudioController {
     };
   }
   async desktopMix() {
-    return (await this.routing.preferences()).mode === 'desktop';
+    return Boolean((await this.routing.desktopBinding()) || (await this.routing.modePending()));
   }
   async releaseHeld(revision: string) {
     if (revision !== this.revision) throw new Error('audio_policy_stale');
@@ -103,7 +89,7 @@ export class GameAudioController {
         const { binding, revision } = await this.routing.gameBinding();
         if (!binding) throw new Error('audio_policy_binding_changed');
         const generation = this.generation;
-        await this.run(
+        await this.connection.run(
           binding,
           revision,
           'gameplay',
@@ -148,7 +134,7 @@ export class GameAudioController {
       if (desired === 'gameplay') this.manualOverride = false;
     }
     if (desired === 'unknown') {
-      if (changed) this.invalidate();
+      if (changed) this.connection.invalidate();
       return;
     }
     if (
@@ -174,69 +160,16 @@ export class GameAudioController {
         this.invalidate();
         return;
       }
-      if (valid()) await this.run(binding, revision, desired, this.policy, valid);
+      if (valid()) await this.connection.run(binding, revision, desired, this.policy, valid);
     })()
       .catch(() => undefined)
       .finally(() => {
         this.busy = false;
       });
   }
-  private async run(
-    binding: ObsAudioBinding,
-    revision: string,
-    desired: 'halftime' | 'gameplay',
-    policy: AudioPolicy,
-    valid: () => boolean,
-  ) {
-    const connection = this.config.connection;
-    try {
-      await connection.connect();
-      const epoch = connection.epoch;
-      const current = () => valid() && connection.epoch === epoch;
-      if (!current()) return;
-      this.watchedInput = binding.inputUuid;
-      const rpc: ObsRpc = {
-        reportsDispatch: true,
-        call: (type, data, onDispatch) => {
-          if (!current()) throw new Error('audio_cancelled');
-          return connection.call(type, data, {
-            epoch,
-            ...(onDispatch ? { onDispatch } : {}),
-          });
-        },
-      };
-      if (connection.endpoint !== binding.endpoint) {
-        const managed = await this.config.managedResources.bind(
-          rpc,
-          connection.endpoint!,
-          'http://127.0.0.1:3000',
-        );
-        if (managed.identityEndpoint !== binding.endpoint) throw new Error('audio_binding_changed');
-      }
-      const [collection, inputs] = await Promise.all([
-        rpc.call('GetSceneCollectionList'),
-        rpc.call('GetInputList'),
-      ]);
-      if (
-        collection.currentSceneCollectionName !== binding.collection ||
-        !Array.isArray(inputs.inputs) ||
-        !(inputs.inputs as Record<string, unknown>[]).some(
-          (input) => input.inputUuid === binding.inputUuid && input.inputKind === binding.inputKind,
-        ) ||
-        !current()
-      )
-        throw new Error('audio_binding_changed');
-      if (desired === 'halftime')
-        await this.owner.apply(rpc, epoch, binding, revision, policy, current);
-      else await this.owner.restore(rpc, epoch, binding, revision, current);
-    } catch (error) {
-      this.invalidate();
-      throw error;
-    }
-  }
   close() {
     this.closed = true;
     for (const stop of this.unsubscribe) stop();
-    this.invalidate();
+    this.connection.close();
   }
 }

@@ -45,6 +45,23 @@ const stateSchema = z
       .strict()
       .default({ bgm: null, stinger: null }),
     sources: z.object({ bgm: z.string().nullable(), stinger: z.string().nullable() }).strict(),
+    sourceInitialization: z
+      .array(
+        z
+          .object({
+            layer: z.enum(['bgm', 'stinger']),
+            scope: z.string().nullable(),
+            inputUuid: z.string().min(1).nullable(),
+            requestedName: z.string().min(1).optional(),
+            sceneUuid: z.string().min(1),
+            sceneItemId: z.number().int().nullable(),
+            phase: z.enum(['create', 'locate', 'transform', 'enable']),
+            before: z.record(z.string(), z.union([z.number().finite(), z.string()])).nullable(),
+          })
+          .strict(),
+      )
+      .max(128)
+      .default([]),
     bgm: playbackSchema.nullable(),
     stinger: playbackSchema.nullable(),
     pause: z.object({ map: z.string(), id: z.string() }).nullable(),
@@ -61,7 +78,6 @@ const legacyStateSchema = z
     previewMonitorLeases: z.unknown().optional(),
     desktopMonitorOriginal: z.unknown().optional(),
     monitorConfigured: z.unknown().optional(),
-    sourceInitialization: z.unknown().optional(),
   })
   .passthrough()
   .transform((value) => {
@@ -70,11 +86,13 @@ const legacyStateSchema = z
     delete value.previewMonitorLeases;
     delete value.desktopMonitorOriginal;
     delete value.monitorConfigured;
-    delete value.sourceInitialization;
     return value;
   });
 export type MusicState = z.infer<typeof stateSchema>;
-export type MusicSourceState = Pick<MusicState, 'sources' | 'sourceScopes'>;
+export type MusicSourceState = Pick<
+  MusicState,
+  'sources' | 'sourceScopes' | 'sourceInitialization'
+>;
 export interface MusicConfigPersistence {
   read(): Promise<{ config: MusicConfig; revision: string; automaticEnabled: boolean }>;
   readApplied?(): Promise<{ config: MusicConfig; revision: string; automaticEnabled: boolean }>;
@@ -114,6 +132,7 @@ export class MusicStore {
     held: false,
     sourceScopes: { bgm: null, stinger: null },
     sources: { bgm: null, stinger: null },
+    sourceInitialization: [],
     bgm: null,
     stinger: null,
     pause: null,
