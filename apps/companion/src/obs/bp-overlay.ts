@@ -75,14 +75,19 @@ export class BpOverlayOwner {
   constructor(private readonly connection: Pick<ObsConnection, 'epoch' | 'subscribe'>) {
     const invalidate = () => {
       this.operation?.abort();
-      this.visibility = undefined;
+      if (this.visibility) {
+        this.visibility.compactVisible = false;
+        this.visibility.pendingHudVisibility = null;
+      }
       this.disconnected?.();
     };
     this.subscriptions = [
       connection.subscribe('ConnectionClosed', invalidate),
       connection.subscribe('CurrentSceneCollectionChanging', invalidate),
       connection.subscribe('SceneRemoved', ({ sceneUuid }) => {
-        if (this.visibility?.sceneUuid === sceneUuid) invalidate();
+        if (this.visibility?.sceneUuid !== sceneUuid) return;
+        this.visibility = undefined;
+        invalidate();
       }),
       connection.subscribe('SceneItemRemoved', ({ sceneUuid, sceneItemId }) => {
         const state = this.visibility;
@@ -90,10 +95,8 @@ export class BpOverlayOwner {
           state?.sceneUuid === sceneUuid &&
           (state.hud.id === sceneItemId || state.compact?.id === sceneItemId)
         ) {
-          this.operation?.abort();
-          if (state.hud.id === sceneItemId) state.changed = true;
-          state.compactVisible = false;
-          this.disconnected?.();
+          if (state.hud.id === sceneItemId) this.visibility = undefined;
+          invalidate();
         }
       }),
       connection.subscribe('SceneItemEnableStateChanged', (event) => {
@@ -180,6 +183,7 @@ export class BpOverlayOwner {
     try {
       await this.apply(obs, baseUrl, intent);
       if (!current()) throw new Error('OBS 切场请求已失效。');
+      if (intent === 'normal') this.visibility = undefined;
     } finally {
       if (this.operation === operation) this.operation = undefined;
     }
@@ -260,7 +264,6 @@ export class BpOverlayOwner {
         await browser(HUD, hud, hudUrl);
         if (!state.changed) await changeHud(state, true);
       }
-      this.visibility = undefined;
       return;
     }
 

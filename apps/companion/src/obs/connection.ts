@@ -87,7 +87,7 @@ export class ObsConnection {
   private version = 0;
   private collectionGeneration = 0;
   private inputGeneration = 0;
-  private meterEnabled = false;
+  private meterEnabled: boolean | null = false;
   private meterQueue = Promise.resolve();
   private readonly unsubscribe: () => void;
 
@@ -245,18 +245,21 @@ export class ObsConnection {
       if (enabled) await this.connect();
       if (!this.client || !this.connected || this.meterEnabled === enabled) return;
       const epoch = this.epoch;
-      // Apply the new mask on the current socket. Even an unacknowledged enable
-      // must be followed by a disable when the sampling scope ends.
-      this.meterEnabled = enabled;
-      await bounded(
-        this.client.reidentify({
-          eventSubscriptions:
-            OBS_BASE_SUBSCRIPTIONS | (enabled ? EventSubscription.InputVolumeMeters : 0),
-        }),
-        TIMEOUT_MS,
-        'OBS meter subscription timeout',
-      );
+      try {
+        await bounded(
+          this.client.reidentify({
+            eventSubscriptions:
+              OBS_BASE_SUBSCRIPTIONS | (enabled ? EventSubscription.InputVolumeMeters : 0),
+          }),
+          TIMEOUT_MS,
+          'OBS meter subscription timeout',
+        );
+      } catch (error) {
+        if (epoch === this.epoch) this.meterEnabled = null;
+        throw error;
+      }
       if (epoch !== this.epoch) throw new Error('OBS connection superseded');
+      this.meterEnabled = enabled;
     });
     this.meterQueue = task.catch(() => undefined);
     return task;

@@ -41,6 +41,7 @@ async function obsServer(password?: string) {
   const stalled: (() => void)[] = [];
   let connections = 0;
   let stall: string | undefined;
+  let stallReidentify = false;
   let stream = true;
   let record = true;
   app.get('/', { websocket: true }, (socket) => {
@@ -60,7 +61,8 @@ async function obsServer(password?: string) {
           socket.close(4009, 'Authentication Failed');
           return;
         }
-        send(2, { negotiatedRpcVersion: 1 });
+        if (op === 3 && stallReidentify) stallReidentify = false;
+        else send(2, { negotiatedRpcVersion: 1 });
       }
       if (op !== 6) return;
       requests.push({ socket: id, type: d.requestType });
@@ -105,6 +107,9 @@ async function obsServer(password?: string) {
     stalled,
     stall: (type: string) => {
       stall = type;
+    },
+    stallReidentify: () => {
+      stallReidentify = true;
     },
     get connections() {
       return connections;
@@ -190,6 +195,27 @@ it('multiplexes events and reidentifies the same socket for scoped volume meters
     OBS_BASE_SUBSCRIPTIONS | EventSubscription.InputVolumeMeters,
     OBS_BASE_SUBSCRIPTIONS,
   ]);
+});
+
+it('resends Reidentify when the previous attempt to close volume meters timed out', async () => {
+  const server = await obsServer();
+  const { connection } = await configAt(server.port);
+  await connection.setMeterSubscription(true);
+  server.stallReidentify();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const close = expect(connection.setMeterSubscription(false)).rejects.toThrow(
+      'OBS meter subscription timeout',
+    );
+    await vi.waitFor(() => expect(server.masks).toHaveLength(3));
+    await vi.advanceTimersByTimeAsync(4000);
+    await close;
+  } finally {
+    vi.useRealTimers();
+  }
+  await connection.setMeterSubscription(false);
+  expect(server.connections).toBe(1);
+  expect(server.masks.slice(2)).toEqual([OBS_BASE_SUBSCRIPTIONS, OBS_BASE_SUBSCRIPTIONS]);
 });
 
 it.each(['stream', 'record'] as const)(

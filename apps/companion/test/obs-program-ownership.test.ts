@@ -40,6 +40,7 @@ async function rig() {
     scene: 'personal-program',
     output: false,
     failVirtualCamStatus: false,
+    failNextSceneItemRead: false,
     marker: undefined as unknown,
     inputListReads: 0,
     inputs: [] as { inputUuid: string; inputName: string; inputKind: string }[],
@@ -103,6 +104,10 @@ async function rig() {
         return { inputs: state.inputs };
       }
       if (type === 'GetSceneItemList') {
+        if (state.failNextSceneItemRead) {
+          state.failNextSceneItemRead = false;
+          throw new Error('scene items temporarily unavailable');
+        }
         const sceneName = String(data?.sceneName ?? data?.sceneUuid ?? '');
         return { sceneItems: state.sceneItems.get(sceneName) ?? [] };
       }
@@ -562,6 +567,42 @@ it('syncs managed microphone across all scenes on OBS SceneItemEnableStateChange
     }
   });
   expect(f.writes.filter((w) => w === 'SetSceneItemEnabled')).toHaveLength(desired.length - 1);
+});
+
+it('retries recovery after a transient scene item RPC failure and converges microphone state', async () => {
+  const f = await rig();
+  const managed = await f.bind();
+  await managed.prepareManagedCollection!(true, managed);
+  const mic = { uuid: 'mic-uuid-live', kind: 'wasapi_input_capture' };
+  const desired = await seedManagedScenes(f, { 麦克风: mic });
+  f.state.inputs = [{ inputUuid: mic.uuid, inputName: '麦克风', inputKind: mic.kind }];
+  for (const [index, scene] of desired.entries()) {
+    f.state.sceneItems.set(scene.sceneName, [
+      { sceneItemId: 6, sourceUuid: mic.uuid, sourceName: '麦克风', sceneItemEnabled: index === 0 },
+    ]);
+  }
+  const enabled = () =>
+    [...f.state.sceneItems.values()].filter(([mic]) => mic?.sceneItemEnabled).length;
+  const adapter = new ObsAdapter(f.store, 'http://127.0.0.1:3000');
+  cleanups.push(() => adapter.close());
+  await adapter.outputStatus(false);
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    f.state.failNextSceneItemRead = true;
+    adapter.startRecovery();
+    await adapter.settleAutomatic();
+    expect(f.state.failNextSceneItemRead).toBe(false);
+    expect(enabled()).toBe(1);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(enabled()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await adapter.settleAutomatic();
+    expect(enabled()).toBe(desired.length);
+  } finally {
+    adapter.pauseAutomatic();
+    vi.useRealTimers();
+  }
 });
 
 it('returns structured preview reasons, deduplicates preview diagnostics, and wakes browser recovery when output stops', async () => {

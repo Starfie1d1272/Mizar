@@ -11,8 +11,11 @@ const compactName = '禁选紧凑底栏';
 
 function rig(original: boolean, collection = OBS_COLLECTION) {
   const events = new EventEmitter();
+  let epoch = 1;
   const owner = new BpOverlayOwner({
-    epoch: 1,
+    get epoch() {
+      return epoch;
+    },
     subscribe(event, listener) {
       events.on(event, listener);
       return () => {
@@ -120,7 +123,13 @@ function rig(original: boolean, collection = OBS_COLLECTION) {
     compact: () => owner.set(obs, baseUrl, 'compactBp'),
     normal: () => owner.set(obs, baseUrl, 'normal'),
     changeHud: (enabled: boolean) => changeEnabled(items[0]!, enabled),
-    disconnect: () => events.emit('ConnectionClosed'),
+    disconnect: () => {
+      epoch++;
+      events.emit('ConnectionClosed');
+    },
+    reconnect: () => {
+      epoch++;
+    },
   };
 }
 
@@ -143,9 +152,11 @@ it('hides the HUD before enabling the default topmost compact overlay and restor
   expect(await obs.hiddenHud()).toBeNull();
 });
 
-it('preserves a HUD that was already hidden or was manually changed during compact BP', async () => {
+it('preserves a HUD that was already hidden or was manually changed during compact BP across reconnection', async () => {
   const hidden = rig(false);
   await hidden.compact();
+  hidden.disconnect();
+  hidden.reconnect();
   await hidden.normal();
   expect(hidden.writes.filter((write) => write.startsWith('hud:'))).toEqual([]);
 
@@ -154,16 +165,20 @@ it('preserves a HUD that was already hidden or was manually changed during compa
   changed.changeHud(true);
   changed.changeHud(false);
   expect(await changed.hiddenHud()).toBeNull();
+  changed.disconnect();
+  changed.reconnect();
   await changed.normal();
   expect(changed.writes.filter((write) => write.startsWith('hud:'))).toEqual(['hud:false']);
 });
 
-it('discards the restoration snapshot when the connection is interrupted', async () => {
+it('restores the originally visible HUD when compact BP exits after reconnection', async () => {
   const obs = rig(true);
   await obs.compact();
   obs.disconnect();
+  expect(await obs.hiddenHud()).toBeNull();
+  obs.reconnect();
   await obs.normal();
-  expect(obs.writes.slice(-1)).toEqual(['compact:false']);
+  expect(obs.writes.slice(-2)).toEqual(['compact:false', 'hud:true']);
 });
 
 it('leaves a personal collection untouched', async () => {

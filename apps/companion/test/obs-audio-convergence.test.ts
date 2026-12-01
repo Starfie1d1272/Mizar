@@ -13,13 +13,13 @@ const baseUrl = 'http://127.0.0.1:3000';
 const endpoint = 'ws://127.0.0.1:4455';
 const scenes = obsDesiredScenes(baseUrl).map(({ sceneName }) => sceneName);
 
-function audioGraph() {
+function audioGraph(captureKind = 'game_capture') {
   const inputs = [
     ['desktop', '桌面声音', 'wasapi_output_capture'],
     ['game', '游戏声音', 'wasapi_process_output_capture'],
     ['commentary', '其他解说', 'wasapi_process_output_capture'],
     ['mic', '麦克风', 'wasapi_input_capture'],
-    ['capture', '游戏画面', 'game_capture'],
+    ['capture', '游戏画面', captureKind],
   ].map(([inputUuid, inputName, inputKind]) => ({
     inputUuid: inputUuid!,
     inputName: inputName!,
@@ -138,6 +138,17 @@ test('holds the new path on uncertain close and converges from OBS state on retr
     assert.equal(items[2]!.sceneItemEnabled, true);
     assert.equal(items[3]!.sceneItemEnabled, true);
   }
+});
+
+test('rejects a disabled window capture binding before turning off desktop audio', async () => {
+  const rig = audioGraph('window_capture');
+  for (const items of rig.sceneItems.values()) items[4]!.sceneItemEnabled = false;
+  await assert.rejects(
+    reconcileManagedAudio(rig.obs, baseUrl, { commentary: 'capture', microphone: 'mic' }),
+    /audio_selection_changed/,
+  );
+  assert(!rig.calls.some((call) => call.startsWith('set:')));
+  assert([...rig.sceneItems.values()].every(([desktop]) => desktop?.sceneItemEnabled));
 });
 
 test('merges the old commentary preference once and saves only current preference fields', async (t) => {

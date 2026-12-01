@@ -36,6 +36,17 @@ export async function reconcileManagedAudio(
       visual: CAPTURE_AUDIO_KINDS.has(String(input.inputKind)),
     };
   });
+  for (const { uuid, visual } of wanted) {
+    if (
+      visual &&
+      !graph.some(
+        ({ activeManagedRoots, items }) =>
+          activeManagedRoots.size > 0 &&
+          items.some((item) => item.sourceUuid === uuid && item.sceneItemEnabled),
+      )
+    )
+      throw new Error('audio_selection_changed');
+  }
 
   const direct = graph.filter(
     (container) => !container.group && sceneNames.includes(container.name),

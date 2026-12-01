@@ -121,6 +121,7 @@ export class ObsAdapter {
   ];
 
   private recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+  private recoveryDelay = 5000;
   private recoveryClosed = false;
   private recoveryPaused = false;
   private recoveryAllowed: (() => boolean) | undefined;
@@ -492,13 +493,17 @@ export class ObsAdapter {
           retry = !browserReady;
           stage = 'obs_commentary_recovery';
           retry = !(await this.audio.recoverCommentary(writer, endpoint)) || retry;
-          if (!retry) this.recoveryFailures.clear();
+          if (!retry) {
+            this.recoveryDelay = 5000;
+            this.recoveryFailures.clear();
+          }
         },
         { timeoutMs: 12_000, diagnosticStage: 'obs_recovery', observe: 'collection' },
       );
     })
       .catch((error: unknown) => {
         if (valid() && this.outputs.hasConfirmedIdleOutputs()) {
+          retry = true;
           const kind = obsFailureKind(error);
           this.recoveryFailures.record(stage, kind, { kind });
         }
@@ -514,8 +519,9 @@ export class ObsAdapter {
           this.recoveryAllowed?.() &&
           this.outputs.hasConfirmedIdleOutputs()
         ) {
-          this.recoveryTimer = setTimeout(() => this.runRecovery(), 5000);
+          this.recoveryTimer = setTimeout(() => this.runRecovery(), this.recoveryDelay);
           this.recoveryTimer.unref();
+          this.recoveryDelay = Math.min(15_000, this.recoveryDelay * 2);
         }
       });
   }
