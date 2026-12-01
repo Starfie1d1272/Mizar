@@ -9,7 +9,14 @@ import {
   type ResourceStatus,
   type StoreOptions,
 } from './contract.js';
-import { atomicJson, ensureDirectory, readJson, readRangeFile, safePath } from './files.js';
+import {
+  assertRangeFile,
+  atomicJson,
+  ensureDirectory,
+  readJson,
+  readRangeFile,
+  safePath,
+} from './files.js';
 
 interface CurrentPointer {
   version: string;
@@ -160,21 +167,30 @@ export class ResourceStore {
     this.assertPack(ref.id);
     if (
       !this.activeDirectory ||
+      !this.activeManifestDigest ||
+      !ref.digest ||
       this.status.activeVersion !== ref.version ||
-      (ref.digest !== undefined &&
-        this.activeManifestDigest !== ref.digest &&
-        this.status.activeSha256 !== ref.digest)
+      this.activeManifestDigest !== ref.digest
     )
       throw new ResourceStoreError('resource_not_ready');
   }
 
-  async readExact(
+  async assertFile(packId: string, path: string, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    this.assertPack(packId);
+    if (!this.activeDirectory) throw new ResourceStoreError('resource_not_ready');
+    const base = join(this.packRoot, this.activeDirectory);
+    const full = await safePath(base, path);
+    return assertRangeFile(full, path, signal);
+  }
+
+  async assertExactFile(
     ref: { id: string; version: string; digest?: string },
     filePath: string,
     signal?: AbortSignal,
-  ): Promise<Awaited<ReturnType<typeof readRangeFile>>> {
+  ): Promise<void> {
     await this.verifyExact(ref);
-    return this.read(ref.id, filePath, undefined, signal);
+    return this.assertFile(ref.id, filePath, signal);
   }
 
   async read(

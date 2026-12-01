@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { constants, createReadStream, type ReadStream } from 'node:fs';
+import { constants, type ReadStream } from 'node:fs';
 import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative as relativePath, resolve, sep } from 'node:path';
 import { ResourceStoreError } from './contract.js';
@@ -136,12 +136,7 @@ export interface RangeStreamResult {
   totalBytes: number;
 }
 
-export async function readRangeFile(
-  filePath: string,
-  relativePathName: string,
-  rangeHeader?: string,
-  signal?: AbortSignal,
-): Promise<RangeStreamResult> {
+async function openVerifiedFile(filePath: string, relativePathName: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const type = contentType(relativePathName);
   let handle;
@@ -156,6 +151,31 @@ export async function readRangeFile(
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size > limits.fileBytes)
       throw new ResourceStoreError('resource_file_unknown');
+    return { handle, stat, type };
+  } catch (error) {
+    await handle.close().catch(() => {});
+    throw error;
+  }
+}
+
+export async function assertRangeFile(
+  filePath: string,
+  relativePathName: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const { handle } = await openVerifiedFile(filePath, relativePathName, signal);
+  await handle.close();
+}
+
+export async function readRangeFile(
+  filePath: string,
+  relativePathName: string,
+  rangeHeader?: string,
+  signal?: AbortSignal,
+): Promise<RangeStreamResult> {
+  const { handle, stat, type } = await openVerifiedFile(filePath, relativePathName, signal);
+  let stream: ReadStream | undefined;
+  try {
     const totalBytes = stat.size;
     let start = 0;
     let end = totalBytes - 1;
@@ -183,11 +203,25 @@ export async function readRangeFile(
       }
       partial = true;
     }
+    signal?.throwIfAborted();
     const contentLength = totalBytes === 0 ? 0 : end - start + 1;
-    const stream = createReadStream(filePath, {
-      start: 0,
-      ...(totalBytes === 0 ? { end: -1 } : { start, end }),
-    });
+    stream =
+      totalBytes === 0
+        ? handle.createReadStream({ start: 0, autoClose: true })
+        : handle.createReadStream({ start, end, autoClose: true });
+    if (signal) {
+      const onAbort = () => {
+        stream?.destroy();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      stream.once('close', () => {
+        signal.removeEventListener('abort', onAbort);
+      });
+      if (signal.aborted) {
+        onAbort();
+        signal.throwIfAborted();
+      }
+    }
     return {
       stream,
       contentLength,
@@ -197,7 +231,9 @@ export async function readRangeFile(
       end: totalBytes === 0 ? 0 : end,
       totalBytes,
     };
-  } finally {
-    await handle.close();
+  } catch (error) {
+    if (stream) stream.destroy();
+    await handle.close().catch(() => {});
+    throw error;
   }
 }

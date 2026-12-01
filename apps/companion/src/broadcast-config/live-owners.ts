@@ -123,7 +123,7 @@ export function registerBroadcastOwners(
       async (ref) => {
         const resources = options.readResources();
         if (ref.resource.id !== PACK_ID || !resources) throw new Error('dependency_missing');
-        await resources.readExact(ref.resource, ref.fileId);
+        await resources.assertExactFile(ref.resource, ref.fileId);
       },
       musicPacks,
       cameraResolver,

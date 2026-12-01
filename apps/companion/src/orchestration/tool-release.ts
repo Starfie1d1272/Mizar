@@ -223,16 +223,3 @@ export async function extractMulnx(extractor: string, archive: string, destinati
   }
   return { root, files: count, bytes };
 }
-
-export async function upstreamNotice(
-  path: string,
-  tag: string,
-  readMetadata: (url: string) => Promise<unknown>,
-) {
-  const data = (await readMetadata(
-    `https://api.github.com/repos/${MULNX_REPOSITORY}/contents/${path}?ref=${encodeURIComponent(tag)}`,
-  )) as { encoding?: string; content?: string };
-  if (data.encoding !== 'base64' || typeof data.content !== 'string')
-    throw new Error('mulnx_notice_missing');
-  return Buffer.from(data.content, 'base64');
-}

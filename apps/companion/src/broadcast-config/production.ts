@@ -140,7 +140,7 @@ export function createProductionBroadcastDependencies(
 /** Route official resources through their exact-version owner. */
 export function withOfficialBroadcastResources(
   base: BroadcastRuntimeDependencies,
-  currentStore: () => Pick<ResourceStore, 'readExact' | 'verifyExact'> | undefined,
+  currentStore: () => Pick<ResourceStore, 'assertExactFile' | 'verifyExact'> | undefined,
   hudPath?: string,
 ): BroadcastRuntimeDependencies {
   const store = () => {
@@ -159,7 +159,7 @@ export function withOfficialBroadcastResources(
       ...(base.resolve.image ? { image: (value: AssetRef) => base.resolve.image!(value) } : {}),
       asset: async (ref) => {
         if (ref.resource.id !== PACK_ID) return base.resolve.asset(ref);
-        await store().readExact(ref.resource, ref.fileId);
+        await store().assertExactFile(ref.resource, ref.fileId);
       },
     },
     verifyActive: async (active) => {

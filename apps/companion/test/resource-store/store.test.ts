@@ -291,4 +291,68 @@ describe('Resource Store (single-pointer atomic layout)', () => {
     expect(verified.manifest.packVersion).toBe('1.0.0');
     expect(verified.entries.has('fixtures/epl-inferno-video/replay/background.mp4')).toBe(true);
   });
+
+  it('streams 0-byte empty files cleanly and closes handle on abort', async () => {
+    const { store } = await setup();
+    const manifestDigest = hash('manifest-empty');
+    await store.repair(PACK_ID, async ({ directory }) => {
+      await mkdir(join(directory, 'replay'), { recursive: true });
+      await writeFile(join(directory, 'replay/empty.txt'), Buffer.alloc(0));
+      await writeFile(join(directory, 'replay/data.txt'), Buffer.from('0123456789'));
+      return { version: '1.0.0', sha256: hash('zip-empty'), manifestDigest };
+    });
+
+    const emptyRes = await store.read(PACK_ID, 'replay/empty.txt');
+    expect(emptyRes.totalBytes).toBe(0);
+    expect(emptyRes.contentLength).toBe(0);
+    const chunks: Buffer[] = [];
+    for await (const chunk of emptyRes.stream) chunks.push(chunk as Buffer);
+    expect(Buffer.concat(chunks).length).toBe(0);
+
+    await expect(store.read(PACK_ID, 'replay/empty.txt', 'bytes=0-0')).rejects.toThrow(
+      'resource_range_invalid',
+    );
+
+    const ac = new AbortController();
+    const ranged = await store.read(PACK_ID, 'replay/data.txt', undefined, ac.signal);
+    const closed = new Promise<void>((resolve) => ranged.stream.once('close', resolve));
+    ac.abort(new Error('client_disconnected'));
+    await closed;
+    expect(ranged.stream.destroyed).toBe(true);
+  });
+
+  it('requires ref.digest in verifyExact matching only activeManifestDigest and checks files without streams', async () => {
+    const { store } = await setup();
+    const zipSha = hash('zip-sha-only');
+    const manifestDigest = hash('manifest-digest-only');
+    await store.repair(PACK_ID, async ({ directory }) => {
+      await mkdir(join(directory, 'replay'), { recursive: true });
+      await writeFile(join(directory, 'replay/data.json'), '{"ok":true}');
+      return { version: '1.0.0', sha256: zipSha, manifestDigest };
+    });
+
+    await expect(store.verifyExact({ id: PACK_ID, version: '1.0.0' })).rejects.toThrow(
+      'resource_not_ready',
+    );
+    await expect(
+      store.verifyExact({ id: PACK_ID, version: '1.0.0', digest: zipSha }),
+    ).rejects.toThrow('resource_not_ready');
+    await expect(
+      store.verifyExact({ id: PACK_ID, version: '1.0.0', digest: manifestDigest }),
+    ).resolves.toBeUndefined();
+
+    await expect(store.assertFile(PACK_ID, 'replay/data.json')).resolves.toBeUndefined();
+    await expect(
+      store.assertExactFile(
+        { id: PACK_ID, version: '1.0.0', digest: manifestDigest },
+        'replay/data.json',
+      ),
+    ).resolves.toBeUndefined();
+    await expect(
+      store.assertExactFile({ id: PACK_ID, version: '1.0.0', digest: zipSha }, 'replay/data.json'),
+    ).rejects.toThrow('resource_not_ready');
+    await expect(store.assertFile(PACK_ID, 'replay/missing.json')).rejects.toThrow(
+      'resource_file_unknown',
+    );
+  });
 });
