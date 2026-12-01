@@ -578,10 +578,54 @@ export async function repairObsConfiguration(
   const desired = obsDesiredScenes(baseUrl);
   if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
     throw new Error('OBS 场景集合已改变，请在 OBS 中选择「Mizar 制播」后重新检查。');
+  const live = options.switchToWaiting === true;
   const waitingScene = desired[0]!;
   let switchedToWaiting = false;
+  let targetScenes = desired;
+  let needsNormalize = true;
+  let needsCaptureSettings = true;
+  let needsPrune = true;
+  let touchesCurrentProgram = false;
+  const perSceneFindings = new Map<string, ObsFinding[]>();
+  if (live) {
+    const [initialScenes, initialInputs, currentProgramRes, conflictsList, drift] =
+      await Promise.all([
+        obs.call('GetSceneList'),
+        obs.call('GetInputList'),
+        obs.call('GetCurrentProgramScene'),
+        obs.managedResourceConflicts?.() ?? Promise.resolve([]),
+        obs.managedResourcesDrift?.() ?? Promise.resolve(false),
+      ]);
+    const conflicts = new Set(conflictsList);
+    for (const scene of desired) {
+      perSceneFindings.set(
+        scene.id,
+        await checkSceneVisual(obs, scene, initialScenes, initialInputs, conflicts),
+      );
+    }
+    targetScenes = desired.filter((scene) => (perSceneFindings.get(scene.id)?.length ?? 0) > 0);
+    if (targetScenes.length === 0 && !drift) return checkObsConfiguration(obs, baseUrl);
+    const allFindings = targetScenes.flatMap((scene) => perSceneFindings.get(scene.id) ?? []);
+    needsNormalize =
+      drift || allFindings.some((f) => ['source_identity_conflict', 'url_drift'].includes(f.code));
+    needsCaptureSettings = targetScenes.some(
+      (scene) =>
+        scene.composition === 'gameplay_overlay' &&
+        (perSceneFindings.get(scene.id) ?? []).some((f) =>
+          ['capture_drift', 'source_missing'].includes(f.code),
+        ),
+    );
+    needsPrune = drift;
+    const currentProgram = currentProgramRes.currentProgramSceneName;
+    touchesCurrentProgram =
+      targetScenes.some((scene) => scene.sceneName === currentProgram) ||
+      (needsCaptureSettings &&
+        desired.some(
+          (scene) => scene.sceneName === currentProgram && scene.composition === 'gameplay_overlay',
+        ));
+  }
   const trySwitchToWaiting = async () => {
-    if (!options.switchToWaiting || switchedToWaiting) return;
+    if (!live || !touchesCurrentProgram || switchedToWaiting) return;
     const currentProgram = (await obs.call('GetCurrentProgramScene')).currentProgramSceneName;
     if (currentProgram === waitingScene.sceneName) {
       switchedToWaiting = true;
@@ -596,7 +640,9 @@ export async function repairObsConfiguration(
     }
   };
   await trySwitchToWaiting();
-  const blocked = new Set((await obs.normalizeManagedResources?.(obs, protection)) ?? []);
+  const blocked = new Set(
+    needsNormalize ? ((await obs.normalizeManagedResources?.(obs, protection)) ?? []) : [],
+  );
   const scenes = await obs.call('GetSceneList');
   const sceneNames = new Set(names(scenes.scenes, 'sceneName'));
   const inputs = await obs.call('GetInputList');
@@ -612,7 +658,11 @@ export async function repairObsConfiguration(
     )
       blocked.add(scene.browserInput);
   }
-  if (!blocked.has(OBS_CAPTURE_INPUT) && inputKinds.get(OBS_CAPTURE_INPUT) === 'game_capture') {
+  if (
+    needsCaptureSettings &&
+    !blocked.has(OBS_CAPTURE_INPUT) &&
+    inputKinds.get(OBS_CAPTURE_INPUT) === 'game_capture'
+  ) {
     const target = await cs2CaptureWindow(obs);
     await obs.call('SetInputSettings', {
       inputName: OBS_CAPTURE_INPUT,
@@ -625,7 +675,7 @@ export async function repairObsConfiguration(
       overlay: true,
     });
   }
-  for (const scene of desired) {
+  for (const scene of targetScenes) {
     if (blocked.has(scene.sceneName)) continue;
     if (!sceneNames.has(scene.sceneName)) {
       await obs.call('CreateScene', { sceneName: scene.sceneName });
@@ -725,7 +775,7 @@ export async function repairObsConfiguration(
     }
     if (scene.sceneName === waitingScene.sceneName) await trySwitchToWaiting();
   }
-  await obs.pruneManagedResources?.(obs, protection);
+  if (needsPrune) await obs.pruneManagedResources?.(obs, protection);
   return checkObsConfiguration(obs, baseUrl);
 }
 

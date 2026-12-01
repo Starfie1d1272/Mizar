@@ -1292,6 +1292,11 @@ export class ObsAdapter {
         return warning;
       };
       const writePolicy = (obs: ObsRpc) => (liveRepair ? obs : guardedPreparationWrites(obs));
+      const initialProgramScene = liveRepair
+        ? await this.withReadObs(
+            async (obs) => (await obs.call('GetCurrentProgramScene')).currentProgramSceneName,
+          ).catch(() => undefined)
+        : undefined;
       const visualPreparation = await this.withObs(
         async (connection, endpoint) => {
           const obs = preparationObs(connection);
@@ -1378,7 +1383,10 @@ export class ObsAdapter {
         return this.findings;
       }
       const prepared = { ...visualPreparation, audioReady: false };
-      if (prepared.ready && !visualPreparation.audioWarning) {
+      const shouldRepairAudio = liveRepair
+        ? (await this.withReadObs((obs, endpoint) => this.audioFindings(obs, endpoint))).length > 0
+        : true;
+      if (prepared.ready && !visualPreparation.audioWarning && shouldRepairAudio) {
         try {
           await this.withObs(
             async (connection) => {
@@ -1397,24 +1405,34 @@ export class ObsAdapter {
       }
       if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
       this.findings = prepared.findings;
-      await this.audio.prepareProgramAudio({
-        prepared,
-        current,
-        checkOutput,
-        preparationObs: (connection) => writePolicy(preparationObs(connection)),
-        audioFailure,
-        prepareMusic,
-      });
-      this.findings = prepared.findings;
-      if (prepared.ready)
-        await this.withObs((obs) =>
-          alignPreparationScene(
-            writePolicy(preparationObs(obs)),
-            activeScene,
-            this.browserBaseUrl,
-            current,
-          ),
-        );
+      if (shouldRepairAudio) {
+        await this.audio.prepareProgramAudio({
+          prepared,
+          current,
+          checkOutput,
+          preparationObs: (connection) => writePolicy(preparationObs(connection)),
+          audioFailure,
+          prepareMusic,
+        });
+        this.findings = prepared.findings;
+      }
+      if (prepared.ready) {
+        const currentProgramAfter = liveRepair
+          ? await this.withReadObs(
+              async (obs) => (await obs.call('GetCurrentProgramScene')).currentProgramSceneName,
+            ).catch(() => undefined)
+          : undefined;
+        if (!liveRepair || (initialProgramScene && currentProgramAfter !== initialProgramScene)) {
+          await this.withObs((obs) =>
+            alignPreparationScene(
+              writePolicy(preparationObs(obs)),
+              activeScene,
+              this.browserBaseUrl,
+              current,
+            ),
+          );
+        }
+      }
       // Observe audio on its own deadline before the final visual snapshot.
       // A late/failed audio read is a warning, never a visual entry veto. Shared
       // identity, enabled state and layout still belong to the final check below.

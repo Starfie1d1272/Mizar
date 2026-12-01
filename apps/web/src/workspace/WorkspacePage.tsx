@@ -40,11 +40,7 @@ import {
   type WorkspaceIssue,
 } from './model';
 import { workspaceLiveRosterAlert, type LiveRosterConnection } from './live-roster-model';
-import {
-  ObsAdoptionRequiredError,
-  useObsStatus,
-  type CollectionAdoptionPreview,
-} from './obs-client';
+import { useObsStatus } from './obs-client';
 import { repairObs, useObsPreparation, type ObsPreparationOutcome } from './obs-preparation';
 import {
   useLocalRead,
@@ -493,15 +489,9 @@ function WorkspaceDockContent() {
   const entryNotice = preparation?.message ?? '';
   const obsPreparation = useObsPreparation();
   const preparingObs = preparation?.running || obsPreparation.phase === 'running';
-  const audioMissing = obs?.readiness?.warnings?.[0]?.code === 'audio_missing';
   const [dockDetail, setDockDetail] = useState<'notices' | 'display' | 'tools' | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [finishOpen, setFinishOpen] = useState(false);
-  const [liveRepairConfirmOpen, setLiveRepairConfirmOpen] = useState(false);
-  const [adoptionPrompt, setAdoptionPrompt] = useState<{
-    message: string;
-    adoption: CollectionAdoptionPreview;
-  } | null>(null);
   const [busy, setBusy] = useState(false);
   const layoutRequest = useRef(0);
   const [overlayRecovering, setOverlayRecovering] = useState(false);
@@ -564,42 +554,43 @@ function WorkspaceDockContent() {
   const micMuted = micChannel?.control === 'available' && micChannel.muted === true;
   const mode = sceneState?.director?.mode;
   const connected = obs?.connection === 'connected';
-  const obsOutputActive = Boolean(obs?.streaming || obs?.recording);
   const obsNeedsRepair = Boolean(connected && (obs.readiness?.blockingFindings?.length ?? 0) > 0);
   const obsRepairReason =
-    visibleError ||
     obs?.readiness?.blockingFindings?.[0]?.message ||
-    'OBS 场景尚未就绪 · 需要准备 Mizar 专用场景，不影响个人场景集合';
-  async function runObsRepair(adopt?: 'register') {
+    (obsPreparation.phase === 'failed' ? obsPreparation.message : '') ||
+    visibleError ||
+    'OBS 场景尚未就绪';
+  async function retryObsPreparation() {
     await action(async () => {
-      try {
-        const result: ObsPreparationOutcome = await repairObs(adopt ? { adopt } : undefined);
-        setAdoptionPrompt(null);
-        const blocking = result.blockingFindings ?? [];
-        const warnings = result.warnings ?? [];
-        if (blocking.length > 0) {
-          setErrorMessage(blocking.map((item) => item.message).join('；'));
-          return;
-        }
-        if (warnings.length > 0) {
-          setMessage(`场景已修复，音频仍有提醒：${warnings[0]!.message}`);
-          return;
-        }
-        const freshObs = result.obs ?? obs;
-        if (freshObs && freshObs.sceneAligned === false && freshObs.expectedScene) {
-          setMessage(
-            `OBS 场景结构已就绪；当前处于「${freshObs.currentScene ?? '其他场景'}」，可点击场景按钮切至「${freshObs.expectedScene}」。`,
-          );
-          return;
-        }
-        setMessage('OBS 场景已就绪，可以开始制作');
-      } catch (error) {
-        if (error instanceof ObsAdoptionRequiredError) {
-          setAdoptionPrompt({ message: error.message, adoption: error.adoption });
-          return;
-        }
-        throw error;
+      if (
+        preparation &&
+        !preparation.running &&
+        !preparation.cancelled &&
+        !preparation.entered &&
+        isDesktopHost()
+      ) {
+        await retryPendingPreparation();
+        return;
       }
+      const result: ObsPreparationOutcome = await repairObs();
+      const blocking = result.blockingFindings ?? [];
+      const warnings = result.warnings ?? [];
+      if (blocking.length > 0) {
+        setErrorMessage(blocking.map((item) => item.message).join('；'));
+        return;
+      }
+      if (warnings.length > 0) {
+        setMessage(`场景已修复，音频仍有提醒：${warnings[0]!.message}`);
+        return;
+      }
+      const freshObs = result.obs ?? obs;
+      if (freshObs && freshObs.sceneAligned === false && freshObs.expectedScene) {
+        setMessage(
+          `OBS 场景结构已就绪；当前处于「${freshObs.currentScene ?? '其他场景'}」，可点击场景按钮切至「${freshObs.expectedScene}」。`,
+        );
+        return;
+      }
+      setMessage('OBS 场景已就绪，可以开始制作');
     });
   }
   return (
@@ -757,11 +748,6 @@ function WorkspaceDockContent() {
                 : (obs.readiness?.warnings?.[0]?.message ?? null)
               : null
           }
-          audioRepair={
-            audioMissing && obs?.captureDiagnostic?.state !== 'needs_attention'
-              ? { run: () => void runObsRepair(), busy }
-              : null
-          }
         />
         <RivalHubLiveSourcePanel compact />
         {entryNotice ? (
@@ -886,45 +872,25 @@ function WorkspaceDockContent() {
         ) : null}
       </Dialog>
       <footer className="workspace-message" role="status">
-        {micMuted ? (
-          <button
-            type="button"
-            className="workspace-mic-muted"
-            disabled={mixer.busy}
-            aria-label="麦克风已静音，点击解除静音"
-            onClick={() => void mixer.update('microphone', { muted: false })}
-          >
-            麦克风已静音
-          </button>
-        ) : null}
-        {obsNeedsRepair ? (
+        {micMuted ? <span className="workspace-mic-muted">麦克风已静音</span> : null}
+        {preparingObs ? (
           <div className="workspace-obs-repair">
-            <span title={obsRepairReason}>
-              {obsRepairReason}
-              {obsOutputActive ? '（支持播中修复，不会停止推流/录像）' : ''}
-            </span>
-            <Button
-              variant="primary"
-              disabled={busy || preparingObs}
-              loading={preparingObs}
-              title={
-                obsOutputActive ? '当前正在直播或录像，点击确认后可在线修复场景集合' : undefined
-              }
-              onClick={() => {
-                if (obsOutputActive) setLiveRepairConfirmOpen(true);
-                else void runObsRepair();
-              }}
-            >
-              {preparingObs ? '正在修复…' : '一键修复'}
+            <span>{obsPreparation.message || '正在修复 OBS…'}</span>
+          </div>
+        ) : obsNeedsRepair || obsPreparation.phase === 'failed' ? (
+          <div className="workspace-obs-repair">
+            <span title={obsRepairReason}>{obsRepairReason}</span>
+            <Button variant="primary" disabled={busy} onClick={() => void retryObsPreparation()}>
+              重试
             </Button>
           </div>
         ) : null}
-        {!visibleError && !obsNeedsRepair ? (
+        {!visibleError && !preparingObs && !obsNeedsRepair && obsPreparation.phase !== 'failed' ? (
           <span title={sceneState?.director?.reason ?? undefined}>
             {sceneState?.director?.reason || '点击场景切换播出 · 切换后保持手动'}
           </span>
         ) : null}
-        {visibleError && !obsNeedsRepair ? (
+        {visibleError && !preparingObs && !obsNeedsRepair && obsPreparation.phase !== 'failed' ? (
           <button
             className="workspace-error"
             onClick={() => {
@@ -957,66 +923,7 @@ function WorkspaceDockContent() {
           </Button>
         </div>
       </footer>
-      <Dialog
-        open={liveRepairConfirmOpen}
-        title="确认播中修复 OBS 场景？"
-        onClose={() => {
-          if (!busy) setLiveRepairConfirmOpen(false);
-        }}
-        actions={
-          <>
-            <Button disabled={busy} onClick={() => setLiveRepairConfirmOpen(false)}>
-              取消
-            </Button>
-            <Button
-              variant="primary"
-              disabled={busy || preparingObs}
-              onClick={() => {
-                setLiveRepairConfirmOpen(false);
-                void runObsRepair();
-              }}
-            >
-              确认播中修复
-            </Button>
-          </>
-        }
-      >
-        <p>
-          当前正在直播或录像。Mizar 不会自动停止推流或录像；若已在「Mizar
-          制播」集合中，将优先在线修复场景与音频绑定（有可用等待画面时会先切至等待画面，修复完成后切回），期间可能短暂影响画面或声音。切换场景集合或修改画布/帧率仍需停止输出后完成。
-        </p>
-      </Dialog>
-      <Dialog
-        open={adoptionPrompt !== null}
-        title="「Mizar 制播」场景集合归属未确认"
-        onClose={() => {
-          if (!busy) setAdoptionPrompt(null);
-        }}
-        actions={
-          <>
-            <Button disabled={busy} onClick={() => setAdoptionPrompt(null)}>
-              {adoptionPrompt?.adoption.canRegisterOnly ? '取消' : '关闭'}
-            </Button>
-            {adoptionPrompt?.adoption.canRegisterOnly ? (
-              <Button
-                variant="primary"
-                disabled={busy || preparingObs}
-                onClick={() => void runObsRepair('register')}
-              >
-                核验并恢复登记
-              </Button>
-            ) : null}
-          </>
-        }
-      >
-        <p>{adoptionPrompt?.message}</p>
-        {adoptionPrompt?.adoption.missingRoles.length ? (
-          <p>缺少制播项目：{adoptionPrompt.adoption.missingRoles.join('、')}</p>
-        ) : null}
-        {adoptionPrompt?.adoption.conflicts.length ? (
-          <p>存在类型冲突的同名项目：{adoptionPrompt.adoption.conflicts.join('、')}</p>
-        ) : null}
-      </Dialog>
+
       <Dialog
         open={finishOpen}
         title="结束本次制作？"

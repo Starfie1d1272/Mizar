@@ -365,23 +365,16 @@ export class ManagedObsResources {
             conflicts,
           };
         };
-        if (!verified && !adopt) {
-          const preview = buildAdoptionPreview();
-          throw new ObsOwnershipError(
-            preview.canRegisterOnly
-              ? '检测到「Mizar 制播」场景配置完整但缺少本地登记，可核验并恢复登记（不删除其他场景）。'
-              : 'OBS 中已存在同名「Mizar 制播」场景集合且无法核验归属，Mizar 不会自动清理个人集合。请在 OBS 中重命名或删除该集合后重试。',
-            preview,
-          );
-        }
-        if (!verified && adopt === 'register') {
+        let registerOnly = false;
+        if (!verified) {
           const preview = buildAdoptionPreview();
           if (!preview.canRegisterOnly) {
             throw new ObsOwnershipError(
-              '当前「Mizar 制播」缺少部分制播场景或存在同名冲突，无法恢复登记；请在 OBS 中核对或重命名该集合。',
+              'OBS 中已存在同名「Mizar 制播」场景集合且无法核验归属，Mizar 不会自动清理个人集合。请在 OBS 中重命名或删除该集合后重试。',
               preview,
             );
           }
+          registerOnly = true;
         }
         const nextRoles: Registry['roles'] = {};
         if (verified && previous) {
@@ -432,7 +425,7 @@ export class ManagedObsResources {
         );
         registry = updated;
         confirm(updated, generation);
-        return { registerOnly: !verified && adopt === 'register' };
+        return { registerOnly: registerOnly || (!verified && adopt === 'register') };
       } catch (cause) {
         proof = undefined;
         if (switched || savedReturn) {
@@ -665,29 +658,7 @@ export class ManagedObsResources {
         const wanted = desired.find(
           (value) => registry!.roles[value.sceneName]?.uuid === scene.sceneUuid,
         );
-        if (!wanted) {
-          if (visualsOnly) continue;
-          const items = rows(
-            (await raw.call('GetSceneItemList', { sceneUuid: scene.sceneUuid })).sceneItems,
-          );
-          if (
-            protectedSources.has(String(scene.sceneUuid)) ||
-            items.some((item) => retainsProtectedInput(item, protectedSources))
-          )
-            continue;
-          if (
-            (await raw.call('GetCurrentProgramScene')).currentProgramSceneUuid === scene.sceneUuid
-          ) {
-            // OBS would choose its own replacement and report an unexpected program change.
-            const waiting = registry!.roles[desired[0]!.sceneName]?.uuid;
-            if (!waiting || !scenes.some((item) => item.sceneUuid === waiting)) throw unconfirmed();
-            await writer.call('SetCurrentProgramScene', { sceneUuid: waiting });
-            if ((await raw.call('GetCurrentProgramScene')).currentProgramSceneUuid !== waiting)
-              throw unconfirmed();
-          }
-          await writer.call('RemoveScene', { sceneUuid: scene.sceneUuid });
-          continue;
-        }
+        if (!wanted) continue;
         const seen = new Set<unknown>();
         for (const item of rows(
           (await raw.call('GetSceneItemList', { sceneUuid: scene.sceneUuid })).sceneItems,
@@ -718,7 +689,8 @@ export class ManagedObsResources {
             continue;
           if (
             seen.has(item.sourceUuid) ||
-            !allowedItem(wanted.id, String(item.sourceName)) ||
+            (specs.has(String(item.sourceName)) &&
+              !allowedItem(wanted.id, String(item.sourceName))) ||
             globals.some((input) => input.inputUuid === item.sourceUuid)
           )
             await writer.call('RemoveSceneItem', {
@@ -735,20 +707,6 @@ export class ManagedObsResources {
               });
           }
         }
-      }
-      // Removing a final scene reference may already destroy its input.
-      for (const input of visualsOnly ? [] : (await inventory()).inputs) {
-        if (
-          globals.some((global) => global.inputUuid === input.inputUuid) ||
-          protectedSources.has(String(input.inputUuid))
-        )
-          continue;
-        if (
-          ![...specs].some(
-            ([name, kind]) => kind !== 'scene' && registry!.roles[name]?.uuid === input.inputUuid,
-          )
-        )
-          await writer.call('RemoveInput', { inputUuid: input.inputUuid });
       }
     };
     const scoped = (

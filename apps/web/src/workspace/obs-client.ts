@@ -10,23 +10,6 @@ import type {
 } from '@mizar/protocol/obs';
 import { desktopInvoke } from './client';
 
-export interface CollectionAdoptionPreview {
-  readonly collectionName: string;
-  readonly canRegisterOnly: boolean;
-  readonly missingRoles: readonly string[];
-  readonly conflicts: readonly string[];
-}
-
-export class ObsAdoptionRequiredError extends Error {
-  constructor(
-    message: string,
-    readonly adoption: CollectionAdoptionPreview,
-  ) {
-    super(message);
-    this.name = 'ObsAdoptionRequiredError';
-  }
-}
-
 export interface ObsPreparationResponse {
   readonly ok?: boolean;
   readonly findings?: ObsStatus['findings'];
@@ -187,17 +170,9 @@ async function performObsCommand(
         error?: string;
         message?: string;
         executablePath?: string;
-        adoption?: CollectionAdoptionPreview;
       })
     | null;
-  if (!response.ok) {
-    if (value?.error === 'collection_ownership_unconfirmed' && value.adoption)
-      throw new ObsAdoptionRequiredError(
-        value.message ?? 'OBS 中已存在同名「Mizar 制播」场景集合，请先确认接管范围。',
-        value.adoption,
-      );
-    throw new Error(value?.message ?? 'OBS 操作未完成，请检查连接与配置。');
-  }
+  if (!response.ok) throw new Error(value?.message ?? 'OBS 操作未完成，请检查连接与配置。');
   if (value?.findings) window.dispatchEvent(new CustomEvent('mizar:obs-refresh'));
   if (value?.captureDiagnostic)
     window.dispatchEvent(

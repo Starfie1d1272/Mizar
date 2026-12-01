@@ -160,7 +160,7 @@ describe('Workbench mixer, mic alerts, and in-place OBS repair', () => {
         onError={() => {}}
         connected
         startWarning={null}
-        audioRepair={null}
+
         microphone={{ control: 'available', name: '麦克风', volume: 0.8, muted: true }}
         onUnmuteMicrophone={onUnmute}
       />,
@@ -190,10 +190,11 @@ describe('Workbench mixer, mic alerts, and in-place OBS repair', () => {
     expect(onUnmute).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls.some(([u]) => u === '/operator/obs/output')).toBe(true);
 
-    // Unavailable mic shows '仍然开始直播'
+    // Unavailable mic shows non-blocking status line and does not block streaming
     await act(async () => {
       root?.unmount();
     });
+    fetchMock.mockClear();
     root = createRoot(container!);
     act(() => {
       root?.render(
@@ -201,7 +202,6 @@ describe('Workbench mixer, mic alerts, and in-place OBS repair', () => {
           onError={() => {}}
           connected
           startWarning={null}
-          audioRepair={null}
           microphone={{ control: 'unbound', name: '麦克风', volume: null, muted: null }}
         />,
       );
@@ -210,12 +210,14 @@ describe('Workbench mixer, mic alerts, and in-place OBS repair', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
+    expect(el.textContent).toContain('当前麦克风状态未确认');
     const streamBtn2 = el.querySelector('button[aria-label="开始直播"]') as HTMLButtonElement;
     await act(async () => {
       streamBtn2.click();
+      await Promise.resolve();
     });
-    expect(el.textContent).toContain('麦克风当前不可用');
-    expect(el.textContent).toContain('仍然开始直播');
+    expect(el.textContent).not.toContain('麦克风当前不可用');
+    expect(fetchMock.mock.calls.some(([u]) => u === '/operator/obs/output')).toBe(true);
   });
 
   it('renders 现场控制 with single mixer poll, clickable mic mute alert, and in-place OBS repair', async () => {
@@ -295,15 +297,10 @@ describe('Workbench mixer, mic alerts, and in-place OBS repair', () => {
     expect(el.textContent).toContain('麦克风已静音');
     expect(el.textContent).toContain('赛前等待 场景缺失。');
 
-    const micBtn = el.querySelector('.workspace-mic-muted') as HTMLButtonElement;
-    await act(async () => {
-      micBtn.click();
-      await Promise.resolve();
-    });
-    expect(mixerCalls[0]).toMatchObject({ channel: 'microphone', muted: false });
+    expect(el.querySelector('.workspace-mic-muted')?.tagName).toBe('SPAN');
 
     const repairBtn = [...el.querySelectorAll('.workspace-obs-repair button')].find(
-      (b) => b.textContent === '一键修复',
+      (b) => b.textContent === '重试',
     ) as HTMLButtonElement;
     expect(repairBtn.disabled).toBe(false);
     await act(async () => {
@@ -353,7 +350,7 @@ describe('Workbench mixer, mic alerts, and in-place OBS repair', () => {
         onError={() => {}}
         connected
         startWarning={null}
-        audioRepair={null}
+
         microphone={{ control: 'available', name: '麦克风', volume: 0.8, muted: true }}
         onUnmuteMicrophone={onUnmute}
       />,
@@ -467,21 +464,12 @@ describe('Workbench mixer, mic alerts, and in-place OBS repair', () => {
     });
 
     const repairBtn = [...el.querySelectorAll('.workspace-obs-repair button')].find(
-      (b) => b.textContent === '一键修复',
+      (b) => b.textContent === '重试',
     ) as HTMLButtonElement;
     expect(repairBtn.disabled).toBe(false);
 
     await act(async () => {
       repairBtn.click();
-    });
-    expect(el.textContent).toContain('确认播中修复 OBS 场景？');
-    expect(ensureCalls).toHaveLength(0);
-
-    const confirmBtn = [...el.querySelectorAll('button')].find(
-      (b) => b.textContent === '确认播中修复',
-    ) as HTMLButtonElement;
-    await act(async () => {
-      confirmBtn.click();
       await new Promise((r) => setTimeout(r, 20));
     });
 

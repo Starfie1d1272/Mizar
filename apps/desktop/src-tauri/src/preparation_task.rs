@@ -407,11 +407,13 @@ async fn restore_video(
 // write authority or permission to accept unverified preparation.
 const OBS_ENSURE_REQUEST_SECONDS: u64 = 240;
 fn controlled_request_timeout(path: &str) -> Duration {
-    Duration::from_secs(if path == "/operator/obs/ensure" {
-        OBS_ENSURE_REQUEST_SECONDS
-    } else {
-        40
-    })
+    Duration::from_secs(
+        if path == "/operator/obs/ensure" || path == "/operator/obs/repair" {
+            OBS_ENSURE_REQUEST_SECONDS
+        } else {
+            40
+        },
+    )
 }
 
 async fn controlled_post(
@@ -553,9 +555,21 @@ async fn prepare_obs(
                 )
         });
         if observing {
-            // An existing output is observed, never reinitialized or switched by preparation.
             let checked = http(&app, "POST", "/operator/obs/check", json!({})).await?;
-            if let Some(finding) = checked["blockingFindings"]
+            let has_blocking = checked["blockingFindings"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty());
+            if !has_blocking {
+                return check(&app, &id);
+            }
+            let repaired = controlled_post(
+                &app,
+                &id,
+                "/operator/obs/repair",
+                json!({"expectedRevision": revision}),
+            )
+            .await?;
+            if let Some(finding) = repaired["blockingFindings"]
                 .as_array()
                 .and_then(|items| items.first())
             {
@@ -564,6 +578,7 @@ async fn prepare_obs(
                     .unwrap_or("OBS 当前配置尚未确认，请在 OBS 核对。")
                     .to_string());
             }
+            update(&id, |t| t.obs_owned = true);
             return check(&app, &id);
         }
         http(

@@ -849,7 +849,7 @@ it.each([
   },
 );
 
-it('supports register-only recovery without pruning extra scenes, and refuses unverified takeover', async () => {
+it('automatically recovers registration when Mizar scenes are intact and preserves extra scenes on subsequent prune', async () => {
   const f = await rig();
   const desired = obsDesiredScenes('http://127.0.0.1:17777');
   f.scenes.set(OBS_COLLECTION, [...desired.map((s) => s.sceneName), '个人保留场景']);
@@ -865,13 +865,12 @@ it('supports register-only recovery without pruning extra scenes, and refuses un
   ];
 
   const managed = await f.bind();
-  await expect(managed.prepareManagedCollection!(true, managed)).rejects.toMatchObject({
-    code: 'collection_ownership_unconfirmed',
-    preview: { canRegisterOnly: true },
-  });
-
-  const regResult = await managed.prepareManagedCollection!(true, managed, { adopt: 'register' });
+  const regResult = await managed.prepareManagedCollection!(true, managed);
   expect(regResult).toEqual({ registerOnly: true });
+  expect(f.scenes.get(OBS_COLLECTION)).toContain('个人保留场景');
+
+  await managed.prepareManagedCollection!(true, managed);
+  await managed.reconcileManagedAudioResources!(managed);
   expect(f.scenes.get(OBS_COLLECTION)).toContain('个人保留场景');
 });
 
