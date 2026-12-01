@@ -53,14 +53,14 @@
 }
 .audio-mixer--compact .audio-mixer__channels {
   grid-template-columns: minmax(0, 1fr);
-  gap: calc(var(--mizar-layout-compact) / 2);
+  gap: 2px;
 }
 .audio-mixer--compact .audio-mixer__channel {
-  gap: 2px;
+  gap: 1px;
 }
 .audio-mixer--compact .audio-mixer__title {
   font-size: var(--mizar-type-size-small);
-  line-height: 1.2;
+  line-height: 1.1;
 }
 .audio-mixer--compact .audio-mixer__title strong[data-muted='true'] {
   color: var(--mizar-status-danger);
@@ -102,6 +102,6 @@
   cursor: not-allowed;
 }
 .audio-mixer--compact .audio-mixer__control input {
-  height: 14px;
+  height: 11px;
   margin: 0;
 }

@@ -417,6 +417,9 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: calc(var(--mizar-layout-compact) / 2);
 }
+.workspace-spectator__actions .mizar-button {
+  min-height: calc(var(--mizar-layout-target) - var(--mizar-layout-compact) / 2);
+}
 .workspace-dock > .workspace-production {
   justify-content: space-between;
 }
