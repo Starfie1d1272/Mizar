@@ -1,5 +1,4 @@
 import { configuredStreamTracks } from './audio-stream-tracks.js';
-import { ObsActionError } from './action-error.js';
 import { OBS_COLLECTION, obsDesiredScenes } from './desired-state.js';
 import type { ObsFinding, ObsRpc } from './reconcile.js';
 
@@ -32,11 +31,6 @@ export const AUDIO_KINDS = new Set([
   'wasapi_process_output_capture',
 ]);
 const VIDEO_AUDIO_KINDS = new Set(['game_capture', 'window_capture']);
-const MANAGED = [
-  { name: '桌面声音', kind: 'wasapi_output_capture' },
-  { name: '麦克风', kind: 'wasapi_input_capture' },
-] as const;
-
 export async function readDesiredSceneItems(
   obs: ObsRpc,
   baseUrl: string,
@@ -197,114 +191,6 @@ export async function checkObsAudio(
       });
   }
   return findings;
-}
-
-/** Ensure the two default sources inside the dedicated, already normalized collection.
- * Existing source settings, filters and mixer choices are preserved.
- */
-export async function ensureManagedAudioSources(
-  obs: ObsRpc,
-  baseUrl: string,
-  initializeSources = false,
-): Promise<{ desktop: string; microphone: string }> {
-  if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
-    throw new ObsActionError('collection_inactive');
-  const inputs = (await obs.call('GetInputList')).inputs as (ObsInputRow & { inputUuid: string })[];
-  const firstScene = obsDesiredScenes(baseUrl)[0]!.sceneName;
-  const ids: Record<string, string> = {};
-  let createdAny = false;
-  for (const managed of MANAGED) {
-    const existing = inputs.find((input) => input.inputName === managed.name);
-    if (
-      existing &&
-      (managed.name === '桌面声音'
-        ? existing.inputKind !== managed.kind
-        : !AUDIO_KINDS.has(existing.inputKind))
-    )
-      throw new ObsActionError('audio_name_conflict');
-    let uuid = existing?.inputUuid;
-    if (!uuid) {
-      const created = await obs.call('CreateInput', {
-        sceneName: firstScene,
-        inputName: managed.name,
-        inputKind: managed.kind,
-        inputSettings: { device_id: 'default' },
-        sceneItemEnabled: false,
-      });
-      if (typeof created.inputUuid !== 'string') throw new Error('audio_source_creation_unknown');
-      uuid = created.inputUuid;
-      await obs.call('SetInputAudioMonitorType', {
-        inputUuid: uuid,
-        monitorType: 'OBS_MONITORING_TYPE_NONE',
-      });
-      createdAny = true;
-    }
-    ids[managed.name] = uuid;
-  }
-  const perScene = await readDesiredSceneItems(obs, baseUrl);
-  const micUuid = ids['麦克风']!;
-  const desktopUuid = ids['桌面声音']!;
-  const microphoneEnabled =
-    initializeSources ||
-    (await resolveActiveMicrophoneEnabled(
-      obs,
-      micUuid,
-      perScene.map(({ scene, items }) => ({ sceneName: scene.sceneName, items })),
-    ));
-  for (const { scene, items } of perScene) {
-    for (const managed of MANAGED) {
-      const uuid = ids[managed.name]!;
-      const desiredEnabled = managed.name === '麦克风' ? microphoneEnabled : initializeSources;
-      const existing = items.filter((item) => item.sourceUuid === uuid);
-      if (existing.length === 0) {
-        await obs.call('CreateSceneItem', {
-          sceneName: scene.sceneName,
-          sourceName: managed.name,
-          sceneItemEnabled: desiredEnabled,
-        });
-      } else if (managed.name === '麦克风' || initializeSources) {
-        for (const item of existing) {
-          if (
-            item.sceneItemEnabled !== desiredEnabled &&
-            (managed.name === '麦克风' || !item.sceneItemEnabled)
-          ) {
-            await obs.call('SetSceneItemEnabled', {
-              sceneName: scene.sceneName,
-              sceneItemId: item.sceneItemId,
-              sceneItemEnabled: desiredEnabled,
-            });
-          }
-        }
-      }
-      if (
-        managed.name === '麦克风' &&
-        (createdAny ||
-          existing.length !== 1 ||
-          existing.some((item) => item.sceneItemEnabled !== microphoneEnabled))
-      ) {
-        const confirmed = (await obs.call('GetSceneItemList', { sceneName: scene.sceneName }))
-          .sceneItems as SceneItemRow[];
-        const refs = confirmed.filter((item) => item.sourceUuid === micUuid);
-        if (refs.length !== 1 || refs[0]!.sceneItemEnabled !== microphoneEnabled)
-          throw new Error('audio_microphone_enable_unconfirmed');
-      }
-    }
-  }
-  return { desktop: desktopUuid, microphone: micUuid };
-}
-
-/** Configure the default desktop/microphone paths in the dedicated collection. */
-export async function setupObsAudio(obs: ObsRpc, baseUrl: string): Promise<void> {
-  const [stream, record, collection] = await Promise.all([
-    obs.call('GetStreamStatus'),
-    obs.call('GetRecordStatus'),
-    obs.call('GetSceneCollectionList'),
-  ]);
-  if (stream.outputActive !== false || record.outputActive !== false)
-    throw new ObsActionError('output_active_audio');
-  if (collection.currentSceneCollectionName !== OBS_COLLECTION)
-    throw new ObsActionError('collection_inactive');
-  await ensureManagedAudioSources(obs, baseUrl, true);
 }
 
 async function resolveActiveMicrophoneEnabled(

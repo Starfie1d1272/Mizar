@@ -270,7 +270,6 @@ it('rechecks after an OBS upgrade, prepares video on the supported major, and pe
     'http://127.0.0.1:3000',
     undefined,
     undefined,
-    undefined,
     new ObsVideoTransaction(f.path + '.video.json'),
   );
   cleanups.push(() => adapter.close());
@@ -439,7 +438,6 @@ it('production finish restores the original program and retries the website hand
       setResourceActivationPending: () => {},
     } as unknown as ProductionDependencies['scenes'],
     obs: adapter,
-    music: () => undefined,
     camera: () => undefined,
     demo: () => undefined,
     observer: { endProduction: () => {} } as ProductionDependencies['observer'],
@@ -609,7 +607,7 @@ it('returns structured preview reasons, deduplicates preview diagnostics, and wa
   );
   cleanups.push(() => adapter.close());
   // Browser recovery stays silent while output status is unknown, and never calls PressInputPropertiesButton.
-  adapter.startBrowserRecovery(() => true);
+  adapter.startRecovery(() => true);
   await new Promise((r) => setTimeout(r, 30));
   expect(f.state.calls).not.toContain('PressInputPropertiesButton');
   expect(diagnostics.filter((d) => d === 'obs_browser_recovery')).toEqual([]);
@@ -617,7 +615,7 @@ it('returns structured preview reasons, deduplicates preview diagnostics, and wa
 
   // Browser recovery stays silent while streaming and wakes when stream stops.
   f.state.calls.length = 0;
-  adapter.startBrowserRecovery(() => true);
+  adapter.startRecovery(() => true);
   await new Promise((r) => setTimeout(r, 50));
   expect(f.state.calls).not.toContain('PressInputPropertiesButton');
   expect(diagnostics.filter((d) => d === 'obs_browser_recovery')).toEqual([]);
@@ -645,11 +643,11 @@ it('returns structured preview reasons, deduplicates preview diagnostics, and wa
 
   // Unknown extra output stays silent, then wakes browser recovery via refresh() readback with zero OBS events.
   f.state.failVirtualCamStatus = true;
-  const readbackAdapter = new ObsAdapter(f.store, 'http://127.0.0.1:3000');
+  const readbackAdapter = new ObsAdapter(new ObsConfigStore(f.path), 'http://127.0.0.1:3000');
   cleanups.push(() => readbackAdapter.close());
   await readbackAdapter.outputStatus(false);
   f.state.calls.length = 0;
-  readbackAdapter.startBrowserRecovery(() => true);
+  readbackAdapter.startRecovery(() => true);
   await new Promise((r) => setTimeout(r, 30));
   expect(f.state.calls).not.toContain('PressInputPropertiesButton');
   f.state.failVirtualCamStatus = false;

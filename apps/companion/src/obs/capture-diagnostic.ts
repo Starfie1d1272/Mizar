@@ -1,9 +1,6 @@
 import type { ObsCaptureDiagnostic } from '@mizar/protocol/obs';
-import {
-  collectObsNativeEvidence,
-  type ObsNativeEvidence,
-  type ObsNativeLogEvent,
-} from './native-evidence.js';
+import { collectObsNativeEvidence, type ObsNativeEvidence } from './native-evidence.js';
+import type { ObsNativeLogEvent } from './native-capture-log.js';
 
 function reason(event: ObsNativeLogEvent): ObsCaptureDiagnostic['reason'] {
   if (event.outcome === 'retry') return 'hook_pending';

@@ -1,8 +1,4 @@
 const messages = {
-  output_active_audio: 'OBS 正在输出；停止推流和录制后配置音频。',
-  collection_inactive: '请先修复并切换到 「Mizar 制播」场景集合。',
-  audio_name_conflict: 'Mizar 音频来源名称冲突，请在 OBS 中核对。',
-  audio_routing_enabled: '已启用音频分路，请在 OBS 中维护音频来源。',
   output_active_repair: 'OBS 正在输出；结束输出后可修复制播配置。',
   output_active_switch: 'OBS 正在输出，暂不切换节目。',
   executable_missing: '未找到 OBS，请在设置中选择 obs64.exe。',

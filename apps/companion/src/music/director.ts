@@ -10,7 +10,6 @@ import type {
 } from '@mizar/protocol/music';
 import { musicOpeningScope, type MusicOpeningScope } from '../scope/identities.js';
 import type {
-  MusicAudioRecovery,
   MusicDevice,
   MusicDeviceProvider,
   MusicLayer,
@@ -49,7 +48,7 @@ type LayerMediaSnapshot = {
   mute: boolean | undefined;
   volume: number | undefined;
 };
-export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
+export class MusicDirector implements MusicMixerControl {
   private readonly preview: MusicPreview;
   private generation = 0;
   private commandRevision = 0;
@@ -89,8 +88,8 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
   };
   private epoch = 0;
   private lastPoll = -Infinity;
-  private probeBackoff = { at: 0, delayMs: 0, collectionRevision: undefined as number | undefined };
   private nextRequested = false;
+  private monitorRefreshRequested = false;
   private manual: {
     cue: MusicCue;
     paused: boolean;
@@ -105,8 +104,6 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
     private readonly truth: () => MusicTruth,
     private readonly now = Date.now,
     private readonly random = Math.random,
-    private readonly audioModePending: () => Promise<boolean> = () => Promise.resolve(false),
-    private readonly waitForObsConnection: () => boolean = () => false,
   ) {
     this.preview = new MusicPreview(store, now);
   }
@@ -117,8 +114,10 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
       this.provider.session(run),
   ): Promise<void> {
     if (!this.store.ready || this.store.failure) throw new Error('music_unavailable');
-    await this.withAudioModeRecovery(async (current) => {
-      const active = () => valid() && current();
+    const revision = ++this.commandRevision;
+    this.invalidate();
+    const active = () => !this.closed && valid() && revision === this.commandRevision;
+    await this.acquireCommand(active, async () => {
       const needsLayer = (layer: MusicLayer) =>
         Object.entries(this.store.state.config.groups).some(
           ([group, config]) =>
@@ -128,12 +127,7 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
       await session(async (obs) => {
         for (const layer of ['bgm', 'stinger'] as const) {
           if (!active()) throw new Error('music_cancelled');
-          if (
-            !needsLayer(layer) &&
-            !this.store.state.sources[layer] &&
-            !this.store.state.sourceInitialization.some((item) => item.layer === layer)
-          )
-            continue;
+          if (!needsLayer(layer) && !this.store.state.sources[layer]) continue;
           try {
             await obs.prepareResources(this.store, layer, active);
           } catch (error) {
@@ -682,6 +676,7 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
   }
 
   noteMonitorSettingsChanged() {
+    this.monitorRefreshRequested = true;
     this.lastPoll = -Infinity;
   }
 
@@ -759,13 +754,6 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
               : 'available',
       },
     };
-  }
-  async withAudioModeRecovery<T>(run: (current: () => boolean) => Promise<T>): Promise<T> {
-    if (this.closed) throw new Error('music_unavailable');
-    const revision = ++this.commandRevision;
-    this.invalidate();
-    const current = () => !this.closed && revision === this.commandRevision;
-    return this.acquireCommand(current, () => run(current));
   }
   async monitor(enabled: boolean) {
     if (this.closed || !this.store.ready || this.store.failure)
@@ -867,13 +855,6 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
   }
   async tick(explicit = false): Promise<void> {
     if (this.closed) return;
-    const modePending = await this.audioModePending().catch(() => true);
-    const waitingForObs = () => !explicit && !this.manual && this.waitForObsConnection();
-    // Route recovery defers automatic playback, never an already-started audition's stop.
-    const automaticDeferred =
-      modePending && !this.manual && !(this.isHeld() && !this.isExternalHold());
-    if (this.closed) return;
-    if (automaticDeferred && !this.preview.busy) return;
     if (this.store.failure && this.preview.busy) this.preview.cancel('storage_unavailable');
     if (this.store.failure && !this.preview.busy) {
       this.status.failure = 'load_failed';
@@ -912,7 +893,9 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
     }
     if (this.inFlight) return;
     const { bgm, stinger } = this.store.state;
-    const monitorSyncConnected = this.status.connection === 'connected' && this.monitorNeedsSync();
+    const monitorSyncConnected =
+      (this.monitorRefreshRequested && Object.values(this.store.state.sources).some(Boolean)) ||
+      (this.status.connection === 'connected' && this.monitorNeedsSync());
     if (
       !explicit &&
       !monitorSyncConnected &&
@@ -927,17 +910,8 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
       return;
     }
     const collectionRevision = this.provider.collectionRevision;
-    if (collectionRevision !== this.probeBackoff.collectionRevision)
-      this.probeBackoff = { at: 0, delayMs: 0, collectionRevision };
     const now = this.now();
     if (this.pendingOpening && this.pendingOpening.expires < now) this.pendingOpening = null;
-    if (!explicit && now < (this.provider.nextConnectionAttemptAt ?? 0)) return;
-    const probeCooling = !explicit && now < this.probeBackoff.at;
-    if (probeCooling) {
-      // Finish owned preview work without resuming automatic playback probes.
-      if (!this.preview.busy) return;
-      if (now - this.lastPoll < 2000) return;
-    }
     // Facts still invalidate every 100 ms; steady media polling is bounded, fades remain smooth.
     const interval = Object.keys(this.fades).length || this.preview.busy ? 100 : 250;
     if (!changed && !this.pendingOpening && this.now() - this.lastPoll < interval) return;
@@ -946,20 +920,8 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
     const generation = this.generation;
     const currentCollection = () => collectionRevision === this.provider.collectionRevision;
     const valid = () => !this.closed && generation === this.generation && currentCollection();
-    const recovered = () => {
-      this.probeBackoff.at = 0;
-      this.probeBackoff.delayMs = 0;
-      this.operationFailures.clear('music_operation_recovered');
-    };
-    const waitForAutomaticAudio = () => {
-      if (this.preview.busy || !waitingForObs()) return false;
-      this.status.connection = this.status.connection === 'idle' ? 'idle' : 'unavailable';
-      if (this.status.connection === 'unavailable') this.status.playback = 'unknown';
-      return true;
-    };
     try {
-      if (probeCooling || automaticDeferred || this.store.failure || !this.store.ready) {
-        if (waitForAutomaticAudio()) return;
+      if (this.store.failure || !this.store.ready) {
         const cleanupCurrent = () => !this.closed && currentCollection();
         await this.provider.session(async (obs, epoch) => {
           await this.reconcilePreview(obs, epoch, cleanupCurrent);
@@ -969,7 +931,7 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
             this.status.message = null;
           }
         });
-        if (valid() && !probeCooling) recovered();
+        if (valid()) this.operationFailures.clear('music_operation_recovered');
         return;
       }
       if (pause && this.store.state.pause?.map !== map)
@@ -992,12 +954,12 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
         this.status.connection = 'idle';
         return;
       }
-      if (waitForAutomaticAudio()) return;
       this.driftTick++;
       await this.provider.session(async (obs, epoch) => {
         const reconnect = this.epoch !== epoch;
         if (reconnect) this.externalDriftCounts.clear();
         if (!valid()) return;
+        this.monitorRefreshRequested = false;
         if (this.manual) this.manual.epoch = epoch;
         this.epoch = epoch;
         this.status.connection = 'connected';
@@ -1062,7 +1024,7 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
           await this.layer(obs, 'stinger', stingerCue, valid, observed.get('stinger'));
         await this.syncMonitors(obs, valid);
       });
-      if (valid()) recovered();
+      if (valid()) this.operationFailures.clear('music_operation_recovered');
     } catch (error) {
       if (
         this.closed ||
@@ -1071,15 +1033,6 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
       )
         return;
       const failure = musicFailure(error);
-      if (
-        !probeCooling &&
-        (failure.code === 'scene_missing' ||
-          (error instanceof Error &&
-            ['music_obs_timeout', 'music_obs_request_failed'].includes(error.message)))
-      ) {
-        this.probeBackoff.delayMs = Math.min(10000, Math.max(2000, this.probeBackoff.delayMs * 2));
-        this.probeBackoff.at = this.now() + this.probeBackoff.delayMs;
-      }
       try {
         const diagnostic = diagnosticValue(error);
         this.operationFailures.record(
@@ -1326,7 +1279,6 @@ export class MusicDirector implements MusicAudioRecovery, MusicMixerControl {
       if (enabled) throw new Error('music_source_missing');
       return;
     }
-    if (enabled) await obs.verifyPlayback(this.store, layer, valid);
     saved = this.store.state[layer];
     const sourceId = this.store.state.sources[layer]!;
     const args = { sourceId };

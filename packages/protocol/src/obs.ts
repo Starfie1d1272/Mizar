@@ -35,8 +35,7 @@ export interface ObsAudioRoutingStatus {
   collection: string;
   desktop: ObsAudioBinding | null;
   desktopMicrophone?: (ObsAudioBinding & { valid: boolean; name: string | null }) | null;
-  transition: boolean;
-  waitingIndependent?: boolean;
+  mode: 'desktop' | 'independent';
   independentCommentaryDisabled?: boolean;
   bindings: Record<
     ObsAudioRole,

@@ -1363,8 +1363,7 @@
   margin: 0;
 }
 .sound-sources__mode,
-.sound-sources__meter-heading,
-.sound-sources__recovery {
+.sound-sources__meter-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;

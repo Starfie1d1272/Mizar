@@ -7,7 +7,6 @@ import type { HudConfigStore } from '../hud-config/store.js';
 import type { LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 import type { ObsAdapter } from '../obs/adapter.js';
 import type { ObsRpc } from '../obs/reconcile.js';
-import type { ObsAudioRouting } from '../obs/audio-routing.js';
 import type { GameAudioController } from '../obs/audio-policy-controller.js';
 import type { ObsConfigStore } from '../obs/config.js';
 import type { ProgramSceneController } from '../program-scenes/controller.js';
@@ -53,7 +52,6 @@ export function registerBroadcastOwners(
     originPolicy: LocalWebOriginPolicy;
     baseUrl: string;
     obsConfigStore: ObsConfigStore;
-    obsAudioRouting: ObsAudioRouting | undefined;
     obsAdapter: ObsAdapter | undefined;
     gameAudio: GameAudioController | undefined;
     hudConfigStore: HudConfigStore;
@@ -70,7 +68,6 @@ export function registerBroadcastOwners(
 ) {
   const {
     obsConfigStore,
-    obsAudioRouting,
     obsAdapter,
     gameAudio,
     hudConfigStore,
@@ -86,27 +83,17 @@ export function registerBroadcastOwners(
     (stage, evidence) => options.record(stage, evidence),
     options.builtinMusicPack,
   );
-  const musicProvider = new ObsMusicProvider(
-    obsConfigStore,
-    (stage, evidence) => options.record(stage, evidence),
-    () => music.noteMonitorSettingsChanged(),
+  const musicProvider = new ObsMusicProvider(obsConfigStore, () =>
+    music.noteMonitorSettingsChanged(),
   );
-  const music = new MusicDirector(
-    musicStore,
-    musicProvider,
-    () => ({
-      program: projectionCoordinator.getCurrent().program,
-      active: sceneController.get().active,
-      presentation: presentation.get(),
-      production:
-        production.automaticAllowed() &&
-        projectionCoordinator.getCurrent().operator.matchContext.origin !== 'fixture',
-    }),
-    Date.now,
-    Math.random,
-    () => obsAudioRouting?.modePending() ?? Promise.resolve(false),
-    () => obsAdapter?.waitForAutomaticAudioConnection() ?? false,
-  );
+  const music = new MusicDirector(musicStore, musicProvider, () => ({
+    program: projectionCoordinator.getCurrent().program,
+    active: sceneController.get().active,
+    presentation: presentation.get(),
+    production:
+      production.automaticAllowed() &&
+      projectionCoordinator.getCurrent().operator.matchContext.origin !== 'fixture',
+  }));
   registerMusicRoutes(app, musicStore, music, options.originPolicy);
   if (obsAdapter) registerMixerRoutes(app, obsAdapter, music, gameAudio, options.originPolicy);
   const cameraStore = new OrchestrationStore(

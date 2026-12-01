@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { ObsAudioRouting } from '../src/obs/audio-routing.js';
+import { OBS_COLLECTION, obsDesiredScenes } from '../src/obs/desired-state.js';
+import { reconcileManagedAudio } from '../src/obs/managed-audio.js';
+import type { ObsRpc } from '../src/obs/reconcile.js';
+
+const baseUrl = 'http://127.0.0.1:3000';
+const endpoint = 'ws://127.0.0.1:4455';
+const scenes = obsDesiredScenes(baseUrl).map(({ sceneName }) => sceneName);
+
+function audioGraph() {
+  const inputs = [
+    ['desktop', '桌面声音', 'wasapi_output_capture'],
+    ['game', '游戏声音', 'wasapi_process_output_capture'],
+    ['commentary', '其他解说', 'wasapi_process_output_capture'],
+    ['mic', '麦克风', 'wasapi_input_capture'],
+    ['capture', '游戏画面', 'game_capture'],
+  ].map(([inputUuid, inputName, inputKind]) => ({
+    inputUuid: inputUuid!,
+    inputName: inputName!,
+    inputKind: inputKind!,
+  }));
+  const sceneItems = new Map(
+    scenes.map((name) => [
+      name,
+      inputs.map(({ inputName, inputUuid }, index) => ({
+        sourceUuid: inputUuid,
+        sourceName: inputName,
+        sceneItemId: index,
+        sceneItemEnabled: ['desktop', 'capture'].includes(inputUuid),
+      })),
+    ]),
+  );
+  const calls: string[] = [];
+  let captureAudio = false;
+  let failed: 'lost-response' | 'ignored' | undefined;
+  const obs: ObsRpc = {
+    call: async (type, data) => {
+      const scene = String(data?.sceneName);
+      switch (type) {
+        case 'GetSceneCollectionList':
+          return { currentSceneCollectionName: OBS_COLLECTION };
+        case 'GetInputList':
+          return { inputs };
+        case 'GetSceneList':
+          return { scenes: scenes.map((sceneName) => ({ sceneName })) };
+        case 'GetCurrentProgramScene':
+          return { currentProgramSceneName: scenes[0] };
+        case 'GetSpecialInputs':
+          return {};
+        case 'GetInputSettings':
+          assert.equal(data?.inputUuid, 'capture');
+          calls.push(`read:capture:${captureAudio}`);
+          return { inputSettings: { capture_audio: captureAudio } };
+        case 'SetInputSettings':
+          assert.equal(data?.inputUuid, 'capture');
+          captureAudio = (data?.inputSettings as { capture_audio: boolean }).capture_audio;
+          calls.push(`set:capture:${captureAudio}`);
+          return {};
+        case 'GetSceneItemList':
+          calls.push(`read:${scene}:${sceneItems.get(scene)![0]!.sceneItemEnabled}`);
+          return { sceneItems: structuredClone(sceneItems.get(scene)) };
+        case 'SetSceneItemEnabled': {
+          const item = sceneItems.get(scene)![Number(data?.sceneItemId)]!;
+          const enabled = Boolean(data?.sceneItemEnabled);
+          calls.push(`set:${item.sourceUuid}:${enabled}`);
+          if (failed !== 'ignored') item.sceneItemEnabled = enabled;
+          if (failed === 'lost-response') throw new Error('OBS request timeout');
+          return {};
+        }
+        default:
+          throw new Error(`unexpected OBS request: ${type}`);
+      }
+    },
+  };
+  return {
+    obs,
+    calls,
+    sceneItems,
+    fail: (value: typeof failed) => {
+      failed = value;
+    },
+    setCaptureAudio: (value: boolean) => {
+      captureAudio = value;
+    },
+  };
+}
+
+test('closes and confirms each old audio path before enabling the target, in both modes', async () => {
+  const rig = audioGraph();
+  const independent = { game: 'game', commentary: 'commentary', microphone: 'mic' };
+  const desktop = { desktop: 'desktop', microphone: 'mic' };
+  await reconcileManagedAudio(rig.obs, baseUrl, independent);
+  const firstGame = rig.calls.indexOf('set:game:true');
+  assert(firstGame > rig.calls.lastIndexOf('set:desktop:false'));
+  for (const name of scenes) {
+    const checked = rig.calls.indexOf(`read:${name}:false`);
+    assert(checked > rig.calls.lastIndexOf('set:desktop:false') && checked < firstGame);
+  }
+  assert(rig.sceneItems.get(scenes[0]!)?.[3]?.sceneItemEnabled === false);
+
+  rig.calls.length = 0;
+  rig.setCaptureAudio(true);
+  await reconcileManagedAudio(rig.obs, baseUrl, desktop);
+  const firstDesktop = rig.calls.indexOf('set:desktop:true');
+  assert(firstDesktop > rig.calls.lastIndexOf('set:game:false'));
+  assert(firstDesktop > rig.calls.lastIndexOf('set:commentary:false'));
+  assert(firstDesktop > rig.calls.indexOf('read:capture:false'));
+  assert(rig.sceneItems.get(scenes[0]!)?.[4]?.sceneItemEnabled === true);
+
+  rig.calls.length = 0;
+  await reconcileManagedAudio(rig.obs, baseUrl, desktop);
+  assert(!rig.calls.some((call) => call.startsWith('set:')));
+});
+
+test('holds the new path on uncertain close and converges from OBS state on retry', async () => {
+  const rig = audioGraph();
+  const target = { game: 'game', commentary: 'commentary', microphone: 'mic' };
+  rig.fail('ignored');
+  await assert.rejects(
+    reconcileManagedAudio(rig.obs, baseUrl, target),
+    /audio_old_path_unconfirmed/,
+  );
+  assert(!rig.calls.includes('set:game:true'));
+  rig.fail('lost-response');
+  await assert.rejects(reconcileManagedAudio(rig.obs, baseUrl, target), /OBS request timeout/);
+  assert(!rig.calls.includes('set:game:true'));
+  rig.fail(undefined);
+  await reconcileManagedAudio(rig.obs, baseUrl, target, true);
+  for (const items of rig.sceneItems.values()) {
+    assert.equal(items[0]!.sceneItemEnabled, false);
+    assert.equal(items[1]!.sceneItemEnabled, true);
+    assert.equal(items[2]!.sceneItemEnabled, true);
+    assert.equal(items[3]!.sceneItemEnabled, true);
+  }
+});
+
+test('merges the old commentary preference once and saves only current preference fields', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'mizar-obs-audio-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'obs.json.audio-routing.json');
+  const commentaryPath = join(dir, 'obs.json.commentary.json');
+  const revision = randomUUID();
+  const game = {
+    endpoint,
+    collection: OBS_COLLECTION,
+    inputUuid: 'game',
+    inputKind: 'wasapi_process_output_capture',
+  };
+  const commentary = { mode: 'application', window: 'Caster:Window:caster.exe' };
+  await writeFile(
+    path,
+    JSON.stringify({
+      revision,
+      desktop: null,
+      bindings: { game, remoteCommentary: null, microphone: null },
+      transition: { targetDesktop: {} },
+      waitingIndependent: { id: 'old' },
+      collectionTransfer: { id: 'old' },
+    }),
+  );
+  await writeFile(
+    commentaryPath,
+    JSON.stringify({ revision: randomUUID(), preference: commentary }),
+  );
+  const routing = new ObsAudioRouting(path);
+  const upgraded = await routing.preferences();
+  assert.equal(upgraded.revision, revision);
+  assert.equal(upgraded.mode, 'independent');
+  assert.deepEqual(upgraded.commentary, commentary);
+  assert.deepEqual(upgraded.bindings.game, game);
+  await routing.save(upgraded, upgraded);
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(path, 'utf8'))).sort(), [
+    'bindings',
+    'commentary',
+    'desktop',
+    'desktopMicrophone',
+    'mode',
+    'revision',
+  ]);
+  await writeFile(commentaryPath, 'obsolete');
+  const reloaded = await new ObsAudioRouting(path).preferences();
+  assert.deepEqual(reloaded.commentary, commentary);
+  assert.deepEqual(reloaded.bindings.game, game);
+});

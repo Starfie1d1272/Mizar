@@ -17,7 +17,7 @@ const journalSchema = z
     id: z.string().uuid(),
     preparationId: z.string().uuid(),
     endpoint: z.string().min(1),
-    collection: z.enum(['Mizar', OBS_COLLECTION]).optional(),
+    collection: z.string().min(1).optional(),
     sceneUuid: z.string().min(1),
     sourceUuid: z.string().min(1),
     itemId: z.number().int().nonnegative().nullable(),
@@ -51,6 +51,8 @@ const error = (code: string, message: string, options?: ErrorOptions) =>
   new ObsCaptureWarmupError(code, message, options);
 const lost = () =>
   error('capture_warmup_changed', 'OBS 游戏画面检查已中断，请重新检查；仍失败时导出诊断。');
+const managedCollectionJournal = (journal: Journal) =>
+  journal.collection === undefined || journal.collection === OBS_COLLECTION;
 const safeTransform = (value: unknown) => {
   if (!value || typeof value !== 'object') return false;
   const record = value as Record<string, unknown>;
@@ -87,12 +89,9 @@ async function identity(obs: ObsRpc): Promise<{ sceneUuid: string; sourceUuid: s
   return { sceneUuid: current[0].sceneUuid as string, sourceUuid: inputs[0].inputUuid as string };
 }
 async function recoveryIdentity(obs: ObsRpc, journal: Journal): Promise<boolean> {
+  if (!managedCollectionJournal(journal)) return false;
   const collection = (await obs.call('GetSceneCollectionList')).currentSceneCollectionName;
-  if (
-    !['Mizar', OBS_COLLECTION].includes(String(collection)) ||
-    (journal.collection && collection !== journal.collection)
-  )
-    return false;
+  if (collection !== OBS_COLLECTION) return false;
   const scenes = (await obs.call('GetSceneList')).scenes;
   const inputs = (await obs.call('GetInputList')).inputs;
   if (
@@ -157,7 +156,7 @@ export class ObsCaptureWarmup {
       await rm(temp, { force: true });
     }
   }
-  private async archive(journal: Journal, disposition = 'completed'): Promise<void> {
+  private async archive(journal: Journal, disposition: 'detached' | 'retired'): Promise<void> {
     const archived = `${this.path}.${disposition}-${journal.id}.json`;
     if (!isDeepStrictEqual(await this.read(), journal)) throw lost();
     try {
@@ -200,7 +199,12 @@ export class ObsCaptureWarmup {
   async status(): Promise<'checking' | 'cleanup_pending' | null> {
     const journal = await this.read();
     if (journal && this.active?.id === journal.id && this.active.valid()) return 'checking';
-    return journal || (await this.detached()).length ? 'cleanup_pending' : null;
+    if (journal && managedCollectionJournal(journal)) return 'cleanup_pending';
+    for (const owner of await this.detached()) {
+      const detached = await owner.read();
+      if (detached && managedCollectionJournal(detached)) return 'cleanup_pending';
+    }
+    return null;
   }
   /** Only the exact current collection graph can still contain this temporary item. */
   async affectsCurrentCollection(obs: ObsRpc, endpoint: string): Promise<boolean> {
@@ -223,8 +227,10 @@ export class ObsCaptureWarmup {
     }
   }
   async pending(id: string): Promise<boolean> {
-    for (const owner of [this, ...(await this.detached())])
-      if ((await owner.read())?.id === id) return true;
+    for (const owner of [this, ...(await this.detached())]) {
+      const journal = await owner.read();
+      if (journal?.id === id && managedCollectionJournal(journal)) return true;
+    }
     return false;
   }
   async matches(id: string, since: number): Promise<boolean> {
@@ -286,8 +292,7 @@ export class ObsCaptureWarmup {
     const detached = await this.read();
     if (detached) {
       if (!lease() || (await this.affectsCurrentCollection(obs, endpoint))) throw lost();
-      // Keep unresolved evidence for its original collection; it owns no item here.
-      await this.archive(detached, 'detached');
+      await this.archive(detached, managedCollectionJournal(detached) ? 'detached' : 'retired');
     }
     await audioDisabled(obs, original.sourceUuid);
     if (!valid() || !lease()) throw lost();
@@ -444,6 +449,7 @@ export class ObsCaptureWarmup {
         if ((await owner.read())?.id === id) await owner.release(obs, endpoint, id, lease);
       return;
     }
+    if (!managedCollectionJournal(journal)) return;
     if (this.active?.id === id && this.active.valid()) lease = this.active.valid;
     this.active = undefined;
     if (!lease() || endpoint !== journal.endpoint) throw lost();

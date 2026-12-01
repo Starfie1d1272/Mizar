@@ -391,7 +391,10 @@ test('auto-download yields on OBS busy and resumes when OBS returns idle even du
 });
 
 test('ObsOutputController emits idle activity when stream stops even while virtual cam remains active', () => {
-  const outputs = new ObsOutputController({} as never, () => {});
+  const outputs = new ObsOutputController(
+    { connection: { subscribe: () => () => {} } } as never,
+    () => {},
+  );
   const events: boolean[] = [];
   outputs.setOnOutputActivity((busy) => events.push(busy));
 
@@ -1037,7 +1040,6 @@ test('entering workspace bounds broadcast wait and BusinessJournal failure does 
       get: () => ({ revision: 'rev-1' }),
       setResourceActivationPending: () => {},
     } as unknown as Parameters<typeof createProduction>[0]['scenes'],
-    music: () => undefined,
     camera: () => undefined,
     demo: () => undefined,
     observer: { endProduction: () => {} },
