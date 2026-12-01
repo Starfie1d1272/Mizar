@@ -607,7 +607,6 @@ async fn prepare_obs(
                 json!({"expectedRevision":revision,"preparationId":id}),
             )
             .await?;
-            update(&id, |t| t.obs_owned = true);
             let obs = http(&app, "GET", "/local/v1/obs", json!({})).await?;
             if obs["connection"] != "connected" || obs["readiness"]["ready"] != true {
                 return Err(obs["readiness"]["reason"]
@@ -615,6 +614,7 @@ async fn prepare_obs(
                     .unwrap_or("OBS 准备状态未确认。")
                     .to_string());
             }
+            update(&id, |t| t.obs_owned = true);
             check(&app, &id)
         }
         .await;

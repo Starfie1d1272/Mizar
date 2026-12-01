@@ -570,19 +570,27 @@ export async function repairObsConfiguration(
   obs: ObsRpc,
   baseUrl: string,
   protection: ObsVisualProtection = {},
-  options: { switchToWaiting?: boolean } = {},
+  options: {
+    switchToWaiting?: boolean;
+    hiddenHud?: { sceneUuid: string; inputUuid: string; itemId: number } | null;
+    valid?: () => boolean;
+  } = {},
 ): Promise<ObsFinding[]> {
   const desired = obsDesiredScenes(baseUrl);
   if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
     throw new Error('OBS 场景集合已改变，请在 OBS 中选择「Mizar 制播」后重新检查。');
   const live = options.switchToWaiting === true;
+  const hiddenHud = options.hiddenHud ?? null;
   const waitingScene = desired[0]!;
-  let switchedToWaiting = false;
   let targetScenes = desired;
   let needsNormalize = true;
   let needsCaptureSettings = true;
   let needsPrune = true;
-  let touchesCurrentProgram = false;
+  let currentDesired: (typeof desired)[number] | undefined;
+  let conflicts = new Set<string>();
+  let borrowedWaiting:
+    | { fromSceneName: string; fromSceneUuid: string | undefined; waitingSceneName: string }
+    | undefined;
   const perSceneFindings = new Map<string, ObsFinding[]>();
   if (live) {
     const [initialScenes, initialInputs, currentProgramRes, conflictsList, drift] =
@@ -593,15 +601,15 @@ export async function repairObsConfiguration(
         obs.managedResourceConflicts?.() ?? Promise.resolve([]),
         obs.managedResourcesDrift?.() ?? Promise.resolve(false),
       ]);
-    const conflicts = new Set(conflictsList);
+    conflicts = new Set(conflictsList);
     for (const scene of desired) {
       perSceneFindings.set(
         scene.id,
-        await checkSceneVisual(obs, scene, initialScenes, initialInputs, conflicts),
+        await checkSceneVisual(obs, scene, initialScenes, initialInputs, conflicts, hiddenHud),
       );
     }
     targetScenes = desired.filter((scene) => (perSceneFindings.get(scene.id)?.length ?? 0) > 0);
-    if (targetScenes.length === 0 && !drift) return checkObsConfiguration(obs, baseUrl);
+    if (targetScenes.length === 0 && !drift) return checkObsConfiguration(obs, baseUrl, hiddenHud);
     const allFindings = targetScenes.flatMap((scene) => perSceneFindings.get(scene.id) ?? []);
     needsNormalize = false;
     const captureInputMissing = !objects(initialInputs.inputs).some(
@@ -610,30 +618,41 @@ export async function repairObsConfiguration(
     needsCaptureSettings =
       captureInputMissing || allFindings.some((f) => f.code === 'capture_drift');
     needsPrune = drift;
-    const currentProgram = currentProgramRes.currentProgramSceneName;
-    touchesCurrentProgram =
-      targetScenes.some((scene) => scene.sceneName === currentProgram) ||
-      (needsCaptureSettings &&
-        desired.some(
-          (scene) => scene.sceneName === currentProgram && scene.composition === 'gameplay_overlay',
-        ));
-  }
-  const trySwitchToWaiting = async () => {
-    if (!live || !touchesCurrentProgram || switchedToWaiting) return;
-    const currentProgram = (await obs.call('GetCurrentProgramScene')).currentProgramSceneName;
-    if (currentProgram === waitingScene.sceneName) {
-      switchedToWaiting = true;
-      return;
+    const currentProgramName =
+      typeof currentProgramRes.currentProgramSceneName === 'string'
+        ? currentProgramRes.currentProgramSceneName
+        : undefined;
+    const currentProgramUuid =
+      typeof currentProgramRes.currentProgramSceneUuid === 'string'
+        ? currentProgramRes.currentProgramSceneUuid
+        : undefined;
+    currentDesired = currentProgramName
+      ? desired.find((scene) => scene.sceneName === currentProgramName)
+      : undefined;
+    const touchesCurrentProgram =
+      (currentProgramName !== undefined &&
+        targetScenes.some((scene) => scene.sceneName === currentProgramName)) ||
+      (needsCaptureSettings && currentDesired?.composition === 'gameplay_overlay');
+    if (currentDesired && targetScenes.some((scene) => scene.id === currentDesired!.id)) {
+      targetScenes = [
+        currentDesired,
+        ...targetScenes.filter((scene) => scene.id !== currentDesired!.id),
+      ];
     }
-    const latestScenes = await obs.call('GetSceneList');
-    const latestInputs = await obs.call('GetInputList');
-    const waitingFindings = await checkSceneVisual(obs, waitingScene, latestScenes, latestInputs);
-    if (waitingFindings.length === 0) {
+    if (
+      touchesCurrentProgram &&
+      currentProgramName &&
+      currentProgramName !== waitingScene.sceneName &&
+      (perSceneFindings.get(waitingScene.id)?.length ?? 0) === 0
+    ) {
       await obs.call('SetCurrentProgramScene', { sceneName: waitingScene.sceneName });
-      switchedToWaiting = true;
+      borrowedWaiting = {
+        fromSceneName: currentProgramName,
+        fromSceneUuid: currentProgramUuid,
+        waitingSceneName: waitingScene.sceneName,
+      };
     }
-  };
-  await trySwitchToWaiting();
+  }
   const blocked = new Set(
     needsNormalize ? ((await obs.normalizeManagedResources?.(obs, protection)) ?? []) : [],
   );
@@ -668,6 +687,44 @@ export async function repairObsConfiguration(
       },
       overlay: true,
     });
+  }
+  let returnedBorrowed = false;
+  const maybeReturnFromBorrowed = async () => {
+    if (!borrowedWaiting || returnedBorrowed) return;
+    if (options.valid && !options.valid()) return;
+    const nowProgram = (await obs.call('GetCurrentProgramScene')).currentProgramSceneName;
+    if (nowProgram !== borrowedWaiting.waitingSceneName) {
+      returnedBorrowed = true;
+      return;
+    }
+    if (currentDesired) {
+      const [latestScenes, latestInputs] = await Promise.all([
+        obs.call('GetSceneList'),
+        obs.call('GetInputList'),
+      ]);
+      const latestFindings = await checkSceneVisual(
+        obs,
+        currentDesired,
+        latestScenes,
+        latestInputs,
+        conflicts,
+        hiddenHud,
+      );
+      if (latestFindings.length > 0) return;
+    }
+    await obs.call(
+      'SetCurrentProgramScene',
+      borrowedWaiting.fromSceneUuid
+        ? { sceneUuid: borrowedWaiting.fromSceneUuid }
+        : { sceneName: borrowedWaiting.fromSceneName },
+    );
+    returnedBorrowed = true;
+  };
+  if (
+    borrowedWaiting &&
+    (!currentDesired || !targetScenes.some((s) => s.id === currentDesired!.id))
+  ) {
+    await maybeReturnFromBorrowed();
   }
   for (const scene of targetScenes) {
     if (blocked.has(scene.sceneName)) continue;
@@ -772,10 +829,10 @@ export async function repairObsConfiguration(
           sceneItemIndex: items.length - 1,
         });
     }
-    if (scene.sceneName === waitingScene.sceneName) await trySwitchToWaiting();
+    if (borrowedWaiting && currentDesired?.id === scene.id) await maybeReturnFromBorrowed();
   }
   if (needsPrune) await obs.pruneManagedResources?.(obs, protection);
-  return checkObsConfiguration(obs, baseUrl);
+  return checkObsConfiguration(obs, baseUrl, hiddenHud);
 }
 
 export async function switchObsScene(

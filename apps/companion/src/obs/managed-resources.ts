@@ -692,7 +692,10 @@ export class ManagedObsResources {
             });
           else {
             seen.add(item.sourceUuid);
-            if (item.sourceName === '禁选紧凑底栏')
+            if (
+              item.sourceName === '禁选紧凑底栏' &&
+              !protection.items?.some((ref) => ref.sceneName === wanted.sceneName)
+            )
               await writer.call('SetSceneItemEnabled', {
                 sceneUuid: scene.sceneUuid,
                 sceneItemId: item.sceneItemId,

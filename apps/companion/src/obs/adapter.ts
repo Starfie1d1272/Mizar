@@ -31,7 +31,7 @@ import { OBSWebSocket } from 'obs-websocket-js';
 import type { ProgramSceneId } from '@mizar/protocol/program-scenes';
 import type { ObsOutputCommand, ObsOutputPhase, ObsOutputsStatus } from '@mizar/protocol/obs';
 import type { ObsAudioRouting } from './audio-routing.js';
-import { OBS_COLLECTION, obsDesiredScenes } from './desired-state.js';
+import { OBS_COLLECTION, obsDesiredScenes, obsSceneName } from './desired-state.js';
 
 import { ObsOutputController, ObsOutputError } from './outputs.js';
 import { readObsProgramEvidence, type ObsProgramEvidence } from './program-evidence.js';
@@ -1291,11 +1291,6 @@ export class ObsAdapter {
         return warning;
       };
       const writePolicy = (obs: ObsRpc) => (liveRepair ? obs : guardedPreparationWrites(obs));
-      const initialProgramScene = liveRepair
-        ? await this.withReadObs(
-            async (obs) => (await obs.call('GetCurrentProgramScene')).currentProgramSceneName,
-          ).catch(() => undefined)
-        : undefined;
       const visualPreparation = await this.withObs(
         async (connection, endpoint) => {
           const obs = preparationObs(connection);
@@ -1326,6 +1321,9 @@ export class ObsAdapter {
           );
           const commentary =
             state?.commentary.mode === 'existingInput' ? state.commentary.binding : undefined;
+          const hiddenHud = await this.bpOwner
+            .hiddenHud(obs, this.browserBaseUrl)
+            .catch(() => null);
           const visualProtection = {
             sourceUuids: [
               ...selected.map((binding) => binding!.inputUuid),
@@ -1333,12 +1331,23 @@ export class ObsAdapter {
                 ? [commentary.inputUuid]
                 : []),
             ],
+            ...(hiddenHud
+              ? {
+                  items: [
+                    {
+                      sceneName: obsSceneName('gameplay'),
+                      sceneItemId: hiddenHud.itemId,
+                      sourceUuid: hiddenHud.inputUuid,
+                    },
+                  ],
+                }
+              : {}),
           };
           const visual = await repairObsConfiguration(
             writePolicy(obs),
             this.browserBaseUrl,
             visualProtection,
-            { switchToWaiting: liveRepair },
+            { switchToWaiting: liveRepair, hiddenHud, valid: current },
           );
           if (
             visual.some((item) =>
@@ -1376,12 +1385,8 @@ export class ObsAdapter {
             visualProtection: {},
           }
         : { ...visualPreparation, audioReady: false };
-      if (!visualPreparation.registerOnly) {
-        const shouldRepairAudio = liveRepair
-          ? (await this.withReadObs((obs, endpoint) => this.audioFindings(obs, endpoint))).length >
-            0
-          : true;
-        if (prepared.ready && !visualPreparation.audioWarning && shouldRepairAudio) {
+      if (!liveRepair && !visualPreparation.registerOnly) {
+        if (prepared.ready && !visualPreparation.audioWarning) {
           try {
             await this.withObs(
               async (connection) => {
@@ -1400,51 +1405,25 @@ export class ObsAdapter {
         }
         if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
         this.findings = prepared.findings;
-        if (shouldRepairAudio) {
-          await this.audio.prepareProgramAudio({
-            prepared,
+        await this.audio.prepareProgramAudio({
+          prepared,
+          current,
+          checkOutput,
+          preparationObs: (connection) => writePolicy(preparationObs(connection)),
+          audioFailure,
+          prepareMusic,
+        });
+        this.findings = prepared.findings;
+      }
+      if (prepared.ready && !liveRepair && (!visualPreparation.registerOnly || entry)) {
+        await this.withObs((obs) =>
+          alignPreparationScene(
+            writePolicy(preparationObs(obs)),
+            activeScene,
+            this.browserBaseUrl,
             current,
-            checkOutput,
-            preparationObs: (connection) => writePolicy(preparationObs(connection)),
-            audioFailure,
-            prepareMusic,
-          });
-          this.findings = prepared.findings;
-        }
-        if (prepared.ready) {
-          if (!liveRepair) {
-            await this.withObs((obs) =>
-              alignPreparationScene(
-                writePolicy(preparationObs(obs)),
-                activeScene,
-                this.browserBaseUrl,
-                current,
-              ),
-            );
-          } else if (typeof initialProgramScene === 'string') {
-            const currentProgramAfter = await this.withReadObs(
-              async (obs) => (await obs.call('GetCurrentProgramScene')).currentProgramSceneName,
-            ).catch(() => undefined);
-            if (currentProgramAfter !== initialProgramScene) {
-              const target = obsDesiredScenes(this.browserBaseUrl).find(
-                (scene) => scene.sceneName === initialProgramScene,
-              );
-              await this.withObs(async (obs) => {
-                const guarded = writePolicy(preparationObs(obs));
-                if (target) {
-                  await switchObsScene(guarded, target.id, this.browserBaseUrl, {
-                    transition: { kind: 'cut', durationMs: 0 },
-                    valid: current,
-                  });
-                } else {
-                  await guarded.call('SetCurrentProgramScene', {
-                    sceneName: initialProgramScene,
-                  });
-                }
-              });
-            }
-          }
-        }
+          ),
+        );
       }
       // Observe audio on its own deadline before the final visual snapshot.
       // A late/failed audio read is a warning, never a visual entry veto. Shared
