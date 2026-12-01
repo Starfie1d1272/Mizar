@@ -140,7 +140,7 @@ export function createProductionBroadcastDependencies(
 /** Route official resources through their exact-version owner. */
 export function withOfficialBroadcastResources(
   base: BroadcastRuntimeDependencies,
-  currentStore: () => Pick<ResourceStore, 'readExact' | 'verifyExact' | 'isDeleting'> | undefined,
+  currentStore: () => Pick<ResourceStore, 'readExact' | 'verifyExact'> | undefined,
   hudPath?: string,
 ): BroadcastRuntimeDependencies {
   const store = () => {
@@ -151,8 +151,7 @@ export function withOfficialBroadcastResources(
   return {
     ...base,
     hudPath: base.hudPath ?? hudPath,
-    isDeleting: async (ref) =>
-      ref.id === PACK_ID ? store().isDeleting(ref) : base.isDeleting(ref),
+    isDeleting: async (ref) => (ref.id === PACK_ID ? false : base.isDeleting(ref)),
     resolve: {
       scene: (value) => base.resolve.scene(value),
       camera: (value) => base.resolve.camera(value),

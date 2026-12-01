@@ -8,6 +8,7 @@ import { z } from 'zod';
 import {
   compareVersions,
   isCompatible,
+  preferredInstaller,
   RELEASES_URL,
   updateManifestSchema,
   type UpdateManifest,
@@ -525,22 +526,21 @@ export class UpdateManager {
     manifest: UpdateManifest,
     signal?: AbortSignal,
   ) {
+    const target = preferredInstaller(manifest);
     const directory = join(this.root, ready.directory);
-    const path = join(directory, manifest.installer.name);
+    const path = join(directory, target.name);
     for (const entry of [directory, path]) {
       const info = await lstat(entry);
       if (info.isSymbolicLink()) throw new Error('update_directory_invalid');
     }
     const stat = await lstat(path);
-    if (!stat.isFile() || stat.size !== manifest.installer.bytes)
-      throw new Error('update_download_corrupt');
+    if (!stat.isFile() || stat.size !== target.bytes) throw new Error('update_download_corrupt');
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(path) as AsyncIterable<Buffer>) {
       signal?.throwIfAborted();
       hash.update(chunk);
     }
-    if (hash.digest('hex') !== manifest.installer.sha256)
-      throw new Error('update_download_corrupt');
+    if (hash.digest('hex') !== target.sha256) throw new Error('update_download_corrupt');
     return path;
   }
   private canStartDownloadFor(manifest: UpdateManifest): boolean {
@@ -635,14 +635,15 @@ export class UpdateManager {
     try {
       await this.cleanupDownloads();
       directory = await mkdtemp(join(this.root, 'download-'));
-      const path = join(directory, manifest.installer.name);
+      const target = preferredInstaller(manifest);
+      const path = join(directory, target.name);
       const origin = installerUrl(manifest);
       this.sourceMessage = '正在测试下载来源…';
       await downloadVerifiedAsset({
         origin,
         target: path,
-        bytes: manifest.installer.bytes,
-        sha256: manifest.installer.sha256,
+        bytes: target.bytes,
+        sha256: target.sha256,
         integrityError: 'update_download_corrupt',
         fetcher: this.options.fetcher,
         signal,
@@ -812,13 +813,13 @@ export class UpdateManager {
       return {
         schemaVersion: 1,
         installer,
-        installerSha256: verifiedManifest.installer.sha256,
-        installerBytes: verifiedManifest.installer.bytes,
+        installerSha256: preferredInstaller(verifiedManifest).sha256,
+        installerBytes: preferredInstaller(verifiedManifest).bytes,
         version: verifiedManifest.version,
         gitSha: verifiedManifest.gitSha,
-        contentDigest: verifiedManifest.installer.contentDigest,
-        ...(verifiedManifest.coreArchiveSha256
-          ? { coreArchiveSha256: verifiedManifest.coreArchiveSha256 }
+        contentDigest: preferredInstaller(verifiedManifest).contentDigest,
+        ...(verifiedManifest.coreInstaller
+          ? { coreArchiveSha256: verifiedManifest.coreInstaller.archiveSha256 }
           : {}),
         previousContentDigest: this.options.currentContentDigest,
         bundleRoot: this.options.bundleRoot,

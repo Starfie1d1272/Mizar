@@ -30,6 +30,7 @@ export function prepareCurrentResource(
     return {
       version: manifest.version,
       sha256: manifest.sha256,
+      manifestDigest: verified.manifestSha256,
     };
   };
 }

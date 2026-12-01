@@ -120,7 +120,7 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
         if (resource) {
           reply
             .header('content-type', resource.contentType)
-            .header('content-length', resource.bytes.length)
+            .header('content-length', resource.contentLength)
             .header('cache-control', 'no-store')
             .header('accept-ranges', 'bytes')
             .header('x-content-type-options', 'nosniff')
@@ -132,7 +132,7 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
                 'content-range',
                 `bytes ${resource.start}-${resource.end}/${resource.totalBytes}`,
               );
-          return reply.send(resource.bytes);
+          return reply.send(resource.stream);
         }
       } catch (error) {
         if (disconnected.signal.aborted) return reply;

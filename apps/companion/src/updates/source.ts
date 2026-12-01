@@ -5,15 +5,16 @@ import { fetchVerifiedMetadata } from '../distribution/transfer.js';
 import { createTufVerifier, verifyAttestation } from './attestation.js';
 import {
   compareVersions,
+  preferredInstaller,
+  UPDATE_ENVELOPE_NAME,
   UPDATE_MANIFEST_NAME,
-  UPDATE_PROVENANCE_NAME,
   UPDATE_REPOSITORY,
   UPDATE_WORKFLOW,
   updateManifestSchema,
   type UpdateManifest,
 } from './contract.js';
 
-const cachedEnvelopeSchema = z.strictObject({
+const envelopeSchema = z.strictObject({
   schemaVersion: z.literal('mizar.update-envelope.v1'),
   manifestBase64: z
     .string()
@@ -23,7 +24,7 @@ const cachedEnvelopeSchema = z.strictObject({
 });
 
 const MAX_MANIFEST_BYTES = 64 * 1024;
-const MAX_PROVENANCE_BYTES = 2 * 1024 * 1024;
+const MAX_ENVELOPE_BYTES = 2 * 1024 * 1024;
 
 export class StableSource {
   constructor(
@@ -110,9 +111,9 @@ export class StableSource {
     return manifest;
   }
 
-  /** Authenticate cached update-envelope bytes offline using Sigstore/TUF. */
+  /** Authenticate update-envelope.json bytes (online or offline) using Sigstore/TUF. */
   async authenticateMetadata(carrier: Buffer, signal: AbortSignal): Promise<UpdateManifest> {
-    const envelope = cachedEnvelopeSchema.parse(JSON.parse(carrier.toString('utf8')));
+    const envelope = envelopeSchema.parse(JSON.parse(carrier.toString('utf8')));
     const manifestBytes = Buffer.from(envelope.manifestBase64, 'base64');
     if (
       manifestBytes.length > MAX_MANIFEST_BYTES ||
@@ -122,52 +123,32 @@ export class StableSource {
     return this.verifyManifestWithBundle(manifestBytes, envelope.provenance as Bundle, signal);
   }
 
-  private async fetchAsset(
-    path: string,
-    fileName: string,
-    maxBytes: number,
-    signal: AbortSignal,
-  ): Promise<Buffer> {
-    const origin = `https://github.com/${UPDATE_REPOSITORY}/releases/${path}/${fileName}`;
-    return fetchVerifiedMetadata({
-      origin,
-      maxBytes,
-      signal,
-      fetcher: this.fetcher,
-      verify: (bytes) => bytes,
-      onDiagnostic: (stage, { index, error }) => {
-        if (stage === 'metadata_fallback') {
-          this.diagnostic?.(
-            index === 0 ? 'github_metadata_fallback' : 'proxy_metadata_failed',
-            error,
-          );
-        }
-      },
-    });
-  }
-
-  private async fetchAndVerifyManifest(
+  private async fetchAndVerifyManifest<T>(
     version: string | undefined,
     signal: AbortSignal,
-  ): Promise<{ manifest: UpdateManifest; metadataBytes: Buffer }> {
+    verifyEnvelope: (carrier: Buffer, attemptSignal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
     const path = version === undefined ? 'latest/download' : `download/v${version}`;
+    const origin = `https://github.com/${UPDATE_REPOSITORY}/releases/${path}/${UPDATE_ENVELOPE_NAME}`;
     const began = Date.now();
     try {
-      const [manifestBytes, provenanceBytes] = await Promise.all([
-        this.fetchAsset(path, UPDATE_MANIFEST_NAME, MAX_MANIFEST_BYTES, signal),
-        this.fetchAsset(path, UPDATE_PROVENANCE_NAME, MAX_PROVENANCE_BYTES, signal),
-      ]);
-      const provenance = JSON.parse(provenanceBytes.toString('utf8')) as Bundle;
-      const manifest = await this.verifyManifestWithBundle(manifestBytes, provenance, signal);
-      const metadataBytes = Buffer.from(
-        JSON.stringify({
-          schemaVersion: 'mizar.update-envelope.v1',
-          manifestBase64: manifestBytes.toString('base64'),
-          provenance,
-        }),
-      );
+      const result = await fetchVerifiedMetadata({
+        origin,
+        maxBytes: MAX_ENVELOPE_BYTES,
+        signal,
+        fetcher: this.fetcher,
+        verify: verifyEnvelope,
+        onDiagnostic: (stage, { index, error }) => {
+          if (stage === 'metadata_fallback') {
+            this.diagnostic?.(
+              index === 0 ? 'github_metadata_fallback' : 'proxy_metadata_failed',
+              error,
+            );
+          }
+        },
+      });
       this.diagnostic?.('github_metadata', undefined, Date.now() - began);
-      return { manifest, metadataBytes };
+      return result;
     } catch (error) {
       const normalized = normalizeMetadataError(error);
       this.diagnostic?.('github_metadata', normalized, Date.now() - began);
@@ -179,18 +160,22 @@ export class StableSource {
     signal: AbortSignal,
     minimumVersion?: string,
   ): Promise<{ manifest: UpdateManifest; metadataBytes: Buffer }> {
-    const { manifest, metadataBytes } = await this.fetchAndVerifyManifest(undefined, signal);
-    if (minimumVersion && compareVersions(manifest.version, minimumVersion) < 0)
-      throw new Error('update_rollback_rejected');
-    return { manifest, metadataBytes };
+    return this.fetchAndVerifyManifest(undefined, signal, async (carrier, attemptSignal) => {
+      const manifest = await this.authenticateMetadata(carrier, attemptSignal);
+      if (minimumVersion && compareVersions(manifest.version, minimumVersion) < 0)
+        throw new Error('update_rollback_rejected');
+      return { manifest, metadataBytes: carrier };
+    });
   }
 
   async authenticateVersion(version: string, signal: AbortSignal): Promise<UpdateManifest> {
     if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version))
       throw new Error('update_version_invalid');
-    const { manifest } = await this.fetchAndVerifyManifest(version, signal);
-    if (manifest.version !== version) throw new Error('update_tag_mismatch');
-    return manifest;
+    return this.fetchAndVerifyManifest(version, signal, async (carrier, attemptSignal) => {
+      const manifest = await this.authenticateMetadata(carrier, attemptSignal);
+      if (manifest.version !== version) throw new Error('update_tag_mismatch');
+      return manifest;
+    });
   }
 }
 
@@ -204,5 +189,6 @@ function normalizeMetadataError(error: unknown): unknown {
 }
 
 export function installerUrl(manifest: UpdateManifest): string {
-  return `https://github.com/${UPDATE_REPOSITORY}/releases/download/v${manifest.version}/${manifest.installer.name}`;
+  const target = preferredInstaller(manifest);
+  return `https://github.com/${UPDATE_REPOSITORY}/releases/download/v${manifest.version}/${target.name}`;
 }

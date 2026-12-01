@@ -37,7 +37,7 @@
 ## 分发、镜像与应用内更新
 
 - **GitHub Releases** 是完整正式资产与可信元数据的唯一公开入口，国内网络环境通过 `config/distribution.json` 中的 `githubReleaseProxies` 加速回退；Box 镜像与跨工作流晋级链路已全面退役。
-- 客户端更新先通过 Sigstore / TUF 验证单层 `update-manifest.json` 及其 `update-manifest.sigstore.json` 来源证明，再校验安装包大小与 SHA-256。
+- 客户端更新先通过 Sigstore / TUF 验证单层 `update-envelope.json` 来源证明，再校验安装包大小与 SHA-256。
 - **过渡升级说明**：使用旧双层 `update-index.v2` / `machine-metadata.json` 协议的历史版本客户端，需通过发布页下载新版安装包手动覆盖升级一次，即可切入新的单层签名更新链路。
 
 ## 更新日志与发布正文

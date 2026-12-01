@@ -39,7 +39,7 @@ export function registerResourceRoutes(
           return reply.code(404).send({ error: 'resource_pack_unknown' });
         try {
           const store = current();
-          await store.repair(PACK_ID, prepareCurrentResource(recovery.manifest), { force: true });
+          await store.repair(PACK_ID, prepareCurrentResource(recovery.manifest));
           const status = store.getStatus(PACK_ID);
           app.log.info(
             {
@@ -114,12 +114,12 @@ export function registerResourceRoutes(
           .header('content-security-policy', "default-src 'none'; sandbox")
           .header('cache-control', 'no-store')
           .header('accept-ranges', 'bytes')
-          .header('content-length', result.bytes.length);
+          .header('content-length', result.contentLength);
         if (result.partial)
           reply
             .code(206)
             .header('content-range', `bytes ${result.start}-${result.end}/${result.totalBytes}`);
-        return reply.send(result.bytes);
+        return reply.send(result.stream);
       } catch (error) {
         app.log.warn(
           { stage: 'control_failure', error: diagnosticValue(error) },

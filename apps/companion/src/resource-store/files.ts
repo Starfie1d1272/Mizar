@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
+import { constants, createReadStream, type ReadStream } from 'node:fs';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative as relativePath, resolve, sep } from 'node:path';
 import { ResourceStoreError } from './contract.js';
 
@@ -8,7 +8,7 @@ export const limits = {
   files: 4096,
   totalBytes: 512 * 1024 * 1024,
   fileBytes: 128 * 1024 * 1024,
-  receiptBytes: 256 * 1024,
+  pointerBytes: 16 * 1024,
 };
 
 const types: Record<string, string> = {
@@ -52,11 +52,20 @@ export function checkPath(path: string): void {
 export async function safePath(root: string, relative = ''): Promise<string> {
   if (relative) checkPath(relative);
   const base = resolve(root);
-  const path = resolve(base, relative);
-  const within = relativePath(base, path);
+  const target = resolve(base, relative);
+  const within = relativePath(base, target);
   if (within === '..' || within.startsWith('..' + sep) || isAbsolute(within))
     throw new ResourceStoreError('resource_path_unsafe');
-  return path;
+  const realBase = await realpath(base).catch(() => base);
+  try {
+    const realTarget = await realpath(target);
+    const realWithin = relativePath(realBase, realTarget);
+    if (realWithin === '..' || realWithin.startsWith('..' + sep) || isAbsolute(realWithin))
+      throw new ResourceStoreError('resource_path_unsafe');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  return target;
 }
 
 export async function syncDirectory(path: string): Promise<void> {
@@ -81,11 +90,11 @@ export async function readJson(root: string, relative: string): Promise<unknown>
   const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const stat = await handle.stat();
-    if (!stat.isFile() || stat.size > limits.receiptBytes || stat.nlink !== 1)
+    if (!stat.isFile() || stat.size > limits.pointerBytes || stat.nlink !== 1)
       throw new ResourceStoreError('resource_pointer_invalid');
-    const buffer = Buffer.alloc(limits.receiptBytes + 1);
+    const buffer = Buffer.alloc(limits.pointerBytes + 1);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    if (bytesRead > limits.receiptBytes) throw new ResourceStoreError('resource_pointer_invalid');
+    if (bytesRead > limits.pointerBytes) throw new ResourceStoreError('resource_pointer_invalid');
     return JSON.parse(buffer.subarray(0, bytesRead).toString('utf8')) as unknown;
   } finally {
     await handle.close();
@@ -95,7 +104,7 @@ export async function readJson(root: string, relative: string): Promise<unknown>
 export async function atomicJson(
   path: string,
   value: unknown,
-  maxBytes = limits.receiptBytes,
+  maxBytes = limits.pointerBytes,
 ): Promise<void> {
   const body = JSON.stringify(value);
   if (!body || Buffer.byteLength(body) > maxBytes)
@@ -117,19 +126,23 @@ export async function atomicJson(
   }
 }
 
-export async function readRangeFile(
-  filePath: string,
-  relativePathName: string,
-  rangeHeader?: string,
-  signal?: AbortSignal,
-): Promise<{
-  bytes: Buffer;
+export interface RangeStreamResult {
+  stream: ReadStream;
+  contentLength: number;
   contentType: string;
   partial: boolean;
   start: number;
   end: number;
   totalBytes: number;
-}> {
+}
+
+export async function readRangeFile(
+  filePath: string,
+  relativePathName: string,
+  rangeHeader?: string,
+  signal?: AbortSignal,
+): Promise<RangeStreamResult> {
+  signal?.throwIfAborted();
   const type = contentType(relativePathName);
   let handle;
   try {
@@ -170,17 +183,14 @@ export async function readRangeFile(
       }
       partial = true;
     }
-    const length = totalBytes === 0 ? 0 : end - start + 1;
-    const bytes = Buffer.alloc(length);
-    let done = 0;
-    while (done < length) {
-      signal?.throwIfAborted();
-      const { bytesRead } = await handle.read(bytes, done, length - done, start + done);
-      if (!bytesRead) throw new ResourceStoreError('resource_io_failed');
-      done += bytesRead;
-    }
+    const contentLength = totalBytes === 0 ? 0 : end - start + 1;
+    const stream = createReadStream(filePath, {
+      start: 0,
+      ...(totalBytes === 0 ? { end: -1 } : { start, end }),
+    });
     return {
-      bytes,
+      stream,
+      contentLength,
       contentType: type,
       partial,
       start: totalBytes === 0 ? 0 : start,

@@ -16,7 +16,7 @@ export async function installOfficialPack({
       // Cached files are incomplete; fall through to repair from the verified manifest.
     }
   }
-  await store.repair(PACK_ID, prepareCurrentResource(resourceManifest), { signal, force: true });
+  await store.repair(PACK_ID, prepareCurrentResource(resourceManifest), { signal });
   const updated = store.getStatus(PACK_ID);
   if (updated.phase !== 'ready' || updated.activeVersion !== resourceManifest.version) {
     throw new Error('Default official resource identity is not active; installation is incomplete');

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, mkdtemp, rm, access } from 'node:fs/promises';
+import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { join, basename, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -59,7 +59,7 @@ export async function publicProductAssets(product) {
     throw new Error('Distinct qualified Core identity is required');
   paths.push(coreDistribution.archive);
   if (/^\d+\.\d+\.\d+$/.test(manifest.appVersion)) {
-    paths.push('update-manifest.json');
+    paths.push('update-envelope.json');
     const build = JSON.parse(await readFile(join(product, 'web-installer-build.json')));
     const name = `Mizar-v${manifest.appVersion}-Windows-x64-WebInstaller.exe`;
     const bytes = await readFile(join(product, name));
@@ -79,14 +79,7 @@ export async function publicProductAssets(product) {
     paths.some((name) => typeof name !== 'string' || name !== basename(name) || name.includes('..'))
   )
     throw new Error('发行路径无效');
-  if (/^\d+\.\d+\.\d+$/.test(manifest.appVersion)) {
-    try {
-      await access(join(product, 'update-manifest.sigstore.json'));
-      paths.push('update-manifest.sigstore.json');
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-  }
+
   return paths.map((name) => join(product, name));
 }
 export async function assetInventory(paths) {
@@ -281,7 +274,7 @@ export async function markLatest(release, api = githubApi, delay = wait) {
     if (difference < 0) throw new Error('Stable tag has a different latest release ID');
     if (current[difference] > version[difference]) return;
   }
-  if (!release.assets.some((asset) => asset.name === 'machine-metadata.json'))
+  if (!release.assets.some((asset) => asset.name === 'update-envelope.json'))
     throw new Error('Latest requires verified stable update metadata');
   await api([
     '--method',

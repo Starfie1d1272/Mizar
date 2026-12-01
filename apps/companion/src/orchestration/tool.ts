@@ -14,6 +14,7 @@ import {
 } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
 import { fetchJson } from '../distribution/http.js';
+import { getDistributionConfig } from '../distribution/sources.js';
 import { fetchVerifiedMetadata } from '../distribution/transfer.js';
 import { atomicJson, ensureDirectory, readJson, safePath } from '../resource-store/files.js';
 import { prepareIsolatedPack } from './prepare-pack.js';
@@ -457,13 +458,27 @@ export class MulnxTool {
   private async resolveRelease() {
     let release: MulnxRelease;
     try {
-      release = await latestMulnxRelease((url) =>
-        fetchJson(url, {
-          maxBytes: 512 * 1024,
-          signal: AbortSignal.timeout(15_000),
-          headers: { Accept: 'application/vnd.github+json' },
-        }),
-      );
+      release = await latestMulnxRelease(async (url) => {
+        const candidates = [
+          url,
+          ...getDistributionConfig().githubReleaseProxies.map(
+            (proxy) => `${proxy.replace(/\/+$/, '')}/${url}`,
+          ),
+        ];
+        let lastError: unknown;
+        for (const candidate of candidates) {
+          try {
+            return await fetchJson(candidate, {
+              maxBytes: 512 * 1024,
+              signal: AbortSignal.timeout(8_000),
+              headers: { Accept: 'application/vnd.github+json' },
+            });
+          } catch (error) {
+            lastError = error;
+          }
+        }
+        throw lastError;
+      });
       this.diagnostic('mulnx_upstream_check', {
         result: 'success',
         tag: release.tag,
@@ -909,7 +924,9 @@ export class MulnxTool {
     await mkdir(stage);
     try {
       const archive = join(stage, 'MulNX.7z');
-      const bundled = (await readJson(this.bundle, 'release.json')) as { release?: MulnxRelease };
+      const bundled = (await readJson(this.bundle, 'release.json').catch(() => null)) as {
+        release?: MulnxRelease;
+      } | null;
       const usingBundle = Boolean(bundled?.release && sameMulnxAsset(bundled.release, release));
       if (usingBundle) {
         this.phase = 'preparing-bundle';

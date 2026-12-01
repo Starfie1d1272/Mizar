@@ -6,13 +6,13 @@
 
 Stable 使用 `update-manifest.json`（结构标识 `mizar.update.v1`），包含仓库、正式版本、源码 SHA、中文更新说明、兼容的旧版范围（`minimumVersion` / `maximumVersionExclusive`）及 Windows x64 NSIS 安装包的名称、字节数、SHA-256 和内容摘要。中文更新说明从 CHANGELOG 提取为纯文本；客户端只显示文本，不执行 HTML、脚本或清单链接。
 
-检查匿名读取 GitHub 的 `releases/latest/download/update-manifest.json` 及其单一发布工作流 Sigstore 签名证明 `update-manifest.sigstore.json`，并验证其 Sigstore / TUF 来源证明：
+检查匿名读取 GitHub 的 `releases/latest/download/update-envelope.json`（`mizar.update-envelope.v1`，内含 `update-manifest.json` 与单一发布工作流 `release.yml` 的 Sigstore 证明），并验证其 Sigstore / TUF 来源证明：
 
 - 信任根由 Sigstore 内置 TUF 根负责更新、轮换与吊销，优先使用 `tufForceCache`，缺失、损坏或过期时刷新，不接受下载源指定的公钥或信任根；
 - GitHub 运输失败时才回退固定 `githubReleaseProxies` 加速源（只传输公开字节，不参与来源认证）；
 - 客户端保留已验证版本和摘要，拒绝回退（`minimumVersion`）及同版本换包；
-- 过渡升级说明：仍在使用旧双层 `update-index.v2` / `machine-metadata.json` 协议的旧版客户端无法自动识别单层 `update-manifest.json`，请通过发布页公告指引或手动下载新版安装包完成一次覆盖安装迁移；
-- MulNX 独立直连上游 GitHub Releases（保留 `Beta2.2.1` 兼容边界），下载资产与上游声明文件统一复用 `githubReleaseProxies` 镜像代理回退并校验 SHA-256，不参与 Mizar 主应用更新认证。
+- 过渡升级说明：仍在使用旧双层 `update-index.v2` / `machine-metadata.json` 协议的历史版本客户端（如 `v1.15.0`）无法自动识别单层 `update-envelope.json`，请通过发布页公告指引手动下载新版安装包完成一次覆盖安装迁移；旧版独立素材目录可在升级后按需重新准备（`epl-default/` 单指针布局独立管理）；
+- MulNX 独立直连上游 GitHub Releases（当前保留 `Beta2.2.1` 兼容版本过滤，新版本适配留待后续专项），元数据与 `MulNX.7z` 下载统一复用 `githubReleaseProxies` 镜像回退并校验 `MulNX.7z` 的 SHA-256；上游 `LICENSE.txt` / `COPYRIGHT.md` / `SECURITY.md` 从对应 tag 仓库直拉并限制 256 KiB 上限（上游未提供独立摘要）。
 
 ## 检查与下载
 

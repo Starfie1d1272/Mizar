@@ -14,8 +14,11 @@ import { atomicJson, ensureDirectory, readJson, readRangeFile, safePath } from '
 interface CurrentPointer {
   version: string;
   sha256: string;
+  manifestDigest: string;
   directory: string;
 }
+
+const VERSION_DIR_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[a-f0-9]{8})?$/;
 
 function parsePointer(value: unknown): CurrentPointer | null {
   if (!value || typeof value !== 'object') return null;
@@ -23,14 +26,15 @@ function parsePointer(value: unknown): CurrentPointer | null {
   if (
     !isVersion(record.version) ||
     !isSha256(record.sha256) ||
+    !isSha256(record.manifestDigest) ||
     typeof record.directory !== 'string' ||
-    !/^[a-zA-Z0-9._-]+$/.test(record.directory) ||
-    record.directory === 'staging'
+    !VERSION_DIR_PATTERN.test(record.directory)
   )
     return null;
   return {
     version: record.version as string,
     sha256: record.sha256 as string,
+    manifestDigest: record.manifestDigest as string,
     directory: record.directory,
   };
 }
@@ -49,13 +53,13 @@ export class ResourceStore {
   private readonly stagingRoot: string;
   private readonly pointerPath: string;
   private activeDirectory: string | null = null;
+  private activeManifestDigest: string | null = null;
   private status: ResourceStatus = {
     packId: PACK_ID,
     phase: 'missing',
     downloadedBytes: 0,
     activeVersion: null,
-    preparedVersion: null,
-    rollbackVersion: null,
+    activeSha256: null,
     failure: null,
   };
   private controller: AbortController | undefined;
@@ -93,8 +97,7 @@ export class ResourceStore {
           phase: 'missing',
           downloadedBytes: 0,
           activeVersion: null,
-          preparedVersion: null,
-          rollbackVersion: null,
+          activeSha256: null,
           failure: null,
         };
         return;
@@ -104,26 +107,26 @@ export class ResourceStore {
       if (!info.isDirectory() || info.isSymbolicLink())
         throw new ResourceStoreError('resource_pointer_invalid');
       this.activeDirectory = pointer.directory;
+      this.activeManifestDigest = pointer.manifestDigest;
       this.status = {
         packId: PACK_ID,
         phase: 'ready',
         downloadedBytes: 0,
         activeVersion: pointer.version,
-        preparedVersion: null,
-        rollbackVersion: null,
+        activeSha256: pointer.sha256,
         failure: null,
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
         this.options.diagnostic?.(PACK_ID, error);
       this.activeDirectory = null;
+      this.activeManifestDigest = null;
       this.status = {
         packId: PACK_ID,
         phase: 'missing',
         downloadedBytes: 0,
         activeVersion: null,
-        preparedVersion: null,
-        rollbackVersion: null,
+        activeSha256: null,
         failure: null,
       };
     }
@@ -132,12 +135,7 @@ export class ResourceStore {
   private async pruneUnusedDirectories(): Promise<void> {
     const entries = await readdir(this.packRoot, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
-      if (
-        entry.name === 'current.json' ||
-        entry.name === 'staging' ||
-        entry.name === this.activeDirectory
-      )
-        continue;
+      if (!VERSION_DIR_PATTERN.test(entry.name) || entry.name === this.activeDirectory) continue;
       if (entry.isDirectory()) {
         await rm(join(this.packRoot, entry.name), { recursive: true, force: true }).catch(() => {});
       }
@@ -158,18 +156,20 @@ export class ResourceStore {
     return [{ ...this.status }];
   }
 
-  isDeleting(ref?: { id: string }): Promise<boolean> {
-    return Promise.resolve(Boolean(ref && false));
-  }
-
-  async verifyExact(ref: { id: string; version: string }): Promise<void> {
+  async verifyExact(ref: { id: string; version: string; digest?: string }): Promise<void> {
     this.assertPack(ref.id);
-    if (!this.activeDirectory || this.status.activeVersion !== ref.version)
+    if (
+      !this.activeDirectory ||
+      this.status.activeVersion !== ref.version ||
+      (ref.digest !== undefined &&
+        this.activeManifestDigest !== ref.digest &&
+        this.status.activeSha256 !== ref.digest)
+    )
       throw new ResourceStoreError('resource_not_ready');
   }
 
   async readExact(
-    ref: { id: string; version: string },
+    ref: { id: string; version: string; digest?: string },
     filePath: string,
     signal?: AbortSignal,
   ): Promise<Awaited<ReturnType<typeof readRangeFile>>> {
@@ -193,7 +193,7 @@ export class ResourceStore {
   async repair(
     packId: string,
     prepare: PrepareOfficialResource,
-    options?: { signal?: AbortSignal; force?: boolean },
+    options?: { signal?: AbortSignal },
   ): Promise<void> {
     this.assertPack(packId);
     if (this.operation) throw new ResourceStoreError('resource_operation_conflict');
@@ -223,7 +223,11 @@ export class ResourceStore {
           },
         });
         signal.throwIfAborted();
-        if (!isVersion(prepared.version) || !isSha256(prepared.sha256))
+        if (
+          !isVersion(prepared.version) ||
+          !isSha256(prepared.sha256) ||
+          !isSha256(prepared.manifestDigest)
+        )
           throw new ResourceStoreError('resource_descriptor_invalid');
         this.status.phase = 'verifying';
 
@@ -238,28 +242,29 @@ export class ResourceStore {
           if (existing) targetDirName = `${prepared.version}-${randomUUID().slice(0, 8)}`;
         }
 
-        await rename(stageDir, join(this.packRoot, targetDirName));
         const commit = async () => {
+          await rename(stageDir, join(this.packRoot, targetDirName));
           await atomicJson(this.pointerPath, {
             version: prepared.version,
             sha256: prepared.sha256,
+            manifestDigest: prepared.manifestDigest,
             directory: targetDirName,
           } satisfies CurrentPointer);
           this.activeDirectory = targetDirName;
+          this.activeManifestDigest = prepared.manifestDigest;
           this.status = {
             packId: PACK_ID,
             phase: 'ready',
             downloadedBytes: this.status.downloadedBytes,
             activeVersion: prepared.version,
-            preparedVersion: null,
-            rollbackVersion: null,
+            activeSha256: prepared.sha256,
             failure: null,
           };
         };
 
         if (this.options.activateWhenSafe) {
           const activated = await this.options.activateWhenSafe(commit);
-          if (!activated) await commit();
+          if (!activated) throw new ResourceStoreError('resource_activation_deferred');
         } else {
           await commit();
         }

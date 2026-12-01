@@ -5,8 +5,7 @@ export interface ResourceStatus {
   phase: ResourcePhase;
   downloadedBytes: number;
   activeVersion: string | null;
-  preparedVersion: null;
-  rollbackVersion: null;
+  activeSha256: string | null;
   failure: string | null;
 }
 
@@ -15,7 +14,7 @@ export interface PrepareOfficialResource {
     directory: string;
     signal: AbortSignal;
     onProgress: (bytes: number) => void;
-  }): Promise<{ version: string; sha256: string }>;
+  }): Promise<{ version: string; sha256: string; manifestDigest: string }>;
 }
 
 export interface StoreOptions {

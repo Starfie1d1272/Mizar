@@ -54,9 +54,11 @@ export function registerResourceRuntime(
           ),
         activateWhenSafe: (commit) => options.activateWhenSafe(commit),
       });
+      const currentStatus = resources.getStatus(PACK_ID);
       if (
         options.config.manifest &&
-        resources.getStatus(PACK_ID).activeVersion !== options.config.manifest.version
+        (currentStatus.activeVersion !== options.config.manifest.version ||
+          currentStatus.activeSha256 !== options.config.manifest.sha256)
       ) {
         const bundleRoot = process.env.MIZAR_BUNDLE_ROOT;
         let isCore = options.config.required === true;
@@ -117,7 +119,8 @@ export function registerCompanionStaticWeb(
     ...(webRoot === undefined ? {} : { webRoot }),
     readResource: async (path, range, signal) => {
       const store = readResources();
-      if (!store || !isOfficialWebResource(path)) return undefined;
+      if (!store || !isOfficialWebResource(path) || !store.getStatus(PACK_ID).activeVersion)
+        return undefined;
       return store.read(PACK_ID, path, range, signal);
     },
   });

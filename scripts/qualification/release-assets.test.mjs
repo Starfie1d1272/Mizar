@@ -233,7 +233,7 @@ test('Latest advances after machine metadata exists and historical recovery cann
     draft: false,
     prerelease: false,
     published_at: 'now',
-    assets: [{ name: 'machine-metadata.json' }],
+    assets: [{ name: 'update-envelope.json' }],
   };
   const writes = [];
   const api = (args) => {

@@ -6,6 +6,7 @@ import { join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 export const MULNX_REPOSITORY = 'Co1Swet/MulNX_CS2';
+/** Current compatible MulNX release tag; newer upstream tags wait on #1087 launcher alignment. */
 export const MULNX_COMPATIBLE_TAG = 'Beta2.2.1';
 export const SEVEN_ZIP = {
   version: '26.04',
