@@ -40,6 +40,7 @@ async function rig() {
     scene: 'personal-program',
     output: false,
     failVirtualCamStatus: false,
+    failNextSceneItemRead: false,
     marker: undefined as unknown,
     inputListReads: 0,
     inputs: [] as { inputUuid: string; inputName: string; inputKind: string }[],
@@ -52,8 +53,10 @@ async function rig() {
     nextSceneOnScreenshot: undefined as string | undefined,
   };
   const writes: string[] = [];
+  let collectionGeneration = 0;
   let notify: (type: string, data: object) => void = () => {};
   const rpc: ObsRpc = {
+    observationContext: () => ({ connectionId: '1', collectionGeneration, inputGeneration: 0 }),
     call: async (type, data) => {
       state.calls.push(type);
       if (/^(Set|Create|Start|Stop)/.test(type)) writes.push(type);
@@ -103,6 +106,10 @@ async function rig() {
         return { inputs: state.inputs };
       }
       if (type === 'GetSceneItemList') {
+        if (state.failNextSceneItemRead) {
+          state.failNextSceneItemRead = false;
+          throw new Error('scene items temporarily unavailable');
+        }
         const sceneName = String(data?.sceneName ?? data?.sceneUuid ?? '');
         return { sceneItems: state.sceneItems.get(sceneName) ?? [] };
       }
@@ -145,6 +152,7 @@ async function rig() {
   await server.register(websocket);
   const sockets = new Set<{ send(data: string): void }>();
   notify = (eventType, eventData) => {
+    if (/^CurrentSceneCollectionChang/.test(eventType)) collectionGeneration++;
     for (const socket of sockets)
       socket.send(JSON.stringify({ op: 5, d: { eventType, eventData, eventIntent: 1023 } }));
   };
@@ -186,9 +194,13 @@ async function rig() {
     port: Number(new URL(endpoint).port),
     password: '',
   });
-  const bind = () =>
-    new ManagedObsResources(path + '.collection.json').bind(rpc, endpoint, 'http://127.0.0.1:3000');
-  return { path, state, scenes, writes, bind, store, notify, server };
+  const bind = (call = rpc.call) =>
+    new ManagedObsResources(path + '.collection.json').bind(
+      { ...rpc, call },
+      endpoint,
+      'http://127.0.0.1:3000',
+    );
+  return { path, state, scenes, writes, bind, store, notify, server, rpc };
 }
 
 it('confirms an output already started on the observed connection without a second start', async () => {
@@ -259,7 +271,7 @@ it('reuses the visual input inventory for preparation observations', async () =>
     scene: expect.any(String),
     message: expect.any(String),
   });
-  expect(f.state.inputListReads - before).toBe(6);
+  expect(f.state.inputListReads - before).toBeLessThanOrEqual(4);
   expect(f.writes).toEqual([]);
 });
 
@@ -268,7 +280,6 @@ it('rechecks after an OBS upgrade, prepares video on the supported major, and pe
   const adapter = new ObsAdapter(
     f.store,
     'http://127.0.0.1:3000',
-    undefined,
     undefined,
     undefined,
     new ObsVideoTransaction(f.path + '.video.json'),
@@ -323,6 +334,112 @@ it('keeps the original program across preparation retries and restores it after 
   // Changing carries the OLD collection; this must not be mistaken for outside control.
   expect(events).toEqual([]);
   expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
+});
+
+it.each(['CreateSceneCollection', 'SetCurrentSceneCollection'])(
+  'persists the original collection and program before %s, so loss of that reply is recoverable',
+  async (request) => {
+    const f = await rig();
+    const path = f.path + '.collection.json';
+    const creating = request === 'CreateSceneCollection';
+    if (!creating) {
+      const existing = await f.bind();
+      await existing.prepareManagedCollection!(true, existing);
+      await existing.restoreManagedCollection!();
+    }
+    let disconnected = false;
+    const managed = await f.bind(async (type, data) => {
+      if (disconnected) throw new Error('OBS connection lost');
+      if (type !== request) return f.rpc.call(type, data);
+      const [entry] = JSON.parse(await readFile(path, 'utf8'));
+      expect(entry.returnTo).toEqual({ collection: '个人', sceneUuid: 'personal-program' });
+      expect(f.state.marker).toBe(entry.instance);
+      if (creating) expect(entry.roles).toEqual({});
+      await f.rpc.call(type, data);
+      disconnected = true;
+      throw new Error('OBS connection lost');
+    });
+    await expect(managed.prepareManagedCollection!(true, managed)).rejects.toThrow();
+    expect(f.state.collection).toBe(OBS_COLLECTION);
+    expect(await f.store.managedResources.hasPendingReturn()).toBe(true);
+
+    const restarted = await f.bind();
+    if (creating) {
+      await expect(restarted.observeManagedResources!()).rejects.toMatchObject({
+        code: 'collection_ownership_unknown',
+      });
+    }
+    await restarted.restoreManagedCollection!();
+    expect(f.state.collection).toBe('个人');
+    expect(f.state.scene).toBe('personal-program');
+    expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
+  },
+);
+
+it.each([false, true])(
+  'clears the new snapshot when the failed switch stays in or returns to the original collection (rollback: %s)',
+  async (rollback) => {
+    const f = await rig();
+    const initial = await f.bind();
+    await initial.prepareManagedCollection!(true, initial);
+    await initial.restoreManagedCollection!();
+    const managed = await f.bind(async (type, data) => {
+      if (type !== 'SetCurrentSceneCollection' || data?.sceneCollectionName !== OBS_COLLECTION)
+        return f.rpc.call(type, data);
+      if (rollback) await f.rpc.call(type, data);
+      throw new Error('OBS switch failed');
+    });
+    await expect(managed.prepareManagedCollection!(true, managed)).rejects.toThrow(
+      'OBS switch failed',
+    );
+    expect(f.state.collection).toBe('个人');
+    expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
+  },
+);
+
+it('reuses the ownership proof across writes and drops it when the collection changes', async () => {
+  const f = await rig();
+  const initial = await f.bind();
+  await initial.prepareManagedCollection!(true, initial);
+  const managed = await f.bind();
+  f.state.calls.length = 0;
+
+  const setScene = () => managed.call('SetCurrentProgramScene', { sceneUuid: 'managed-bootstrap' });
+  await setScene();
+  await setScene();
+  for (const request of [
+    'GetSceneCollectionList',
+    'GetPersistentData',
+    'GetInputList',
+    'GetSceneList',
+  ])
+    expect(f.state.calls.filter((call) => call === request)).toHaveLength(1);
+
+  f.notify('CurrentSceneCollectionChanging', { sceneCollectionName: OBS_COLLECTION });
+  f.scenes.set(OBS_COLLECTION, ['foreign-scene']);
+  f.state.scene = 'foreign-scene';
+  f.notify('CurrentSceneCollectionChanged', { sceneCollectionName: OBS_COLLECTION });
+  f.writes.length = 0;
+  await expect(setScene()).rejects.toThrow('无法确认');
+  await expect(managed.prepareManagedCollection!(true, managed)).rejects.toThrow('无法确认');
+  expect(f.writes).toEqual([]);
+});
+
+it('does not read back or persist source settings after writes', async () => {
+  const f = await rig();
+  const initial = await f.bind();
+  await initial.prepareManagedCollection!(true, initial);
+  const mic = { uuid: 'mic-existing', kind: 'wasapi_input_capture' };
+  await seedManagedScenes(f, { 麦克风: mic });
+  f.state.inputs = [{ inputName: '麦克风', inputUuid: mic.uuid, inputKind: mic.kind }];
+  const original = await readFile(f.path + '.collection.json', 'utf8');
+  const managed = await f.bind();
+  await managed.call('SetInputSettings', {
+    inputUuid: mic.uuid,
+    inputSettings: { device_id: 'abc' },
+  });
+  expect(f.state.calls).not.toContain('GetInputSettings');
+  expect(await readFile(f.path + '.collection.json', 'utf8')).toBe(original);
 });
 
 it('returns to the owned collection without overwriting the original, and retains blocked restoration', async () => {
@@ -439,7 +556,6 @@ it('production finish restores the original program and retries the website hand
       setResourceActivationPending: () => {},
     } as unknown as ProductionDependencies['scenes'],
     obs: adapter,
-    music: () => undefined,
     camera: () => undefined,
     demo: () => undefined,
     observer: { endProduction: () => {} } as ProductionDependencies['observer'],
@@ -566,6 +682,42 @@ it('syncs managed microphone across all scenes on OBS SceneItemEnableStateChange
   expect(f.writes.filter((w) => w === 'SetSceneItemEnabled')).toHaveLength(desired.length - 1);
 });
 
+it('retries recovery after a transient scene item RPC failure and converges microphone state', async () => {
+  const f = await rig();
+  const managed = await f.bind();
+  await managed.prepareManagedCollection!(true, managed);
+  const mic = { uuid: 'mic-uuid-live', kind: 'wasapi_input_capture' };
+  const desired = await seedManagedScenes(f, { 麦克风: mic });
+  f.state.inputs = [{ inputUuid: mic.uuid, inputName: '麦克风', inputKind: mic.kind }];
+  for (const [index, scene] of desired.entries()) {
+    f.state.sceneItems.set(scene.sceneName, [
+      { sceneItemId: 6, sourceUuid: mic.uuid, sourceName: '麦克风', sceneItemEnabled: index === 0 },
+    ]);
+  }
+  const enabled = () =>
+    [...f.state.sceneItems.values()].filter(([mic]) => mic?.sceneItemEnabled).length;
+  const adapter = new ObsAdapter(f.store, 'http://127.0.0.1:3000');
+  cleanups.push(() => adapter.close());
+  await adapter.outputStatus(false);
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    f.state.failNextSceneItemRead = true;
+    adapter.startRecovery();
+    await adapter.settleAutomatic();
+    expect(f.state.failNextSceneItemRead).toBe(false);
+    expect(enabled()).toBe(1);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(enabled()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await adapter.settleAutomatic();
+    expect(enabled()).toBe(desired.length);
+  } finally {
+    adapter.pauseAutomatic();
+    vi.useRealTimers();
+  }
+});
+
 it('returns structured preview reasons, deduplicates preview diagnostics, and wakes browser recovery when output stops', async () => {
   const f = await rig();
   const managed = await f.bind();
@@ -609,7 +761,7 @@ it('returns structured preview reasons, deduplicates preview diagnostics, and wa
   );
   cleanups.push(() => adapter.close());
   // Browser recovery stays silent while output status is unknown, and never calls PressInputPropertiesButton.
-  adapter.startBrowserRecovery(() => true);
+  adapter.startRecovery(() => true);
   await new Promise((r) => setTimeout(r, 30));
   expect(f.state.calls).not.toContain('PressInputPropertiesButton');
   expect(diagnostics.filter((d) => d === 'obs_browser_recovery')).toEqual([]);
@@ -617,7 +769,7 @@ it('returns structured preview reasons, deduplicates preview diagnostics, and wa
 
   // Browser recovery stays silent while streaming and wakes when stream stops.
   f.state.calls.length = 0;
-  adapter.startBrowserRecovery(() => true);
+  adapter.startRecovery(() => true);
   await new Promise((r) => setTimeout(r, 50));
   expect(f.state.calls).not.toContain('PressInputPropertiesButton');
   expect(diagnostics.filter((d) => d === 'obs_browser_recovery')).toEqual([]);
@@ -645,11 +797,11 @@ it('returns structured preview reasons, deduplicates preview diagnostics, and wa
 
   // Unknown extra output stays silent, then wakes browser recovery via refresh() readback with zero OBS events.
   f.state.failVirtualCamStatus = true;
-  const readbackAdapter = new ObsAdapter(f.store, 'http://127.0.0.1:3000');
+  const readbackAdapter = new ObsAdapter(new ObsConfigStore(f.path), 'http://127.0.0.1:3000');
   cleanups.push(() => readbackAdapter.close());
   await readbackAdapter.outputStatus(false);
   f.state.calls.length = 0;
-  readbackAdapter.startBrowserRecovery(() => true);
+  readbackAdapter.startRecovery(() => true);
   await new Promise((r) => setTimeout(r, 30));
   expect(f.state.calls).not.toContain('PressInputPropertiesButton');
   f.state.failVirtualCamStatus = false;

@@ -1,3 +1,4 @@
+import { isDesktopHost } from '../workspace/desktop-transport';
 import {
   productionExitEvidenceSchema,
   type ProductionExitEvidence,
@@ -87,7 +88,7 @@ const toolPaths = {
   'game-picture': '/workspace/game-picture',
 };
 export async function openTool(tool: Tool, presetId?: string) {
-  if (window.__TAURI_INTERNALS__) {
+  if (isDesktopHost()) {
     if (tool === 'bp') await desktopInvoke('open_main', { path: toolPaths[tool] });
     else await desktopInvoke('open_tool', { tool, presetId });
   } else {
@@ -112,7 +113,7 @@ export async function openTool(tool: Tool, presetId?: string) {
   }
 }
 export async function openRivalHubAuthorization(url: string, popup?: Window | null) {
-  if (window.__TAURI_INTERNALS__) await desktopInvoke('open_rivalhub_authorization', { url });
+  if (isDesktopHost()) await desktopInvoke('open_rivalhub_authorization', { url });
   else if (popup && !popup.closed) popup.location.replace(url);
   else window.open(url, 'mizar-rivalhub');
 }
@@ -172,7 +173,7 @@ export async function checkObsBeforeLaunch(
   onAudioWarning?: (message: string) => void,
 ) {
   // Installation is checkable before launch; fresh telemetry is not.
-  if (window.__TAURI_INTERNALS__) {
+  if (isDesktopHost()) {
     const gsi = await desktopInvoke('gsi_status', undefined, task);
     if (!gsi.installed || gsi.conflict) {
       window.location.assign('/settings?tab=gsi&prepare=1');
@@ -236,7 +237,7 @@ export type ExternalGameIdentity = { pid: number; created: string };
 let pendingEntry: AbortController | undefined;
 let activeEntryId: string | undefined;
 export async function cancelProductionEntry() {
-  if (!window.__TAURI_INTERNALS__) return;
+  if (!isDesktopHost()) return;
   pendingEntry?.abort();
   await desktopInvoke('cancel_workspace_entry', { entryId: activeEntryId ?? null });
 }
@@ -306,7 +307,7 @@ export async function productionAction(
     action === 'enter' && state.mode === 'preparation' ? new AbortController() : undefined;
   if (entryAbort) pendingEntry = entryAbort;
   try {
-    if (window.__TAURI_INTERNALS__ && action === 'finish') {
+    if (isDesktopHost() && action === 'finish') {
       await desktopInvoke('finish_workspace', confirmation, task);
       const production = await fetch('/local/v1/production', {
         cache: 'no-store',
@@ -326,7 +327,7 @@ export async function productionAction(
         task.finish('unconfirmed', { reason: 'local_cleanup_evidence_pending' });
         return task.result;
       }
-    } else if (window.__TAURI_INTERNALS__ && action === 'enter') {
+    } else if (isDesktopHost() && action === 'enter') {
       await enterDesktopWorkspace(
         { expectedRevision: state.revision, preserveSettings, external },
         task,
@@ -334,7 +335,7 @@ export async function productionAction(
       );
     } else {
       await command('/operator/production', { action, expectedRevision: state.revision }, task);
-      if (window.__TAURI_INTERNALS__)
+      if (isDesktopHost())
         await desktopInvoke('present_production', { live: action === 'enter' }, task);
       else window.location.assign(action === 'enter' ? '/workspace' : '/');
     }

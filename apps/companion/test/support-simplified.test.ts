@@ -21,7 +21,8 @@ import { createDemoMutationGuard } from '../src/demo-test/mutation-guard.js';
 import { createLocalWebOriginPolicy } from '../src/local-web/origin-policy.js';
 import { PerformanceWindow } from '../src/support/performance-window.js';
 import { registerSupportRoutes } from '../src/support/routes.js';
-import { redactObsNativeText } from '../src/obs/native-evidence.js';
+import { projectObsCaptureDiagnostic } from '../src/obs/capture-diagnostic.js';
+import { collectObsNativeEvidence, redactObsNativeText } from '../src/obs/native-evidence.js';
 import { ProgramChatNativeInput } from '../src/program-chat/native-input.js';
 import { SessionJournal } from '../src/support/session-journal.js';
 import { createSupportBundle } from '../src/support/support-bundle.js';
@@ -287,9 +288,13 @@ test('demo trial still allows feedback and local bundle; same-origin browser dow
   assert.equal(feedback.statusCode, 200);
 });
 test('incident pre-window is durable immediately, redacted, and writes are dropped when the directory cannot shrink', async (t) => {
-  const { logsDirectory } = await logsRoot(t, 'mizar-incident-early-');
+  const root = await mkdtemp(join(tmpdir(), 'mizar-incident-early-'));
+  const logsDirectory = join(root, 'logs');
   const journal = new SessionJournal(logsDirectory);
-  t.after(() => journal.close());
+  t.after(async () => {
+    await journal.close();
+    await rm(root, { recursive: true, force: true });
+  });
   let now = 0;
   const window = new PerformanceWindow(journal, () => now, logsDirectory);
   for (let n = 0; n < 8; n++) {
@@ -470,12 +475,144 @@ test('Host-shaped desktop logs are consumed by ProgramChatNativeInput', async (t
   assert.equal(input.health().invalidRecords, 0);
   await input.close();
 });
-test('OBS log redaction keeps whole logs while summaries stay capped', () => {
-  const log = Array.from({ length: 200 }, (_, i) => 'info: line ' + i + ' ok').join('\n');
-  const exported = log
+function obsLogTimestamp(date: Date) {
+  return [date.getHours(), date.getMinutes(), date.getSeconds()]
+    .map((field) => String(field).padStart(2, '0'))
+    .join(':');
+}
+
+function obsLogName(date: Date) {
+  const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((field) => String(field).padStart(2, '0'))
+    .join('-');
+  return day + ' ' + obsLogTimestamp(date).replaceAll(':', '-') + '.txt';
+}
+
+test('OBS capture diagnostic uses recent failures from the running portable OBS session', async (t) => {
+  const { root } = await logsRoot(t, 'mizar-obs-capture-');
+  const install = join(root, 'portable');
+  const logs = join(install, 'config', 'obs-studio', 'logs');
+  await mkdir(logs, { recursive: true });
+  await writeFile(join(install, 'obs_portable_mode.txt'), '');
+  const now = Date.now();
+  const started = new Date(now - 2000);
+  const stamp = obsLogTimestamp(started);
+  const filename = join(logs, obsLogName(started));
+  const collect = () =>
+    collectObsNativeEvidence({
+      platform: 'win32',
+      appData: root,
+      now: () => now,
+      readProcesses: async () => [
+        {
+          role: 'obs',
+          pid: 23,
+          startedAt: started.toISOString(),
+          elevated: false,
+          elevationError: null,
+          allowThirdParty: null,
+          portable: false,
+          executablePath: join(install, 'bin', '64bit', 'obs64.exe'),
+        },
+      ],
+    });
+
+  await writeFile(
+    filename,
+    [
+      stamp + ".000: [game-capture: '游戏画面'] hook_direct: could not open process: cs2.exe (5)",
+      stamp + ".001: [game-capture: '其他游戏'] d3d11 shared texture capture successful",
+      stamp + '.002: D3D11 GPU priority setup failed (not admin?)',
+      stamp + ".003: [game-capture: '游戏画面'] hook not loaded yet, retrying..",
+      '',
+    ].join('\n'),
+  );
+  const evidence = await collect();
+  assert.equal(evidence.roots.at(-1)?.location, 'portable_process');
+  assert.equal('executablePath' in evidence.processes[0]!, false);
+  assert.deepEqual(projectObsCaptureDiagnostic(evidence, now), {
+    state: 'needs_attention',
+    reason: 'hook_pending',
+    code: null,
+    owner: 'unknown',
+    lastFailure: { reason: 'access_denied', code: 5 },
+  });
+  assert.equal(projectObsCaptureDiagnostic(evidence, now, now).state, 'unknown');
+
+  await writeFile(
+    filename,
+    stamp + ".000: [window-capture: '游戏画面'] [WGC] Failed to get window\n",
+  );
+  assert.equal(
+    (await collect()).roots.at(-1)?.logs[0]?.latestCaptureEvent?.category,
+    'window_capture',
+  );
+
+  await writeFile(filename, stamp + '.000: Device Removed Reason: 887A0005\n');
+  const renderer = await collect();
+  assert.equal(renderer.roots.at(-1)?.logs[0]?.latestCaptureEvent?.category, 'renderer');
+  assert.equal(projectObsCaptureDiagnostic(renderer, now).code, 0x887a0005);
+
+  await writeFile(
+    filename,
+    stamp + ".000: [game-capture: '游戏画面'] d3d11 shared texture capture successful\n",
+  );
+  assert.equal(projectObsCaptureDiagnostic(await collect(), now).state, 'reported_success');
+});
+
+test('support ZIP retains the full OBS log and redacts credentials from OBS configuration', async (t) => {
+  const { root, logsDirectory } = await logsRoot(t, 'mizar-obs-export-');
+  const obs = join(root, 'obs-studio');
+  const profile = join(obs, 'basic', 'profiles', 'Production');
+  const websocket = join(obs, 'plugin_config', 'obs-websocket');
+  const logs = join(obs, 'logs');
+  await mkdir(profile, { recursive: true });
+  await mkdir(websocket, { recursive: true });
+  await mkdir(logs, { recursive: true });
+  await writeFile(join(obs, 'user.ini'), '[Basic]\r\nProfileDir=Production\r\n');
+  const streamKey = "unique'stream'value";
+  const wsPassword = 'websocket-value-4139';
+  await writeFile(join(profile, 'service.json'), JSON.stringify({ settings: { key: streamKey } }));
+  await writeFile(join(websocket, 'config.json'), JSON.stringify({ server_password: wsPassword }));
+  const longLine = 'payload ' + 'p'.repeat(6000) + ' end-of-long-line';
+  const log = [
+    "11:12:00.000: [game-capture: '游戏画面'] attempting to hook process: cs2.exe",
+    longLine,
+    ...Array.from({ length: 800 }, (_, i) => 'info ' + i + ' ' + 'y'.repeat(800)),
+    '11:13:00.000: value ' + streamKey,
+    '11:13:01.000: value ' + wsPassword,
+    '11:13:02.000: end-of-file',
+    '',
+  ].join('\n');
+  assert.ok(Buffer.byteLength(log) > 512 * 1024);
+  await writeFile(join(logs, obsLogName(new Date())), log);
+
+  const result = await createSupportBundle({
+    logsDirectory,
+    collectObsEvidence: (options) =>
+      collectObsNativeEvidence({
+        ...options,
+        platform: 'win32',
+        appData: root,
+        readProcesses: async () => [],
+      }),
+  });
+  const zip = unzipSync(await readFile(result.path));
+  const exported = Buffer.from(zip['obs/root-0-0.log']!).toString();
+  const expected = log
+    .replaceAll(streamKey, '[redacted]')
+    .replaceAll(wsPassword, '[redacted]')
     .split('\n')
     .map((line) => redactObsNativeText(line, Infinity))
     .join('\n');
-  assert.equal(exported, log);
-  assert.equal(redactObsNativeText('x'.repeat(1000)).length, 320);
+  assert.equal(exported, expected);
+  assert.ok(exported.includes(longLine));
+  assert.ok(exported.includes('info 399 '));
+  assert.ok(exported.endsWith('11:13:02.000: end-of-file\n'));
+  const bundleText = Object.values(zip)
+    .map((bytes) => Buffer.from(bytes).toString())
+    .join('\n');
+  assert.ok(!bundleText.includes(streamKey) && !bundleText.includes(wsPassword));
+  assert.ok(!bundleText.includes('unique[quoted value]value'));
+  assert.equal(redactObsNativeText(longLine).length, 320);
 });

@@ -1,15 +1,16 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir, rename, unlink, type FileHandle } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { constants, type ReadStream } from 'node:fs';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative as relativePath, resolve, sep } from 'node:path';
-import { ResourceStoreError, type TrustedPack } from './contract.js';
+import { ResourceStoreError } from './contract.js';
 
 export const limits = {
   files: 4096,
   totalBytes: 512 * 1024 * 1024,
   fileBytes: 128 * 1024 * 1024,
-  receiptBytes: 2 * 1024 * 1024,
+  pointerBytes: 16 * 1024,
 };
+
 const types: Record<string, string> = {
   json: 'application/json',
   jsonl: 'application/x-ndjson',
@@ -42,174 +43,46 @@ export function checkPath(path: string): void {
     if (
       !/^[a-zA-Z0-9_][a-zA-Z0-9_. -]*$/.test(part) ||
       /[. ]$/.test(part) ||
-      /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(part)
+      /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)
     )
       throw new ResourceStoreError('resource_path_invalid');
   }
 }
 
-export function checkDescriptor(pack: TrustedPack, packId: string): TrustedPack {
-  if (
-    !pack ||
-    pack.packId !== packId ||
-    typeof pack.packVersion !== 'string' ||
-    !pack.packVersion.length ||
-    pack.packVersion.length > 128 ||
-    (pack.manifestSha256 !== undefined && !/^[a-f0-9]{64}$/.test(pack.manifestSha256)) ||
-    typeof pack.compatible !== 'boolean' ||
-    !Array.isArray(pack.files) ||
-    !pack.files.length ||
-    pack.files.length > limits.files
-  )
-    throw new ResourceStoreError('resource_descriptor_invalid');
-  let total = 0;
-  const names = new Set<string>();
-  const files = pack.files.map((file: TrustedPack['files'][number]) => {
-    checkPath(file.path);
-    contentType(file.path);
-    const key = file.path.toLowerCase();
-    if (
-      typeof file.sha256 !== 'string' ||
-      names.has(key) ||
-      !Number.isSafeInteger(file.bytes) ||
-      file.bytes < 0 ||
-      file.bytes > limits.fileBytes ||
-      !/^[a-f0-9]{64}$/.test(file.sha256)
-    )
-      throw new ResourceStoreError('resource_descriptor_invalid');
-    names.add(key);
-    total += file.bytes;
-    return { path: file.path, bytes: file.bytes, sha256: file.sha256 };
-  });
-  if (total > limits.totalBytes) throw new ResourceStoreError('resource_size_exceeded');
-  return {
-    packId,
-    packVersion: pack.packVersion,
-    ...(pack.manifestSha256 === undefined ? {} : { manifestSha256: pack.manifestSha256 }),
-    compatible: pack.compatible,
-    files,
-  };
-}
-
 export async function safePath(root: string, relative = ''): Promise<string> {
   if (relative) checkPath(relative);
   const base = resolve(root);
-  const path = resolve(base, relative);
-  const within = relativePath(base, path);
+  const target = resolve(base, relative);
+  const within = relativePath(base, target);
   if (within === '..' || within.startsWith('..' + sep) || isAbsolute(within))
     throw new ResourceStoreError('resource_path_unsafe');
-  return path;
-}
-
-export async function checkTree(root: string): Promise<void> {
-  await safePath(root);
-  let count = 0,
-    bytes = 0;
-  const walk = async (directory: string, depth: number): Promise<void> => {
-    if (depth > 16) throw new ResourceStoreError('resource_size_exceeded');
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      if (++count > limits.files * 2) throw new ResourceStoreError('resource_size_exceeded');
-      const path = join(directory, entry.name);
-      const stat = await lstat(path);
-      if (
-        stat.isSymbolicLink() ||
-        (!stat.isDirectory() && !stat.isFile()) ||
-        (stat.isFile() && stat.nlink !== 1)
-      )
-        throw new ResourceStoreError('resource_path_unsafe');
-      if (stat.isDirectory()) await walk(path, depth + 1);
-      else {
-        bytes += stat.size;
-        if (stat.size > limits.fileBytes || bytes > limits.totalBytes + limits.receiptBytes)
-          throw new ResourceStoreError('resource_size_exceeded');
-      }
-    }
-  };
-  await walk(root, 0);
-}
-
-type TrustedFile = TrustedPack['files'][number];
-async function readBlock(
-  handle: FileHandle,
-  buffer: Buffer,
-  length: number,
-  offset: number,
-  signal: AbortSignal,
-) {
-  let done = 0;
-  while (done < length) {
-    signal.throwIfAborted();
-    const { bytesRead } = await handle.read(buffer, done, length - done, offset + done);
-    if (!bytesRead) throw new ResourceStoreError('resource_size_mismatch');
-    done += bytesRead;
-  }
-  return buffer.subarray(0, length);
-}
-
-export async function verifiedRead(
-  root: string,
-  file: TrustedFile,
-  signal: AbortSignal,
-  consume: (chunk: Buffer, offset: number) => void | Promise<void>,
-): Promise<string> {
-  signal.throwIfAborted();
-  const path = await safePath(root, file.path);
-  const handle = await open(path, 'r');
+  const realBase = await realpath(base).catch(() => base);
   try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.size !== file.bytes || stat.size > limits.fileBytes)
-      throw new ResourceStoreError('resource_size_mismatch');
-    const buffer = Buffer.allocUnsafe(64 * 1024);
-    for (let offset = 0; offset < file.bytes; offset += buffer.length) {
-      const chunk = await readBlock(
-        handle,
-        buffer,
-        Math.min(buffer.length, file.bytes - offset),
-        offset,
-        signal,
-      );
-      await consume(chunk, offset);
-    }
-    signal.throwIfAborted();
-    return path;
+    const realTarget = await realpath(target);
+    const realWithin = relativePath(realBase, realTarget);
+    if (realWithin === '..' || realWithin.startsWith('..' + sep) || isAbsolute(realWithin))
+      throw new ResourceStoreError('resource_path_unsafe');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  return target;
+}
+
+export async function syncDirectory(path: string): Promise<void> {
+  if (process.platform === 'win32') return;
+  const handle = await open(path, constants.O_RDONLY);
+  try {
+    await handle.sync();
   } finally {
     await handle.close();
   }
 }
 
-export async function verifyInstalledFile(
-  root: string,
-  file: TrustedFile,
-  signal: AbortSignal,
-): Promise<void> {
-  const digest = createHash('sha256');
-  await verifiedRead(root, file, signal, (chunk) => {
-    digest.update(chunk);
-  });
-  if (digest.digest('hex') !== file.sha256)
-    throw new ResourceStoreError('resource_integrity_failed');
-}
-
-export async function verifiedRange(
-  root: string,
-  file: TrustedFile,
-  signal: AbortSignal,
-  start: number,
-  destination: Buffer,
-): Promise<number> {
-  signal.throwIfAborted();
-  if (start < 0 || start + destination.length > file.bytes || file.bytes > limits.fileBytes)
-    throw new ResourceStoreError('resource_size_mismatch');
-  const handle = await open(await safePath(root, file.path), 'r');
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.size !== file.bytes)
-      throw new ResourceStoreError('resource_size_mismatch');
-    await readBlock(handle, destination, destination.length, start, signal);
-    return destination.length;
-  } finally {
-    await handle.close();
-  }
+export async function ensureDirectory(path: string): Promise<void> {
+  await mkdir(path, { recursive: true, mode: 0o700 });
+  const stat = await lstat(path);
+  if (!stat.isDirectory() || stat.isSymbolicLink())
+    throw new ResourceStoreError('resource_path_unsafe');
 }
 
 export async function readJson(root: string, relative: string): Promise<unknown> {
@@ -217,12 +90,11 @@ export async function readJson(root: string, relative: string): Promise<unknown>
   const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const stat = await handle.stat();
-    if (!stat.isFile() || stat.size > limits.receiptBytes || stat.nlink !== 1)
-      throw new ResourceStoreError('resource_receipt_invalid');
-    // Bounded even if another local process extends the file after stat.
-    const buffer = Buffer.alloc(limits.receiptBytes + 1);
+    if (!stat.isFile() || stat.size > limits.pointerBytes || stat.nlink !== 1)
+      throw new ResourceStoreError('resource_pointer_invalid');
+    const buffer = Buffer.alloc(limits.pointerBytes + 1);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    if (bytesRead > limits.receiptBytes) throw new ResourceStoreError('resource_receipt_invalid');
+    if (bytesRead > limits.pointerBytes) throw new ResourceStoreError('resource_pointer_invalid');
     return JSON.parse(buffer.subarray(0, bytesRead).toString('utf8')) as unknown;
   } finally {
     await handle.close();
@@ -232,11 +104,11 @@ export async function readJson(root: string, relative: string): Promise<unknown>
 export async function atomicJson(
   path: string,
   value: unknown,
-  maxBytes = limits.receiptBytes,
+  maxBytes = limits.pointerBytes,
 ): Promise<void> {
   const body = JSON.stringify(value);
   if (!body || Buffer.byteLength(body) > maxBytes)
-    throw new ResourceStoreError('resource_receipt_invalid');
+    throw new ResourceStoreError('resource_pointer_invalid');
   await safePath(dirname(path));
   const temporary = join(dirname(path), `tmp-${randomUUID()}.json`);
   const handle = await open(temporary, 'wx', 0o600);
@@ -248,24 +120,120 @@ export async function atomicJson(
   }
   try {
     await rename(temporary, path);
-    await syncDirectory(dirname(path));
-  } finally {
-    await unlink(temporary).catch(() => undefined);
+  } catch (error) {
+    await unlink(temporary).catch(() => {});
+    throw error;
   }
 }
 
-export async function syncDirectory(path: string): Promise<void> {
-  // Windows does not expose directory fsync through Node. File fsync + rename remain required.
-  if (process.platform === 'win32') return;
-  const handle = await open(path, 'r');
+export interface RangeStreamResult {
+  stream: ReadStream;
+  contentLength: number;
+  contentType: string;
+  partial: boolean;
+  start: number;
+  end: number;
+  totalBytes: number;
+}
+
+async function openVerifiedFile(filePath: string, relativePathName: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const type = contentType(relativePathName);
+  let handle;
   try {
-    await handle.sync();
-  } finally {
-    await handle.close();
+    handle = await open(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      throw new ResourceStoreError('resource_file_unknown');
+    throw error;
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > limits.fileBytes)
+      throw new ResourceStoreError('resource_file_unknown');
+    return { handle, stat, type };
+  } catch (error) {
+    await handle.close().catch(() => {});
+    throw error;
   }
 }
 
-export async function ensureDirectory(path: string): Promise<void> {
-  await mkdir(path, { recursive: true, mode: 0o700 });
-  await safePath(path);
+export async function assertRangeFile(
+  filePath: string,
+  relativePathName: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const { handle } = await openVerifiedFile(filePath, relativePathName, signal);
+  await handle.close();
+}
+
+export async function readRangeFile(
+  filePath: string,
+  relativePathName: string,
+  rangeHeader?: string,
+  signal?: AbortSignal,
+): Promise<RangeStreamResult> {
+  const { handle, stat, type } = await openVerifiedFile(filePath, relativePathName, signal);
+  let stream: ReadStream | undefined;
+  try {
+    const totalBytes = stat.size;
+    let start = 0;
+    let end = totalBytes - 1;
+    let partial = false;
+    if (rangeHeader !== undefined) {
+      if (!totalBytes) throw new ResourceStoreError('resource_range_invalid', 0);
+      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+      if (!match || (!match[1] && !match[2]))
+        throw new ResourceStoreError('resource_range_invalid', totalBytes);
+      if (!match[1]) {
+        const suffix = Number(match[2]);
+        if (!Number.isSafeInteger(suffix) || suffix < 1)
+          throw new ResourceStoreError('resource_range_invalid', totalBytes);
+        start = Math.max(0, totalBytes - suffix);
+      } else {
+        start = Number(match[1]);
+        end = match[2] ? Math.min(Number(match[2]), totalBytes - 1) : totalBytes - 1;
+        if (
+          !Number.isSafeInteger(start) ||
+          !Number.isSafeInteger(end) ||
+          start > end ||
+          start >= totalBytes
+        )
+          throw new ResourceStoreError('resource_range_invalid', totalBytes);
+      }
+      partial = true;
+    }
+    signal?.throwIfAborted();
+    const contentLength = totalBytes === 0 ? 0 : end - start + 1;
+    stream =
+      totalBytes === 0
+        ? handle.createReadStream({ start: 0, autoClose: true })
+        : handle.createReadStream({ start, end, autoClose: true });
+    if (signal) {
+      const onAbort = () => {
+        stream?.destroy();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      stream.once('close', () => {
+        signal.removeEventListener('abort', onAbort);
+      });
+      if (signal.aborted) {
+        onAbort();
+        signal.throwIfAborted();
+      }
+    }
+    return {
+      stream,
+      contentLength,
+      contentType: type,
+      partial,
+      start: totalBytes === 0 ? 0 : start,
+      end: totalBytes === 0 ? 0 : end,
+      totalBytes,
+    };
+  } catch (error) {
+    if (stream) stream.destroy();
+    await handle.close().catch(() => {});
+    throw error;
+  }
 }

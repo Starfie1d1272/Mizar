@@ -15,7 +15,7 @@ namespace Mizar.WebInstaller {
     public string version, name, sha256, kind, gitSha, contentDigest;
     public long bytes;
     public string[] urls;
-    public bool allowExecute, publicationRequired;
+    public bool allowExecute;
     public string coreName, coreSha256, updateManifestSha256;
     public long coreBytes;
 
@@ -40,8 +40,6 @@ namespace Mizar.WebInstaller {
     }
   }
 
-  // This only checks public availability of already-qualified pins. Publisher
-  // authentication remains the existing Qualification and SDK trust chain.
   static class Publication {
     internal static void ValidatePlan(Plan plan) {
       plan.Validate();
@@ -49,8 +47,8 @@ namespace Mizar.WebInstaller {
           (!Regex.IsMatch(plan.updateManifestSha256, "^[a-f0-9]{64}$") ||
            plan.name != "Mizar-v" + plan.version + "-Windows-x64-Core-Setup.exe" ||
            plan.coreName != "Mizar-v" + plan.version + "-Windows-x64-Core.zip"))
-        throw new InvalidDataException("Core qualification pins are invalid");
-      if (!plan.allowExecute || !plan.publicationRequired ||
+        throw new InvalidDataException("Core release pins are invalid");
+      if (!plan.allowExecute ||
           (plan.coreName != "Mizar-v" + plan.version + "-Windows-x64.zip" &&
            plan.coreName != "Mizar-v" + plan.version + "-Windows-x64-Core.zip") ||
           plan.coreBytes < 1 || plan.coreSha256 == null ||
@@ -69,80 +67,44 @@ namespace Mizar.WebInstaller {
 
     internal static async Task Verify(Plan plan, HttpClient client, CancellationToken token, Action<string> diagnostic = null) {
       ValidatePlan(plan);
-      string url = "https://github.com/Starfie1d1272/Mizar/releases/download/v" + plan.version + "/machine-metadata.json";
+      string url = "https://github.com/Starfie1d1272/Mizar/releases/download/v" + plan.version + "/update-envelope.json";
       await new Downloader(client, diagnostic).FetchAndVerifyMetadata(url, token, delegate(string json) {
-        CheckIndex(IndexFromMachine(json), plan);
+        CheckEnvelope(json, plan);
       }).ConfigureAwait(false);
     }
 
-    internal static void CheckIndex(string json, Plan plan) {
+    internal static void CheckEnvelope(string json, Plan plan) {
       var serializer = new JavaScriptSerializer { MaxJsonLength = 2 * 1024 * 1024 };
-      var index = serializer.Deserialize<Dictionary<string, object>>(json);
-      if (index == null || !index.ContainsKey("schemaVersion") || !Object.Equals(index["schemaVersion"], "mizar.update-index.v2") ||
-          !index.ContainsKey("provenance") || !index.ContainsKey("publicationProvenance") ||
-          !index.ContainsKey("manifestBase64") || !index.ContainsKey("publicationBase64"))
+      var envelope = serializer.Deserialize<Dictionary<string, object>>(json);
+      if (envelope == null || !envelope.ContainsKey("schemaVersion") ||
+          !Object.Equals(envelope["schemaVersion"], "mizar.update-envelope.v1") ||
+          !envelope.ContainsKey("provenance") || !envelope.ContainsKey("manifestBase64"))
         throw new InvalidDataException("发布资料不完整。");
-      byte[] original = Convert.FromBase64String((string)index["manifestBase64"]);
-      byte[] published = Convert.FromBase64String((string)index["publicationBase64"]);
-      if (original.Length > 65536 || published.Length > 65536)
+      byte[] original = Convert.FromBase64String((string)envelope["manifestBase64"]);
+      if (original.Length > 65536)
         throw new InvalidDataException("发布元数据超限。");
       var manifest = serializer.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(original));
-      var publication = serializer.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(published));
-      var installer = (Dictionary<string, object>)manifest["installer"];
       bool corePlan = plan.updateManifestSha256 != null;
+      var installer = corePlan && manifest.ContainsKey("coreInstaller")
+        ? manifest["coreInstaller"] as Dictionary<string, object>
+        : manifest["installer"] as Dictionary<string, object>;
+      if (installer == null)
+        throw new InvalidDataException("发布资料缺少对应安装器信息。");
       string digest;
       using (var sha = SHA256.Create()) {
         digest = BitConverter.ToString(sha.ComputeHash(original)).Replace("-", "").ToLowerInvariant();
       }
-      DateTimeOffset time;
       if (!Object.Equals(manifest["repository"], "Starfie1d1272/Mizar") ||
           !Object.Equals(manifest["schemaVersion"], "mizar.update.v1") ||
           !Object.Equals(manifest["channel"], "stable") ||
           !Object.Equals(manifest["version"], plan.version) ||
           !Object.Equals(manifest["gitSha"], plan.gitSha) ||
-          (corePlan
-            ? !Object.Equals(plan.updateManifestSha256, digest)
-            : !Object.Equals(installer["name"], plan.name) ||
-              Convert.ToInt64(installer["bytes"]) != plan.bytes ||
-              !Object.Equals(installer["sha256"], plan.sha256) ||
-              !Object.Equals(installer["contentDigest"], plan.contentDigest)) ||
-          !Object.Equals(publication["schemaVersion"], "mizar.update-publication.v1") ||
-          !Object.Equals(publication["repository"], "Starfie1d1272/Mizar") ||
-          !Object.Equals(publication["version"], plan.version) ||
-          !Object.Equals(publication["gitSha"], plan.gitSha) ||
-          !Object.Equals(publication["manifestSha256"], digest) ||
-          Convert.ToInt64(publication["releaseId"]) < 1 ||
-          !DateTimeOffset.TryParse((string)publication["publishedAt"], out time) ||
-          time > DateTimeOffset.UtcNow)
-        throw new InvalidDataException("发布资料与固定资格版本不一致。");
-    }
-
-    internal static string IndexFromMachine(string json) {
-      var carrier = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 }.Deserialize<Dictionary<string, object>>(json);
-      if (carrier == null || !carrier.ContainsKey("schemaVersion") ||
-          !Object.Equals(carrier["schemaVersion"], "mizar.machine-metadata.v1") ||
-          !carrier.ContainsKey("files"))
-        throw new InvalidDataException("版本元数据无效。");
-      var files = carrier["files"] as System.Collections.ArrayList;
-      if (files == null || files.Count > 32)
-        throw new InvalidDataException("版本元数据超限。");
-      string encoded = null;
-      foreach (object item in files) {
-        var file = item as Dictionary<string, object>;
-        if (file == null || !file.ContainsKey("name") || !file.ContainsKey("bytesBase64"))
-          throw new InvalidDataException("版本元数据项无效。");
-        if (Object.Equals(file["name"], "update-index.json")) {
-          if (encoded != null) throw new InvalidDataException("发布索引重复。");
-          encoded = file["bytesBase64"] as string;
-          if (encoded == null || encoded.Length > 2800000)
-            throw new InvalidDataException("发布索引无效。");
-        }
-      }
-      if (encoded == null) throw new InvalidDataException("该版本缺少发布索引。");
-      byte[] bytes = Convert.FromBase64String(encoded);
-      if (bytes.Length > 2 * 1024 * 1024 || Convert.ToBase64String(bytes) != encoded)
-        throw new InvalidDataException("发布索引编码无效。");
-      return new UTF8Encoding(false, true).GetString(bytes);
+          (corePlan && !Object.Equals(plan.updateManifestSha256, digest)) ||
+          !Object.Equals(installer["name"], plan.name) ||
+          Convert.ToInt64(installer["bytes"]) != plan.bytes ||
+          !Object.Equals(installer["sha256"], plan.sha256) ||
+          !Object.Equals(installer["contentDigest"], plan.contentDigest))
+        throw new InvalidDataException("发布资料与固定版本身份不一致。");
     }
   }
 }

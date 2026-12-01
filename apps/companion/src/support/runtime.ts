@@ -101,7 +101,7 @@ export function registerSupportRuntime(
       program: options.program(),
       runtime: runtimeSummary(),
       hosts: readHosts(),
-      recorder: recorder(),
+      recorder: recorder.getHealth(),
       delivery: delivery(),
       observer: options.workspaceObserver?.view() ?? null,
       gsiConfigured: options.gsiConfigured,

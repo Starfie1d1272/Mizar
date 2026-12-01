@@ -83,7 +83,7 @@ test('install authenticates local staged metadata offline, cleans legacy cache, 
   });
   const metadataBytes = Buffer.from(JSON.stringify(manifest));
   const installer = join(updates, directory, manifest.installer.name);
-  const metadataPath = join(updates, directory, 'machine-metadata.json');
+  const metadataPath = join(updates, directory, 'update-metadata.json');
   await mkdir(join(updates, directory), { recursive: true });
   await writeFile(installer, bytes);
   await writeFile(join(updates, 'ready.json'), JSON.stringify({ directory, manifest }));
@@ -172,7 +172,7 @@ test('install priority cancels background check and allows staged version even w
   await mkdir(join(updates, directory), { recursive: true });
   await writeFile(join(updates, directory, stagedManifest.installer.name), bytes);
   await writeFile(
-    join(updates, directory, 'machine-metadata.json'),
+    join(updates, directory, 'update-metadata.json'),
     Buffer.from(JSON.stringify(stagedManifest)),
   );
   await writeFile(
@@ -256,7 +256,7 @@ test('prepare preserves staged on trust metadata refresh failure and discards on
   await mkdir(join(updates, directory), { recursive: true });
   await writeFile(installer, bytes);
   await writeFile(
-    join(updates, directory, 'machine-metadata.json'),
+    join(updates, directory, 'update-metadata.json'),
     Buffer.from(JSON.stringify(manifest)),
   );
   await writeFile(join(updates, 'ready.json'), JSON.stringify({ directory, manifest }));
@@ -391,7 +391,10 @@ test('auto-download yields on OBS busy and resumes when OBS returns idle even du
 });
 
 test('ObsOutputController emits idle activity when stream stops even while virtual cam remains active', () => {
-  const outputs = new ObsOutputController({} as never, () => {});
+  const outputs = new ObsOutputController(
+    { connection: { subscribe: () => () => {} } } as never,
+    () => {},
+  );
   const events: boolean[] = [];
   outputs.setOnOutputActivity((busy) => events.push(busy));
 
@@ -1037,7 +1040,6 @@ test('entering workspace bounds broadcast wait and BusinessJournal failure does 
       get: () => ({ revision: 'rev-1' }),
       setResourceActivationPending: () => {},
     } as unknown as Parameters<typeof createProduction>[0]['scenes'],
-    music: () => undefined,
     camera: () => undefined,
     demo: () => undefined,
     observer: { endProduction: () => {} },
@@ -1073,7 +1075,6 @@ test('entering workspace bounds broadcast wait and BusinessJournal failure does 
     stopDirector: () => {},
     stopObservation: () => {},
     unsubscribePresentation: () => {},
-    unsubscribeObjectiveReference: undefined,
     closeCamera: () => {},
     closeMusic: () => {},
     closeGameAudio: () => {},
@@ -1092,10 +1093,9 @@ test('entering workspace bounds broadcast wait and BusinessJournal failure does 
       getState: () => ({ persistenceError: null }),
     } as unknown as Parameters<typeof registerCompanionShutdown>[1]['hudConfigStore'],
     flushBroadcastReceipts: () => {},
-    currentRecorder: () =>
-      ({ finalize: async () => {} }) as unknown as ReturnType<
-        Parameters<typeof registerCompanionShutdown>[1]['currentRecorder']
-      >,
+    recorder: { finalize: async () => {} } as unknown as Parameters<
+      typeof registerCompanionShutdown
+    >[1]['recorder'],
     readBusinessJournal: () => journal,
     closeSupport: async () => {},
     closeWebsiteOutput: () => {},

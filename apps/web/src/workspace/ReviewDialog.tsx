@@ -1,3 +1,4 @@
+import { isDesktopHost } from './desktop-transport';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Dialog } from '../ui';
@@ -6,7 +7,7 @@ import './preflight-review.css';
 
 export const isReviewWindow = () => window.location.pathname === '/workspace/review';
 export async function closeReviewWindow() {
-  if (isReviewWindow() && window.__TAURI_INTERNALS__) await desktopInvoke('close_review');
+  if (isReviewWindow() && isDesktopHost()) await desktopInvoke('close_review');
 }
 
 /** Browser preview and native review use the same content. Native panels open a dedicated focused window. */
@@ -16,7 +17,7 @@ export function ReviewDialog({
 }: ComponentProps<typeof Dialog> & {
   kind: 'preflight' | 'roster' | 'sync' | 'issues' | 'previous-score';
 }) {
-  const external = Boolean(window.__TAURI_INTERNALS__) && !isReviewWindow();
+  const external = isDesktopHost() && !isReviewWindow();
   const [error, setError] = useState('');
   const opening = useRef(false);
   const close = useRef(props.onClose);
@@ -70,7 +71,7 @@ export function ReviewDialog({
       className={`mizar-surface workspace-review-dialog ${props.className ?? ''}`}
       onClose={() => {
         if (closing.current) return;
-        if (isReviewWindow() && window.__TAURI_INTERNALS__) {
+        if (isReviewWindow() && isDesktopHost()) {
           closing.current = true;
           void closeReviewWindow()
             .then(() => props.onClose())

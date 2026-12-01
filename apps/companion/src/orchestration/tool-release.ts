@@ -6,6 +6,7 @@ import { join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 export const MULNX_REPOSITORY = 'Co1Swet/MulNX_CS2';
+/** Current compatible MulNX release tag; newer upstream tags wait on #1087 launcher alignment. */
 export const MULNX_COMPATIBLE_TAG = 'Beta2.2.1';
 export const SEVEN_ZIP = {
   version: '26.04',
@@ -23,6 +24,17 @@ export interface MulnxRelease {
 }
 export function isCompatibleMulnxRelease(release: Pick<MulnxRelease, 'tag'>) {
   return release.tag === MULNX_COMPATIBLE_TAG;
+}
+export function sameMulnxAsset(a: MulnxRelease, b: MulnxRelease) {
+  return (
+    a.id === b.id &&
+    a.assetId === b.assetId &&
+    a.sha256 === b.sha256 &&
+    a.size === b.size &&
+    a.tag === b.tag &&
+    a.publishedAt === b.publishedAt &&
+    a.url === b.url
+  );
 }
 const execute = promisify(execFile);
 export const MULNX_MAX_ARCHIVE = 64 * 1024 * 1024;
@@ -210,17 +222,4 @@ export async function extractMulnx(extractor: string, archive: string, destinati
       throw new Error('mulnx_launcher_config_unsupported');
   }
   return { root, files: count, bytes };
-}
-
-export async function upstreamNotice(
-  path: string,
-  tag: string,
-  readMetadata: (url: string) => Promise<unknown>,
-) {
-  const data = (await readMetadata(
-    `https://api.github.com/repos/${MULNX_REPOSITORY}/contents/${path}?ref=${encodeURIComponent(tag)}`,
-  )) as { encoding?: string; content?: string };
-  if (data.encoding !== 'base64' || typeof data.content !== 'string')
-    throw new Error('mulnx_notice_missing');
-  return Buffer.from(data.content, 'base64');
 }

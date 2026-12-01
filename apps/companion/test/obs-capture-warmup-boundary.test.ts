@@ -2,14 +2,14 @@ import { afterEach, expect, it, vi } from 'vitest';
 vi.mock('obs-websocket-js', async () => await import('obs-websocket-js/json'));
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ObsAdapter } from '../src/obs/adapter.js';
 import { ObsCaptureWarmup } from '../src/obs/capture-warmup.js';
 import { ObsConfigStore } from '../src/obs/config.js';
 import { ObsOutputController } from '../src/obs/outputs.js';
-import { obsSceneName } from '../src/obs/desired-state.js';
+import { OBS_COLLECTION, obsSceneName } from '../src/obs/desired-state.js';
 import type { ObsNativeEvidence } from '../src/obs/native-evidence.js';
 import { registerObsRoutes } from '../src/obs/routes.js';
 
@@ -25,9 +25,6 @@ async function rig(scenario: 'normal' | 'starting' | 'takeover' | 'cancel' = 'no
   await obsServer.register(websocket);
   const clients = new Set<{ send: (data: string) => void }>();
   const calls: string[] = [];
-  let connections = 0;
-  let identify = true;
-  let resumeIdentification: (() => void) | undefined;
   const visibleWrites: string[] = [];
   let valid = true;
   let streaming = false;
@@ -35,12 +32,14 @@ async function rig(scenario: 'normal' | 'starting' | 'takeover' | 'cancel' = 'no
   let streamBytes = 0;
   let allowOutput = true;
   let cancelOnCleanup = false;
-  let item: {
+  let captureAudio = false;
+  const items: {
     sceneItemId: number;
     sourceUuid: string;
     sourceName: string;
     sceneItemEnabled: boolean;
-  } | null = null;
+  }[] = [];
+  const item = () => items.find(({ sourceUuid }) => sourceUuid === 'capture-uuid');
   let geometry: Record<string, unknown> = {
     boundsType: 'OBS_BOUNDS_NONE',
     scaleX: 1,
@@ -57,7 +56,6 @@ async function rig(scenario: 'normal' | 'starting' | 'takeover' | 'cancel' = 'no
       socket.send(JSON.stringify({ op: 5, d: { eventType, eventIntent, eventData } }));
   };
   obsServer.get('/', { websocket: true }, (socket) => {
-    connections++;
     clients.add(socket);
     socket.on('close', () => clients.delete(socket));
     socket.send(JSON.stringify({ op: 0, d: { obsWebSocketVersion: '5.6.3', rpcVersion: 1 } }));
@@ -67,10 +65,7 @@ async function rig(scenario: 'normal' | 'starting' | 'takeover' | 'cancel' = 'no
         d: { requestType: string; requestId: string; requestData: Record<string, unknown> };
       };
       if (request.op === 1) {
-        const acknowledge = () =>
-          socket.send(JSON.stringify({ op: 2, d: { negotiatedRpcVersion: 1 } }));
-        if (identify) acknowledge();
-        else resumeIdentification = acknowledge;
+        socket.send(JSON.stringify({ op: 2, d: { negotiatedRpcVersion: 1 } }));
         return;
       }
       if (request.op !== 6) return;
@@ -103,7 +98,7 @@ async function rig(scenario: 'normal' | 'starting' | 'takeover' | 'cancel' = 'no
           };
         else if (type === 'GetOutputList') responseData = { outputs: [] };
         else if (type === 'GetSceneCollectionList')
-          responseData = { currentSceneCollectionName: 'Mizar 制播' };
+          responseData = { currentSceneCollectionName: OBS_COLLECTION };
         else if (type === 'GetSceneList')
           responseData = {
             currentProgramSceneName: obsSceneName('waiting'),
@@ -118,7 +113,7 @@ async function rig(scenario: 'normal' | 'starting' | 'takeover' | 'cancel' = 'no
         else if (type === 'GetInputSettings')
           responseData = {
             inputSettings: {
-              capture_audio: false,
+              capture_audio: captureAudio,
               capture_mode: 'window',
               window: 'Counter-Strike 2:SDL_app:cs2.exe',
             },
@@ -128,15 +123,13 @@ async function rig(scenario: 'normal' | 'starting' | 'takeover' | 'cancel' = 'no
             propertyItems: [{ itemValue: 'Counter-Strike 2:SDL_app:cs2.exe', itemEnabled: true }],
           };
         else if (type === 'GetSourceActive')
-          responseData = { videoShowing: item?.sceneItemEnabled === true };
+          responseData = { videoShowing: item()?.sceneItemEnabled === true };
         else if (type === 'GetSceneItemList')
           responseData = {
             sceneItems:
               data.sceneName === obsSceneName('gameplay')
                 ? [{ sourceName: '游戏画面', sceneItemEnabled: true, sceneItemId: 7 }]
-                : item
-                  ? [item]
-                  : [],
+                : items,
           };
         else if (type === 'GetSceneItemTransform')
           responseData = {
@@ -146,13 +139,13 @@ async function rig(scenario: 'normal' | 'starting' | 'takeover' | 'cancel' = 'no
                 : geometry,
           };
         else if (type === 'CreateSceneItem') {
-          item = {
+          items.push({
             sceneItemId: 17,
             sourceName: '游戏画面',
             sourceUuid: 'capture-uuid',
             sceneItemEnabled:
               data.sceneItemEnabled === undefined ? true : data.sceneItemEnabled === true,
-          };
+          });
           responseData = { sceneItemId: 17 };
         } else if (type === 'SetSceneItemTransform') {
           const transform = data.sceneItemTransform as Record<string, unknown>;
@@ -164,7 +157,8 @@ async function rig(scenario: 'normal' | 'starting' | 'takeover' | 'cancel' = 'no
           geometry.height = 1080 * Math.abs(Number(geometry.scaleY));
           if (scenario === 'cancel') valid = false;
         } else if (type === 'SetSceneItemEnabled') {
-          if (item) item.sceneItemEnabled = data.sceneItemEnabled === true;
+          const target = items.find(({ sceneItemId }) => sceneItemId === data.sceneItemId);
+          if (target) target.sceneItemEnabled = data.sceneItemEnabled === true;
           if (scenario === 'starting')
             notify(
               'StreamStateChanged',
@@ -172,16 +166,21 @@ async function rig(scenario: 'normal' | 'starting' | 'takeover' | 'cancel' = 'no
               64,
             );
           if (scenario === 'takeover')
-            notify('CurrentProgramSceneChanged', { sceneName: '用户场景' }, 4);
+            notify(
+              'CurrentProgramSceneChanged',
+              { sceneName: '用户场景', sceneUuid: 'personal' },
+              4,
+            );
           if (scenario === 'starting' || scenario === 'takeover')
             await new Promise((resolve) => setTimeout(resolve, 50));
         } else if (type === 'RemoveSceneItem') {
-          item = null;
+          const index = items.findIndex(({ sceneItemId }) => sceneItemId === data.sceneItemId);
+          if (index !== -1) items.splice(index, 1);
           if (cancelOnCleanup) allowOutput = false;
         }
         if (
           ['CreateSceneItem', 'SetSceneItemTransform', 'SetSceneItemEnabled'].includes(type) &&
-          item?.sceneItemEnabled &&
+          item()?.sceneItemEnabled &&
           Number(geometry.width) > 0 &&
           Number(geometry.height) > 0
         )
@@ -227,8 +226,7 @@ async function rig(scenario: 'normal' | 'starting' | 'takeover' | 'cancel' = 'no
     undefined,
     undefined,
     undefined,
-    undefined,
-    new ObsCaptureWarmup(join(dir, 'warmup.json')),
+    new ObsCaptureWarmup(),
   );
   const app = Fastify();
   registerObsRoutes(app, {
@@ -279,47 +277,35 @@ async function rig(scenario: 'normal' | 'starting' | 'takeover' | 'cancel' = 'no
       cancelOnCleanup = true;
     },
     outputStatus: () => adapter.outputStatus(),
-    connectionCount: () => connections,
-    identificationPending: () => resumeIdentification !== undefined,
-    delayIdentification: () => {
-      identify = false;
-    },
-    acknowledgeIdentification: () => {
-      identify = true;
-      resumeIdentification?.();
-      resumeIdentification = undefined;
-    },
-    disconnectObs: () => {
-      for (const socket of obsServer.websocketServer.clients) socket.terminate();
+    enableCaptureAudio: () => {
+      captureAudio = true;
     },
     stopObs: () => obsServer.close(),
     post,
     calls,
     visibleWrites,
     geometry: () => geometry,
-    item: () => item,
+    item: () => item() ?? null,
+    items,
     setStreamStatusUnavailable: (unavailable: boolean) => {
       streamStatusUnavailable = unavailable;
     },
     setFailure: () => {
       diagnosticFailure = true;
     },
-    journal: () => readFile(join(dir, 'warmup.json'), 'utf8'),
   };
 }
 
-it('keeps disconnected observations valid across failed reconnects, but revokes them on configuration reset', async () => {
+it('keeps disconnected output observations stable across failed connection attempts', async () => {
   const r = await rig();
   await r.stopObs();
   const outputs = new ObsOutputController(r.config, () => {});
   try {
     await expect(outputs.read()).rejects.toThrow();
-    const epoch = outputs.preparationConfigurationEpoch();
+    const epoch = outputs.configurationEpoch;
     await expect(outputs.read()).rejects.toThrow();
-    expect(outputs.preparationConfigurationEpoch()).toBe(epoch);
+    expect(outputs.configurationEpoch).toBe(epoch);
     expect(outputs.snapshot().stream.active).toBeNull();
-    outputs.reset();
-    expect(outputs.preparationConfigurationEpoch()).not.toBe(epoch);
   } finally {
     await outputs.close();
   }
@@ -345,42 +331,6 @@ it('reports an unreadable OBS status before start as safe to retry', async () =>
     });
     expect(r.calls.filter((type) => type === 'StartStream')).toHaveLength(1);
   } finally {
-    await outputs.close();
-  }
-});
-
-it('shares one OBS connection during slow identification and reconnects without extra RPCs', async () => {
-  const r = await rig();
-  const lost = vi.fn();
-  const outputs = new ObsOutputController(r.config, () => {}, lost);
-  const askForAutomaticAudio = () => {
-    for (let i = 0; i < 50; i++) expect(outputs.waitForAutomaticAudioConnection()).toBe(true);
-  };
-  try {
-    r.delayIdentification();
-    askForAutomaticAudio();
-    await vi.waitFor(() => expect(r.identificationPending()).toBe(true));
-    askForAutomaticAudio();
-    expect(r.connectionCount()).toBe(1);
-    expect(r.calls).toEqual([]);
-    r.acknowledgeIdentification();
-    await vi.waitFor(() => expect(outputs.waitForAutomaticAudioConnection()).toBe(false));
-    expect(r.calls).toContain('GetStreamStatus');
-
-    r.delayIdentification();
-    r.disconnectObs();
-    await vi.waitFor(() => expect(lost).toHaveBeenCalledWith('disconnected'));
-    const countBeforeRecovery = r.calls.length;
-    askForAutomaticAudio();
-    await vi.waitFor(() => expect(r.identificationPending()).toBe(true), { timeout: 3500 });
-    askForAutomaticAudio();
-    expect(r.connectionCount()).toBe(2);
-    expect(r.calls).toHaveLength(countBeforeRecovery);
-    r.acknowledgeIdentification();
-    await vi.waitFor(() => expect(outputs.waitForAutomaticAudioConnection()).toBe(false));
-    expect(r.calls.slice(countBeforeRecovery)).toContain('GetStreamStatus');
-  } finally {
-    r.acknowledgeIdentification();
     await outputs.close();
   }
 });
@@ -412,7 +362,58 @@ it('uses actual HTTP routes and OBS WebSocket for disabled → zero → enabled 
   });
   expect((await r.post('capture-warmup-release', { transactionId })).statusCode).toBe(200);
   expect(r.item()).toBeNull();
+  expect((await r.post('capture-warmup-release', { transactionId })).statusCode).toBe(200);
+  expect(r.calls.filter((type) => type === 'RemoveSceneItem')).toHaveLength(1);
 });
+
+it('rejects an audible game source before creating a temporary capture item', async () => {
+  const r = await rig();
+  r.enableCaptureAudio();
+  const result = await r.post('capture-warmup', {
+    expectedRevision: 'revision',
+    preparationId: prep,
+  });
+  expect(result.statusCode).toBe(409);
+  expect(result.json()).toMatchObject({ error: 'capture_audio_enabled' });
+  expect(r.calls).not.toContain('CreateSceneItem');
+});
+
+it.each(['release', 'stream'] as const)(
+  'recovers orphaned Waiting capture items after restart before %s',
+  async (action) => {
+    const r = await rig();
+    r.items.push(
+      {
+        sceneItemId: 11,
+        sourceName: '游戏画面',
+        sourceUuid: 'capture-uuid',
+        sceneItemEnabled: true,
+      },
+      {
+        sceneItemId: 12,
+        sourceName: '游戏画面',
+        sourceUuid: 'capture-uuid',
+        sceneItemEnabled: false,
+      },
+      { sceneItemId: 13, sourceName: '其他来源', sourceUuid: 'personal', sceneItemEnabled: true },
+    );
+    const before = await r.outputStatus();
+    expect(before.preparation).toBe('cleanup_pending');
+    const result =
+      action === 'release'
+        ? await r.post('capture-warmup-release', { transactionId: prep })
+        : await r.post('output', {
+            output: 'stream',
+            action: 'start',
+            expectedRevision: before.stream.revision,
+          });
+    expect(result.statusCode, result.body).toBe(200);
+    expect(r.items.map(({ sceneItemId }) => sceneItemId)).toEqual([13]);
+    expect(r.calls.filter((call) => call === 'RemoveSceneItem')).toHaveLength(2);
+    if (action === 'stream')
+      expect(r.calls.lastIndexOf('RemoveSceneItem')).toBeLessThan(r.calls.indexOf('StartStream'));
+  },
+);
 
 it.each([false, true])(
   'resolves pending capture before starting stream (cancelled: %s)',
@@ -439,7 +440,7 @@ it.each([false, true])(
 );
 
 it.each(['starting', 'takeover'] as const)(
-  'keeps the recovery journal on %s instead of removing the item',
+  'leaves a recoverable Waiting item when %s invalidates the lease',
   async (scenario) => {
     const r = await rig(scenario);
     const result = await r.post('capture-warmup', {
@@ -448,7 +449,8 @@ it.each(['starting', 'takeover'] as const)(
     });
     expect(result.statusCode).toBe(409);
     expect(r.calls).not.toContain('RemoveSceneItem');
-    expect(JSON.parse(await r.journal())).toMatchObject({ phase: 'enabling', itemId: 17 });
+    expect(r.item()?.sceneItemId).toBe(17);
+    expect((await r.outputStatus()).preparation).toBe('cleanup_pending');
   },
 );
 

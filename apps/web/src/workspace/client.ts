@@ -1,4 +1,4 @@
-import { desktopTransport } from './desktop-transport';
+import { isDesktopHost, desktopTransport } from './desktop-transport';
 import { userFacingError } from './error-copy';
 import {
   type DesktopIpcCommand,
@@ -107,7 +107,7 @@ export async function desktopInvoke(
   args?: DesktopArgs<DesktopIpcCommand>,
   task?: ControlTask,
 ): Promise<unknown> {
-  if (!window.__TAURI_INTERNALS__) return Promise.reject(new Error('此操作需要桌面工作区。'));
+  if (!isDesktopHost()) return Promise.reject(new Error('此操作需要桌面工作区。'));
   const operationId = crypto.randomUUID();
   const observe =
     !/^(?:gsi_status|cs2_host_status|cs2_config_status|cs2_console_status|workspace_exit_status|preparation_status|read_obs_configuration_context|save_support_bundle|save_local_logs)$/.test(

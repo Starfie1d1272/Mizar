@@ -5,11 +5,7 @@ import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { PROGRAM_SCENES } from '@mizar/protocol/program-scenes';
-import {
-  LOCAL_TOOL_PATHS,
-  PRIVATE_PAGE_PATHS,
-  PUBLIC_PROGRAM_PATHS,
-} from '@mizar/protocol/local-pages';
+import { PRIVATE_PAGE_PATHS, PUBLIC_PROGRAM_PATHS } from '@mizar/protocol/local-pages';
 import { ResourceStoreError } from '../resource-store/contract.js';
 import type { ResourceStore } from '../resource-store/store.js';
 import { localRequestPath } from './access-policy.js';
@@ -31,12 +27,10 @@ const RESERVED_PREFIXES = [
   '/health',
   '/local/v1',
   '/local/protocol',
-  '/qualification',
 ] as const;
 
 export interface StaticHostOptions {
   readonly webRoot?: string;
-  readonly qualificationMode?: boolean;
   readonly readResource?: (
     path: string,
     range: string | undefined,
@@ -101,7 +95,6 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
   });
 
   for (const route of SURFACE_ROUTES) {
-    if (route === LOCAL_TOOL_PATHS.qualification && options.qualificationMode) continue;
     app.get(route, async (_request, reply) => sendStaticFile(reply, 'index.html', 'no-store'));
   }
 
@@ -117,6 +110,7 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
     if (options.readResource) {
       const disconnected = new AbortController();
       const cancelRead = () => disconnected.abort();
+      let streaming = false;
       reply.raw.once('close', cancelRead);
       try {
         const resource = await options.readResource(
@@ -125,9 +119,11 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
           disconnected.signal,
         );
         if (resource) {
+          streaming = true;
+          resource.stream.once('close', () => reply.raw.off('close', cancelRead));
           reply
             .header('content-type', resource.contentType)
-            .header('content-length', resource.bytes.length)
+            .header('content-length', resource.contentLength)
             .header('cache-control', 'no-store')
             .header('accept-ranges', 'bytes')
             .header('x-content-type-options', 'nosniff')
@@ -139,7 +135,7 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
                 'content-range',
                 `bytes ${resource.start}-${resource.end}/${resource.totalBytes}`,
               );
-          return reply.send(resource.bytes);
+          return reply.send(resource.stream);
         }
       } catch (error) {
         if (disconnected.signal.aborted) return reply;
@@ -152,7 +148,7 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
           )
           .send({ error: code });
       } finally {
-        reply.raw.off('close', cancelRead);
+        if (!streaming) reply.raw.off('close', cancelRead);
       }
     }
     if (extname(filename) === '' && request.headers.accept?.includes('text/html')) {

@@ -12,14 +12,9 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
-import { dirname, join, win32 } from 'node:path';
-import {
-  readMulnxMirror,
-  mirrorArchive,
-  mirrorNotice,
-  sameMulnxAsset,
-  type MulnxMirror,
-} from './tool-mirror.js';
+import { join, win32 } from 'node:path';
+import { fetchJson, type FetchLike } from '../distribution/http.js';
+import { fetchVerifiedMetadata } from '../distribution/transfer.js';
 import { atomicJson, ensureDirectory, readJson, safePath } from '../resource-store/files.js';
 import { prepareIsolatedPack } from './prepare-pack.js';
 import { cameraSourceTreeSha256, verifyCameraConversion } from './camera-source.js';
@@ -30,7 +25,10 @@ import {
   assertMulnxAssetUrl,
   extractMulnx,
   fileSha256,
+  latestMulnxRelease,
   MULNX_MAX_ARCHIVE,
+  MULNX_REPOSITORY,
+  sameMulnxAsset,
   SEVEN_ZIP,
   type MulnxRelease,
 } from './tool-release.js';
@@ -178,8 +176,6 @@ export function firstDemoOptions(source: string): string {
 export class MulnxTool {
   private installed: InstalledTool | undefined;
   private latest: MulnxRelease | undefined;
-  private bundled: MulnxRelease | undefined;
-  private mirror: MulnxMirror | undefined;
   private sourceName: string | null = null;
   private sourceMessage = '';
   private staged:
@@ -195,7 +191,6 @@ export class MulnxTool {
     | 'downloading'
     | 'verifying'
     | 'installing'
-    | 'preparing-bundle'
     | 'complete'
     | 'error'
     | 'cancelled' = 'idle';
@@ -206,6 +201,11 @@ export class MulnxTool {
     readonly directory: string,
     readonly bundle: string,
     private readonly diagnostic: (stage: string, evidence: unknown) => void = () => {},
+    private readonly deps: {
+      fetcher?: FetchLike;
+      extract?: typeof extractMulnx;
+      extractorSha256?: string;
+    } = {},
   ) {}
   get selectionId() {
     return this.installed?.directory ?? null;
@@ -218,7 +218,6 @@ export class MulnxTool {
   view() {
     return {
       installed: this.installed?.release.tag ?? null,
-      bundled: this.bundled?.tag ?? null,
       latest: this.latest?.tag ?? null,
       busy: Boolean(this.pending),
       message: this.message,
@@ -317,18 +316,15 @@ export class MulnxTool {
       candidate.sha256 === release.sha256 &&
       candidate.size === release.size;
     const extractor = await safePath(this.bundle, '7zr.exe');
-    if ((await fileSha256(extractor)) !== SEVEN_ZIP.sha256)
+    if ((await fileSha256(extractor)) !== (this.deps.extractorSha256 ?? SEVEN_ZIP.sha256))
       throw new Error('mulnx_extractor_integrity');
     const entries = (await readdir(this.directory)).filter((name) =>
       new RegExp(`^prepared-${release.sha256}-[a-f0-9-]{36}$`).test(name),
     );
     if (entries.length > 128) throw new Error('mulnx_prepared_budget');
-    const candidates = [
-      { root: this.bundle, receipt: 'release.json' },
-      ...entries
-        .sort()
-        .map((entry) => ({ root: join(this.directory, entry), receipt: 'receipt.json' })),
-    ];
+    const candidates = entries
+      .sort()
+      .map((entry) => ({ root: join(this.directory, entry), receipt: 'receipt.json' }));
     let failure: Error | undefined;
     for (const candidate of candidates) {
       try {
@@ -346,7 +342,11 @@ export class MulnxTool {
         const stage = join(this.directory, `staging-${randomUUID()}`);
         await mkdir(stage);
         try {
-          const extracted = await extractMulnx(extractor, archive, join(stage, 'unpacked'));
+          const extracted = await (this.deps.extract ?? extractMulnx)(
+            extractor,
+            archive,
+            join(stage, 'unpacked'),
+          );
           return await cameraSourceTreeSha256(
             join(extracted.root, 'CS2OBTool/CameraSystem/CamPacks', sourceName),
           );
@@ -403,15 +403,6 @@ export class MulnxTool {
   }
   async load() {
     await ensureDirectory(this.directory);
-    // Availability metadata is local; archive integrity is still checked during preparation.
-    try {
-      this.bundled = z
-        .object({ release: releaseSchema })
-        .parse(await readJson(this.bundle, 'release.json')).release;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-        this.diagnostic('mulnx_bundle_load', { result: 'failure', error });
-    }
     try {
       const data = z
         .object({
@@ -458,44 +449,42 @@ export class MulnxTool {
     return task;
   }
   private async resolveRelease() {
-    let mirror: MulnxMirror | undefined;
+    let release: MulnxRelease;
     try {
-      mirror = await readMulnxMirror(join(dirname(this.directory), 'updates', 'trust'));
-      this.diagnostic('mulnx_mirror_check', {
+      // Upstream GitHub API is the sole trusted authority for MulNX release identity and SHA-256.
+      // Mirror proxies are only used for MulNX.7z byte transport after this trusted digest is known.
+      release = await latestMulnxRelease((url) =>
+        fetchJson(url, {
+          maxBytes: 512 * 1024,
+          signal: AbortSignal.timeout(8_000),
+          headers: { Accept: 'application/vnd.github+json' },
+          fetcher: this.deps.fetcher,
+        }),
+      );
+      this.diagnostic('mulnx_upstream_check', {
         result: 'success',
-        checkedAt: mirror.checkedAt,
-        fresh: Date.now() - Date.parse(mirror.checkedAt) <= 6 * 60 * 60_000,
+        tag: release.tag,
+        assetId: release.assetId,
       });
     } catch (error) {
-      this.diagnostic('mulnx_mirror_check', { result: 'failure', error });
+      this.diagnostic('mulnx_upstream_check', { result: 'failure', error });
       throw error;
     }
-    const mirrorFresh = Boolean(
-      mirror && Date.now() - Date.parse(mirror.checkedAt) <= 6 * 60 * 60_000,
-    );
-    const release = mirror.release;
     const installed = this.installed?.release;
-    for (const previous of [installed, this.bundled]) {
-      if (!previous) continue;
-      if (
-        release.id === previous.id &&
-        release.assetId === previous.assetId &&
-        !sameMulnxAsset(release, previous)
-      )
-        throw new Error('mulnx_identity_changed');
-    }
-    this.mirror = mirror && sameMulnxAsset(release, mirror.release) ? mirror : undefined;
-    const recentlyChecked = mirrorFresh;
-    this.confirmedAt = Date.parse(mirror.checkedAt);
+    if (
+      installed &&
+      release.id === installed.id &&
+      release.assetId === installed.assetId &&
+      !sameMulnxAsset(release, installed)
+    )
+      throw new Error('mulnx_identity_changed');
+    const now = Date.now();
+    this.confirmedAt = now;
     this.latest = release;
-    this.checkedAt = Date.now();
-    this.checkResult = !recentlyChecked
-      ? 'error'
-      : this.installed && sameMulnxAsset(this.installed.release, release)
-        ? 'current'
-        : 'available';
-    if (!recentlyChecked) throw new Error('mulnx_metadata_stale');
-    return { release, recentlyChecked };
+    this.checkedAt = now;
+    this.checkResult =
+      this.installed && sameMulnxAsset(this.installed.release, release) ? 'current' : 'available';
+    return { release, recentlyChecked: true };
   }
   check() {
     if (this.phase === 'checking' && this.pending)
@@ -609,27 +598,15 @@ export class MulnxTool {
           launcherUnavailable = true;
         }
       }
-      const preparingBundle = !update && !this.installed;
-      try {
-        const release = update
-          ? (await this.resolveRelease()).release
-          : (this.installed?.release ??
-            z.object({ release: releaseSchema }).parse(await readJson(this.bundle, 'release.json'))
-              .release);
-        if (
-          update ||
-          launcherUnavailable ||
-          !this.installed ||
-          this.installed.release.sha256 !== release.sha256
-        )
-          await this.install(release, verify);
-      } catch (error) {
-        if (!preparingBundle) throw error;
-        throw new Error(
-          '内置 MulNX 准备失败。请在“资源管理”检查更新并重新安装，或重新安装 Full 完整包；可在“游戏与观战”选择标准启动继续使用。',
-          { cause: error },
-        );
-      }
+      const release =
+        update || !this.installed ? (await this.resolveRelease()).release : this.installed.release;
+      if (
+        update ||
+        launcherUnavailable ||
+        !this.installed ||
+        this.installed.release.sha256 !== release.sha256
+      )
+        await this.install(release, verify);
       verify();
       const root = join(this.directory, this.installed!.directory, 'MulNX');
       await this.configureLauncher(
@@ -836,12 +813,9 @@ export class MulnxTool {
   }
 
   /** Download and verify an upstream release without changing the selected instance. */
-  prepareRelease(update = true) {
+  prepareRelease() {
     return this.run('mulnx_prepare_release', async () => {
-      const release = update
-        ? (await this.resolveRelease()).release
-        : z.object({ release: releaseSchema }).parse(await readJson(this.bundle, 'release.json'))
-            .release;
+      const { release } = await this.resolveRelease();
       return this.prepareReleaseFiles(release);
     });
   }
@@ -909,91 +883,70 @@ export class MulnxTool {
   private async prepareReleaseFiles(release: MulnxRelease) {
     await safePath(this.directory);
     const extractor = await safePath(this.bundle, '7zr.exe');
-    if ((await fileSha256(extractor)) !== SEVEN_ZIP.sha256)
+    if ((await fileSha256(extractor)) !== (this.deps.extractorSha256 ?? SEVEN_ZIP.sha256))
       throw new Error('mulnx_extractor_integrity');
     const stage = join(this.directory, `staging-${randomUUID()}`);
     await mkdir(stage);
     try {
       const archive = join(stage, 'MulNX.7z');
-      const bundled = (await readJson(this.bundle, 'release.json')) as { release?: MulnxRelease };
-      const usingBundle = Boolean(bundled?.release && sameMulnxAsset(bundled.release, release));
-      if (usingBundle) {
-        this.phase = 'preparing-bundle';
-        const source = await safePath(this.bundle, 'MulNX.7z');
-        await copyFile(source, archive);
-        if (
-          (await lstat(archive)).size !== release.size ||
-          (await fileSha256(archive)) !== release.sha256
-        )
-          throw new Error('mulnx_bundle_integrity');
-      } else {
-        const abort = new AbortController();
-        this.downloadAbort = abort;
-        this.phase = 'downloading';
-        this.downloadedBytes = 0;
-        this.downloadTotal = release.size;
-        this.sourceMessage = '';
-        this.sourceName = null;
-        try {
-          await downloadVerifiedAsset({
-            origin: assertMulnxAssetUrl(release.url),
-            target: archive,
-            bytes: release.size,
-            maxBytes: MULNX_MAX_ARCHIVE,
-            sha256: release.sha256,
-            integrityError: 'mulnx_download_integrity',
-            extraSources:
-              this.mirror && sameMulnxAsset(this.mirror.release, release)
-                ? [
-                    {
-                      name: '南大云盘',
-                      request: (signal, end) => mirrorArchive(this.mirror!, signal, end),
-                    },
-                  ]
-                : [],
-            signal: abort.signal,
-            onProgress: (bytes, source) => {
-              this.phase = 'downloading';
-              this.downloadedBytes = bytes;
-              this.sourceName = source.name;
-              if (bytes === 0)
-                this.diagnostic('mulnx_source_download', { result: 'begin', source: source.name });
-            },
-            onFallback: (error, source) => {
-              this.sourceMessage = `${source.name}连接或文件校验失败，正在切换来源。`;
-              this.diagnostic('mulnx_source_download', {
-                result: 'failure',
-                source: source.name,
-                error,
-              });
-            },
-            onVerifying: () => {
-              this.phase = 'verifying';
-            },
-            onDiagnostic: (evidence) => this.diagnostic('mulnx_source_probe', evidence),
-          });
-          this.diagnostic('mulnx_source_download', { result: 'verified', source: this.sourceName });
-        } catch (error) {
-          this.phase = abort.signal.aborted ? 'cancelled' : 'error';
-          throw error;
-        } finally {
-          this.downloadAbort = undefined;
-        }
+      const abort = new AbortController();
+      this.downloadAbort = abort;
+      this.phase = 'downloading';
+      this.downloadedBytes = 0;
+      this.downloadTotal = release.size;
+      this.sourceMessage = '';
+      this.sourceName = null;
+      try {
+        await downloadVerifiedAsset({
+          origin: assertMulnxAssetUrl(release.url),
+          target: archive,
+          bytes: release.size,
+          maxBytes: MULNX_MAX_ARCHIVE,
+          sha256: release.sha256,
+          integrityError: 'mulnx_download_integrity',
+          fetcher: this.deps.fetcher,
+          signal: abort.signal,
+          onProgress: (bytes, source) => {
+            this.phase = 'downloading';
+            this.downloadedBytes = bytes;
+            this.sourceName = source.name;
+            if (bytes === 0)
+              this.diagnostic('mulnx_source_download', { result: 'begin', source: source.name });
+          },
+          onFallback: (error, source) => {
+            this.sourceMessage = `${source.name}连接或文件校验失败，正在切换来源。`;
+            this.diagnostic('mulnx_source_download', {
+              result: 'failure',
+              source: source.name,
+              error,
+            });
+          },
+          onVerifying: () => {
+            this.phase = 'verifying';
+          },
+          onDiagnostic: (evidence) => this.diagnostic('mulnx_source_probe', evidence),
+        });
+        this.diagnostic('mulnx_source_download', { result: 'verified', source: this.sourceName });
+      } catch (error) {
+        this.phase = abort.signal.aborted ? 'cancelled' : 'error';
+        throw error;
+      } finally {
+        this.downloadAbort = undefined;
       }
-      this.phase = usingBundle ? 'preparing-bundle' : 'installing';
+      this.phase = 'installing';
       const unpacked = join(stage, 'unpacked');
-      await extractMulnx(extractor, archive, unpacked);
+      await (this.deps.extract ?? extractMulnx)(extractor, archive, unpacked);
       const notices = join(stage, 'Mizar-Upstream-Notices');
       await mkdir(notices);
       const copies = await Promise.allSettled(
         ['LICENSE.txt', 'COPYRIGHT.md', 'SECURITY.md'].map(async (name) => {
-          const content = usingBundle
-            ? await readFile(await safePath(this.bundle, `MulNX-${name}`))
-            : this.mirror && sameMulnxAsset(this.mirror.release, release)
-              ? await mirrorNotice(this.mirror, name as keyof MulnxMirror['notices'])
-              : (() => {
-                  throw new Error('mulnx_mirror_unavailable');
-                })();
+          const content = await fetchVerifiedMetadata({
+            origin: `https://github.com/${MULNX_REPOSITORY}/raw/${release.tag}/${name}`,
+            maxBytes: 256 * 1024,
+            signal: AbortSignal.timeout(15_000),
+            fetcher: this.deps.fetcher,
+            verify: (bytes) => bytes,
+          });
           await writeFile(join(notices, name), content, { flag: 'wx' });
         }),
       );
@@ -1035,13 +988,13 @@ export class MulnxTool {
     )
       throw new Error('mulnx_prepared_integrity');
     const extractor = await safePath(this.bundle, '7zr.exe');
-    if ((await fileSha256(extractor)) !== SEVEN_ZIP.sha256)
+    if ((await fileSha256(extractor)) !== (this.deps.extractorSha256 ?? SEVEN_ZIP.sha256))
       throw new Error('mulnx_extractor_integrity');
     const stage = join(this.directory, `staging-${randomUUID()}`);
     await mkdir(stage);
     try {
       const unpacked = join(stage, 'unpacked');
-      const extracted = await extractMulnx(extractor, archive, unpacked);
+      const extracted = await (this.deps.extract ?? extractMulnx)(extractor, archive, unpacked);
       const notices = join(extracted.root, 'Mizar-Upstream-Notices');
       await mkdir(notices);
       for (const name of ['LICENSE.txt', 'COPYRIGHT.md', 'SECURITY.md', 'SOURCES.txt'])

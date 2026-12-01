@@ -257,15 +257,6 @@ Frontmatter 收录现有工作台令牌，运行时取值由 DTCG 源和生成 C
 
 - **Don't** 将常态成功徽章堆满页面，或用重复标题、编号和说明抢占主要操作。
 - **Don't** 用通用「已就绪」吞掉独立状态。缺失或待确认的事实保留其实际含义。
-- **Don't** 从历史迁移白名单复制旧视觉值、组件配方或变量命名空间。新增操作界面沿用共享令牌和组件。
+- **Don't** 复制旧视觉值、组件配方或变量命名空间。新增操作界面沿用共享令牌和组件。
 
-### 历史迁移例外
-
-下列是当前操作面在架构守卫中的精确迁移例外。守卫按文件、声明和出现次数匹配，后续迁移应收缩条目。下列值和样式均不进入 frontmatter 或组件样例。
-
-| 位置 | 已有例外 |
-| --- | --- |
-| [旧产品壳层](apps/web/src/product-shell.css) | 旧自定义变量与命名空间、直接色值、顶栏与输出链接的字体／圆角／阴影配方。 |
-| [操作壳层](apps/web/src/operator/operator-shell.css) | 旧 `.operator-panel` 的 10px 圆角，以及跳转链接 `.product-skip` 的 6px 字面圆角。 |
-
-诊断子面沿用共享令牌和技术信息密度。Companion 独立资格检查页的旧变量与色值、测试样例的字面值各在原清单内管理。 [精确迁移清单](scripts/architecture/design-legacy.json) · [架构守卫](scripts/architecture/design.mjs) · [迁移议题 #917](https://github.com/Starfie1d1272/Mizar/issues/917)
+诊断子面沿用共享设计变量和技术信息密度。生成的设计变量通过 `pnpm design:tokens:verify` 核对。

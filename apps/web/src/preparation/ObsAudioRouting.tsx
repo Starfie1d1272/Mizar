@@ -17,12 +17,12 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
   const [status, setStatus] = useState<ObsAudioRoutingStatus | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const [commentaryPreparing, setCommentaryPreparing] = useState(false);
   const [applications, setApplications] = useState<{
     revision: string;
-    candidates: { id: string; label: string }[];
+    candidates: { uuid: string; label: string }[];
   } | null>(null);
   const [application, setApplication] = useState('');
+  const [existingInput, setExistingInput] = useState('');
   // This is only a suggested target; no OBS configuration changes until confirmed.
   const [targetMode, setTargetMode] = useState<'desktop' | 'independent'>('desktop');
   const targetInitialized = useRef(false);
@@ -42,30 +42,8 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
       .then((value: typeof commentary) => setCommentary(value))
       .catch(() => setMessage('无法读取远端解说设置。'));
   }, []);
-  useEffect(() => {
-    if (!status?.waitingIndependent && !status?.transition && !commentaryPreparing) return;
-    let active = true;
-    const timer = setInterval(() => {
-      void refresh()
-        .then((current) => {
-          if (active && commentaryPreparing && commentaryReady(current)) {
-            setCommentaryPreparing(false);
-            setMessage('解说来源已绑定。');
-          }
-        })
-        .catch(() => undefined);
-    }, 2500);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [status?.waitingIndependent, status?.transition, commentaryPreparing]);
-  async function cancelWaitBeforeChoice() {
-    if (status?.waitingIndependent) await switchMode('cancel');
-  }
   async function setMode(mode: 'autoTeamspeak' | 'disabled') {
     if (!commentary) return;
-    await cancelWaitBeforeChoice();
     const response = await fetch('/operator/obs/remote-commentary', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -81,17 +59,9 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
     });
     setApplications(null);
     setApplication('');
-    const current = await refresh().catch(() => {
-      throw new Error('选择已保存，但音频状态刷新失败；请重新读取 OBS 音频来源。');
-    });
-    if (current.desktop) {
-      setCommentaryPreparing(false);
-      setMessage('分离采集的选择已保存。需要独立分路时，请在上方选择并切回。');
-    } else if (!Object.values(current.bindings).some(Boolean)) {
-      setCommentaryPreparing(false);
-      setMessage('分离采集的选择已保存。请先准备 OBS 场景，再在上方准备独立分路。');
-    } else if (mode === 'autoTeamspeak') await prepareCommentary();
-    else setCommentaryPreparing(false);
+    const current = await refresh();
+    if (current.mode === 'independent') await prepareCommentary();
+    else setMessage('已保存独立分路的解说设置。');
   }
   async function listApplications() {
     const response = await fetch('/operator/obs/remote-commentary/applications', {
@@ -106,11 +76,10 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
   }
   async function selectApplication() {
     if (!applications || !application) return;
-    await cancelWaitBeforeChoice();
     const response = await fetch('/operator/obs/remote-commentary/application', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision: applications.revision, selectionId: application }),
+      body: JSON.stringify({ revision: applications.revision, inputUuid: application }),
     });
     if (!response.ok) {
       const result = (await response.json()) as { message?: string };
@@ -121,43 +90,34 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
     await refreshCommentary().catch(() => {
       throw new Error('应用已保存，但解说设置刷新失败；请重新读取后核对。');
     });
-    const current = await refresh().catch(() => {
-      throw new Error('应用已保存，但音频状态刷新失败；请重新读取 OBS 音频来源。');
-    });
-    if (current.desktop) setMessage('分离采集的应用已保存。需要独立分路时，请在上方选择并切回。');
-    else if (!Object.values(current.bindings).some(Boolean))
-      setMessage('分离采集的应用已保存。请先准备 OBS 场景，再在上方准备独立分路。');
-    else await prepareCommentary();
+    const current = await refresh();
+    if (current.mode === 'independent') await prepareCommentary();
+    else setMessage('已保存独立分路的解说应用。');
   }
-  function commentaryReady(current: ObsAudioRoutingStatus) {
-    return (
-      !current.desktop &&
-      !current.transition &&
-      !current.waitingIndependent &&
-      !current.independentCommentaryDisabled &&
-      Boolean(current.bindings.remoteCommentary?.valid)
-    );
+  async function bindExistingInput() {
+    if (!status || !existingInput) return;
+    const response = await fetch('/operator/obs/audio-routing', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        revision: status.revision,
+        role: 'remoteCommentary',
+        inputUuid: existingInput,
+      }),
+    });
+    if (!response.ok) throw new Error('来源绑定未确认，请刷新后重试。');
+    const [current] = await Promise.all([refresh(), refreshCommentary()]);
+    if (current.mode === 'independent') await prepareCommentary();
+    else setMessage('已保存独立分路的 OBS 解说来源。');
   }
   async function prepareCommentary() {
-    const wasReenabling = Boolean(
-      status && !status.desktop && status.independentCommentaryDisabled,
-    );
-    const current = await refresh();
-    if (wasReenabling || (!current.desktop && current.independentCommentaryDisabled)) {
-      if (commentaryReady(current)) setMessage('解说来源已绑定。');
-      else {
-        setCommentaryPreparing(true);
-        setMessage('请在来源就绪后点击“再次尝试切回独立分路”。');
-      }
-      return;
-    }
     const configured = await fetch('/operator/obs/commentary-prepare', { method: 'POST' });
     if (!configured.ok) {
       const result = (await configured.json()) as { message?: string };
       throw new Error(result.message ?? '解说音频尚未准备，请检查 OBS。');
     }
     const result = (await configured.json()) as { findings: { code: string; message: string }[] };
-    await refresh();
+    await Promise.all([refresh(), refreshCommentary()]);
     const pending =
       result.findings.find((finding) => finding.code === 'commentary_pending') ??
       result.findings[0];
@@ -169,9 +129,10 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
     const current = (await response.json()) as ObsAudioRoutingStatus;
     if (!targetInitialized.current) {
       targetInitialized.current = true;
-      setTargetMode(current.desktop ? 'independent' : 'desktop');
+      setTargetMode(current.mode === 'desktop' ? 'independent' : 'desktop');
     }
     setStatus(current);
+    setExistingInput('');
     return current;
   }
   async function run(action: () => Promise<unknown>) {
@@ -185,46 +146,26 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
       setBusy(false);
     }
   }
-  async function switchMode(mode: 'desktop' | 'independent' | 'cancel' | 'recover') {
+  async function switchMode(mode: 'desktop' | 'independent') {
     if (!status) return;
-    const cancelling = mode === 'cancel';
     const response = await fetch('/operator/obs/audio-mode', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        revision: status.revision,
-        mode,
-      }),
+      body: JSON.stringify({ revision: status.revision, mode }),
     });
-    if (!response.ok) {
-      const result = (await response.json()) as { error?: string; message?: string };
-      await refresh().catch(() => undefined);
-      throw new Error(
-        result.message ??
-          '切换结果未确认，请立即在 OBS 核对当前音源与直播电平；如无声请手动恢复可用来源。',
-      );
-    }
-    const result = (await response.json()) as { waiting?: boolean };
-    if (cancelling) setCommentaryPreparing(false);
-    const current = await refresh();
-    if (!cancelling && !result.waiting) setTargetMode(current.desktop ? 'independent' : 'desktop');
+    const result = (await response.json()) as {
+      message?: string;
+      findings?: { message: string }[];
+    };
+    await Promise.all([refresh(), refreshCommentary()]).catch(() => undefined);
+    if (!response.ok)
+      throw new Error(result.message ?? '切换未确认，请在 OBS 核对音源与直播电平，再重试。');
     setMessage(
-      mode === 'recover'
-        ? '已核对并恢复音频状态，请录制试听。'
-        : cancelling
-          ? '已取消等待。'
-          : result.waiting
-            ? '解说来源尚未就绪，桌面混音仍可用。准备好后请再次点击切回。'
-            : mode === 'desktop'
-              ? '已切换桌面混音。请录制试听。'
-              : '已切换独立分路。请录制试听。',
+      result.findings?.[0]?.message ??
+        (mode === 'desktop' ? '已应用桌面混音，请录制试听。' : '已应用独立分路，请录制试听。'),
     );
   }
-  const currentMode = status?.desktop
-    ? 'desktop'
-    : Object.values(status?.bindings ?? {}).some((binding) => binding?.valid)
-      ? 'independent'
-      : 'unknown';
+  const currentMode = status?.mode ?? 'unknown';
   return (
     <div className="sound-sources__routing">
       <div className="sound-sources__mode">
@@ -239,18 +180,7 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
         {currentMode === 'independent' && <span>游戏、其他解说和麦克风可分别调整。</span>}
       </div>
       <Mixer embedded />
-      {status?.transition && (
-        <div className="sound-sources__recovery">
-          <p role="alert">上次音频切换未确认。停止输出后可恢复音频状态。</p>
-          <Button
-            disabled={busy || outputActive}
-            onClick={() => void run(() => switchMode('recover'))}
-          >
-            恢复音频状态
-          </Button>
-        </div>
-      )}
-      {!busy && !status?.transition && currentMode !== 'unknown' && (
+      {!busy && currentMode !== 'unknown' && (
         <ObsAudioMeter
           key={`meter:${status?.revision ?? 'unavailable'}`}
           mode={currentMode}
@@ -264,21 +194,20 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
             其他解说: status?.bindings.remoteCommentary?.valid
               ? (status.bindings.remoteCommentary.name ?? undefined)
               : undefined,
-            麦克风: status?.desktop
-              ? status.desktopMicrophone?.valid
-                ? (status.desktopMicrophone.name ?? undefined)
-                : undefined
-              : status?.bindings.microphone?.valid
-                ? (status.bindings.microphone.name ?? undefined)
-                : undefined,
+            麦克风:
+              status?.mode === 'desktop'
+                ? status.desktopMicrophone?.valid
+                  ? (status.desktopMicrophone.name ?? undefined)
+                  : undefined
+                : status?.bindings.microphone?.valid
+                  ? (status.bindings.microphone.name ?? undefined)
+                  : undefined,
           }}
         />
       )}
       <ObsAudioDevices
         key={`devices:${status?.revision ?? 'unavailable'}`}
-        disabled={
-          outputActive || busy || !status || Boolean(status.transition || status.waitingIndependent)
-        }
+        disabled={outputActive || busy || !status}
       />
       {message && <p role="status">{message}</p>}
       <details className="sound-sources__advanced">
@@ -314,13 +243,6 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
         </Button>
         {status && (
           <>
-            {status.waitingIndependent ? (
-              <p>
-                {status.desktop
-                  ? '正在等候解说来源，就绪后可切回独立分路。'
-                  : '正在等候解说来源，就绪后可启用。'}
-              </p>
-            ) : null}
             {status.desktop && (
               <p>
                 当前 OBS 桌面来源：
@@ -329,65 +251,24 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
                 。停止输出后，可在下方更换采集设备。
               </p>
             )}
-            {status.transition ? null : status.waitingIndependent ? (
-              <>
-                <Button disabled={busy} onClick={() => void run(() => switchMode('cancel'))}>
-                  取消等待
-                </Button>{' '}
-                <Button disabled={busy} onClick={() => void run(() => switchMode('independent'))}>
-                  再次尝试切回独立分路
-                </Button>
-              </>
-            ) : (
-              <>
-                <Select
-                  label="切换目标"
-                  value={targetMode}
-                  disabled={busy}
-                  onChange={(event) => {
-                    setTargetMode(event.target.value as 'desktop' | 'independent');
-                  }}
-                >
-                  <option value="desktop">桌面混音（新设置推荐）</option>
-                  <option value="independent">独立分路</option>
-                </Select>
-                <p>
-                  选择目标本身不会切换模式。场景准备可能先添加默认桌面音频和麦克风，请在 OBS
-                  核对设备。
-                </p>
-                <Button
-                  disabled={
-                    busy ||
-                    (targetMode === 'desktop' && Boolean(status.desktop)) ||
-                    (targetMode === 'independent' &&
-                      !status.desktop &&
-                      (Boolean(
-                        status.bindings.game ||
-                        status.bindings.remoteCommentary ||
-                        status.bindings.microphone,
-                      ) ||
-                        !commentary ||
-                        commentary.preference.mode === 'disabled'))
-                  }
-                  onClick={() =>
-                    void run(() =>
-                      targetMode === 'independent' && !status.desktop
-                        ? prepareCommentary()
-                        : switchMode(targetMode),
-                    )
-                  }
-                >
-                  {targetMode === 'desktop'
-                    ? '切换桌面混音'
-                    : status.desktop
-                      ? '切回独立分路'
-                      : '准备独立分路'}
-                </Button>
-                {targetMode === 'independent' && !status.desktop && (
-                  <p>请先启动解说应用，再确认准备独立分路；实际声音仍需录制试听。</p>
-                )}
-              </>
-            )}
+            <Select
+              label="切换目标"
+              value={targetMode}
+              disabled={busy}
+              onChange={(event) => {
+                setTargetMode(event.target.value as 'desktop' | 'independent');
+              }}
+            >
+              <option value="desktop">桌面混音（新设置推荐）</option>
+              <option value="independent">独立分路</option>
+            </Select>
+            <Button disabled={busy} onClick={() => void run(() => switchMode(targetMode))}>
+              {targetMode === status.mode
+                ? '重新应用当前模式'
+                : targetMode === 'desktop'
+                  ? '切换桌面混音'
+                  : '切换独立分路'}
+            </Button>
           </>
         )}
         <h3>远端解说音频</h3>
@@ -407,34 +288,18 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
             : '读取中'}
         </p>
         <Button
-          disabled={
-            busy ||
-            Boolean(status?.transition || (status?.desktop && status.bindings.remoteCommentary)) ||
-            !commentary
-          }
+          disabled={busy || !commentary}
           onClick={() => void run(() => setMode('autoTeamspeak'))}
         >
           自动识别 TeamSpeak
         </Button>{' '}
         <Button
-          disabled={
-            busy ||
-            !status?.desktop ||
-            Boolean(status.transition) ||
-            !commentary ||
-            commentary.preference.mode === 'disabled'
-          }
+          disabled={busy || !commentary || commentary.preference.mode === 'disabled'}
           onClick={() => void run(() => setMode('disabled'))}
         >
-          切回时停用分离解说
+          停用独立解说
         </Button>{' '}
-        <Button
-          disabled={
-            busy ||
-            Boolean(status?.transition || (status?.desktop && status.bindings.remoteCommentary))
-          }
-          onClick={() => void run(listApplications)}
-        >
+        <Button disabled={busy} onClick={() => void run(listApplications)}>
           选择其他应用
         </Button>
         {applications && (
@@ -447,7 +312,7 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
             >
               <option value="">请选择应用</option>
               {applications.candidates.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
+                <option key={candidate.uuid} value={candidate.uuid}>
                   {candidate.label}
                 </option>
               ))}
@@ -469,27 +334,48 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
             )}
           </div>
         )}
-        {!status?.desktop &&
-          !status?.transition &&
-          !status?.waitingIndependent &&
-          commentary?.preference.mode !== 'disabled' && (
+        {status?.collection === 'Mizar 制播' && (
+          <details>
+            <summary>选择已有 OBS 来源</summary>
+            <Select
+              label="OBS 解说来源"
+              value={existingInput}
+              disabled={busy}
+              onChange={(event) => setExistingInput(event.target.value)}
+            >
+              <option value="">请选择来源</option>
+              {status.candidates
+                .filter(({ name }) => !['桌面声音', '游戏声音', '麦克风'].includes(name))
+                .map(({ uuid, name }) => (
+                  <option key={uuid} value={uuid}>
+                    {name}
+                  </option>
+                ))}
+            </Select>
+            <Button disabled={busy || !existingInput} onClick={() => void run(bindExistingInput)}>
+              绑定来源
+            </Button>
+          </details>
+        )}
+        {status?.mode === 'independent' && (
+          <>
+            <p>
+              解说来源：
+              {commentary?.preference.mode === 'disabled'
+                ? '已停用'
+                : status.bindings.remoteCommentary?.valid
+                  ? status.bindings.remoteCommentary.name
+                  : '未绑定'}
+            </p>
             <Button disabled={busy} onClick={() => void run(prepareCommentary)}>
               重新准备解说音频
             </Button>
-          )}
-        <p>
-          桌面混音时可以停用分离解说；尚未绑定解说来源时也可预先选择应用。
-          已有绑定的应用不能在桌面模式下更换；请先恢复原应用并切回独立分路，再更换。选择停用后切回分离采集将不包含远端解说。
-          停用分离解说不会移除桌面混音中的语音；如需停止它，请在语音应用中静音。
-          当前是独立分路时，可在上方混音器静音远端解说。
-          完成切换后请让其他解说说话并录制试听，同时在 OBS 核对直播音轨和实际播放设备。
-          来源已绑定不代表语音已被采集。
-        </p>
-        {commentaryPreparing && !message && (
-          <p role="status">
-            {status?.waitingIndependent ? '等待解说应用接入。' : '正在准备解说音频。'}
-          </p>
+          </>
         )}
+        <p>
+          完成切换后请让其他解说说话并录制试听，同时在 OBS 核对直播音轨和实际播放设备。
+          停用独立解说后，桌面混音仍会采集语音应用的声音。
+        </p>
         <details className="obs-audio-advanced">
           <summary>来源详情</summary>
           <p>

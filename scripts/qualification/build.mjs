@@ -20,8 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { renderGsiCfg } from '@cs2-toolkit/gsi';
 import productionGsiConfig from '../../packages/telemetry-gsi/src/production-config.json' with { type: 'json' };
-import qualificationContract from '../../apps/companion/src/qualification/contract.json' with { type: 'json' };
-import { QUALIFICATION_NODE_VERSION } from './runtime-config.mjs';
+import { NODE_WIN_X64_ARCHIVE_SHA256, QUALIFICATION_NODE_VERSION } from './runtime-config.mjs';
 import { copyNodeRuntime, pruneDevelopmentFiles } from './portable-files.mjs';
 import { createBuildTimer } from './build-timings.mjs';
 import { readAppVersion, windowsBundleName } from './app-version.mjs';
@@ -29,7 +28,6 @@ import { stageReleasedObserver } from './observer-component.mjs';
 import { stageMulnxBundle } from './mulnx-bundle.mjs';
 
 const REPOSITORY = 'Starfie1d1272/Mizar';
-const QUALIFICATION_SCHEMA_VERSION = qualificationContract.schemaVersion;
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const scriptDir = resolve(dirname(fileURLToPath(import.meta.url)));
 
@@ -40,7 +38,7 @@ function usage() {
     '  --label <RC0|version>      可选报告名称，产品文件名由应用版本生成',
     '  --resource-mode <full|core-only>  Web 资源组装（默认：full；core-only 不可发布）',
     '  --skip-build               复用已有 dist 输出',
-    '  --skip-node-runtime        仅做结构 smoke 的 bundle，不是现场验收 artifact',
+    '  --skip-node-runtime        仅生成用于结构检查的开发包',
     '  --desktop-profile <ci|release>  桌面 Host 构建 profile（默认：release）',
     '  --allow-dirty               本地开发时允许存在未提交的源代码变更',
   ].join('\n');
@@ -190,9 +188,6 @@ async function downloadNodeRuntime(runtimeDir, requestedVersion, temporaryDirect
   const version = await resolveNodeVersion(requestedVersion);
   const archiveName = `node-${version}-win-x64.zip`;
   const baseUrl = `https://nodejs.org/dist/${version}`;
-  const expectedHash = qualificationContract.nodeWinX64ArchiveSha256;
-  if (expectedHash === undefined || !/^[a-f0-9]{64}$/.test(expectedHash))
-    throw new Error(`缺少 ${archiveName} 的仓库固定 SHA-256`);
   const archivePath = join(temporaryDirectory, archiveName);
   const archiveResponse = await fetchResponse(`${baseUrl}/${archiveName}`);
   await pipeline(
@@ -200,8 +195,10 @@ async function downloadNodeRuntime(runtimeDir, requestedVersion, temporaryDirect
     createWriteStream(archivePath, { mode: 0o600 }),
   );
   const actualHash = await sha256File(archivePath);
-  if (actualHash !== expectedHash)
-    throw new Error(`Node runtime SHA-256 校验不一致：期望 ${expectedHash}，实际为 ${actualHash}`);
+  if (actualHash !== NODE_WIN_X64_ARCHIVE_SHA256)
+    throw new Error(
+      `Node runtime SHA-256 校验不一致：期望 ${NODE_WIN_X64_ARCHIVE_SHA256}，实际为 ${actualHash}`,
+    );
   const extractDir = join(temporaryDirectory, 'node-extract');
   await mkdir(extractDir);
   try {
@@ -423,10 +420,13 @@ async function assemble({
   desktopDir,
   installerDir,
 }) {
-  if (!options.skipBuild)
+  if (!options.skipBuild) {
+    // tsc leaves JavaScript for deleted sources in dist unless the output is cleared.
+    await rm(join(rootDir, 'apps/companion/dist'), { recursive: true, force: true });
     await timed('workspace-build', () =>
       runCommand('pnpm', ['build'], { env: { MIZAR_WEB_RESOURCE_MODE: options.resourceMode } }),
     );
+  }
   await runCommand(process.execPath, [
     join(scriptDir, 'verify-web-resources.mjs'),
     join(rootDir, 'apps/web/dist'),
@@ -446,7 +446,7 @@ async function assemble({
     await mkdir(join(resourcesDir, 'scripts'), { recursive: true });
     await mkdir(join(resourcesDir, 'config'), { recursive: true });
     await mkdir(join(resourcesDir, 'metadata'), { recursive: true });
-    for (const name of ['data', 'logs', 'evidence'])
+    for (const name of ['data', 'logs'])
       await mkdir(join(stagingDir, 'state', name), { recursive: true });
     for (const name of ['LICENSE', 'THIRD-PARTY-NOTICES.md']) {
       await cp(join(rootDir, name), join(stagingDir, name));
@@ -514,11 +514,6 @@ async function assemble({
       'install-gsi.ps1',
       'ensure-gsi.ps1',
       'restore-gsi.ps1',
-      'start.ps1',
-      'rotate.ps1',
-      'mark.ps1',
-      'check.ps1',
-      'stop.ps1',
       'README.txt',
     ]) {
       await cp(
@@ -526,26 +521,6 @@ async function assemble({
         name === 'README.txt' ? join(stagingDir, name) : join(resourcesDir, 'scripts', name),
       );
     }
-    await cp(join(scriptDir, 'evidence.mjs'), join(resourcesDir, 'scripts', 'verify-evidence.mjs'));
-    await cp(join(scriptDir, 'evidence'), join(resourcesDir, 'scripts', 'evidence'), {
-      recursive: true,
-    });
-    await cp(
-      join(rootDir, 'packages', 'telemetry-gsi', 'src', 'production-config.json'),
-      join(resourcesDir, 'scripts', 'evidence', 'production-gsi-config.json'),
-    );
-    await cp(
-      join(rootDir, 'packages', 'core', 'src', 'runtime', 'objective-timing-policy.json'),
-      join(resourcesDir, 'scripts', 'evidence', 'objective-timing-policy.json'),
-    );
-    await cp(
-      join(scriptDir, 'supervisor.mjs'),
-      join(resourcesDir, 'scripts', 'qualification-supervisor.mjs'),
-    );
-    await cp(
-      join(rootDir, 'apps', 'companion', 'src', 'qualification', 'contract.json'),
-      join(resourcesDir, 'scripts', 'qualification-contract.json'),
-    );
     await mkdir(join(resourcesDir, 'config'), { recursive: true });
     await writeFile(
       join(resourcesDir, 'config', 'gamestate_integration_mizar.cfg.template'),
@@ -642,7 +617,6 @@ async function assemble({
       buildTimestamp,
       platform: 'win32-x64',
       nodeVersion,
-      qualificationSchemaVersion: QUALIFICATION_SCHEMA_VERSION,
       artifactSha256: digest,
     };
     await writeFile(

@@ -3,7 +3,6 @@ import { ObsConfigStore } from './config.js';
 import { ObsAudioRouting } from './audio-routing.js';
 import { GameAudioController } from './audio-policy-controller.js';
 import { ObsAdapter, obsErrorEvidence } from './adapter.js';
-import { RemoteCommentary } from './remote-commentary.js';
 import { ObsVideoTransaction } from './video-transaction.js';
 import { ObsCaptureWarmup } from './capture-warmup.js';
 
@@ -39,12 +38,8 @@ export function createObsRuntime(
         'OBS request failed',
       ),
     audioRouting,
-    {
-      owner: new RemoteCommentary(`${configPath}.commentary.json`),
-      journal: `${configPath}.commentary-probe.json`,
-    },
     new ObsVideoTransaction(`${configPath}.video-transaction.json`),
-    new ObsCaptureWarmup(`${configPath}.capture-warmup.json`),
+    new ObsCaptureWarmup(),
     options.appVersion,
   );
   app.addHook('onReady', async () => {

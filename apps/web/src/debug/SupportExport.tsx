@@ -1,3 +1,4 @@
+import { isDesktopHost } from '../workspace/desktop-transport';
 import { useId, useState } from 'react';
 import { Button, Checkbox, Field, Panel, StatusBanner } from '../ui';
 import { desktopInvoke } from '../workspace/client';
@@ -17,7 +18,7 @@ export function SupportExport() {
     flushControlSnapshots();
     await flushPerformanceJournal().catch(() => undefined);
     await flushControlEvidence().catch(() => undefined);
-    if (!window.__TAURI_INTERNALS__) return null;
+    if (!isDesktopHost()) return null;
     const [gsi, cs2, consoleStatus] = await Promise.all([
       desktopInvoke('gsi_status').catch(() => null),
       desktopInvoke('cs2_host_status').catch(() => null),
@@ -38,7 +39,7 @@ export function SupportExport() {
       });
       if (!response.ok) throw new Error('bundle_failed');
       const { exportId } = (await response.json()) as { exportId: string };
-      if (window.__TAURI_INTERNALS__) {
+      if (isDesktopHost()) {
         const saved = await desktopInvoke('save_support_bundle', { exportId });
         setResult({ error: false, message: saved ? '诊断包已保存。' : '已取消保存诊断包。' });
       } else {

@@ -1,3 +1,4 @@
+import { isDesktopHost } from '../workspace/desktop-transport';
 import { ControlTask } from '../debug/control-task';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { parseObserverConnection } from '@mizar/protocol/assist';
@@ -90,7 +91,7 @@ export function MatchConnectionDialog() {
     const readCommand = async () => {
       // Manual instructions depend on the Host's control capability, not whether the
       // optional hint receiver has started or has acquired its own game lease.
-      if (window.__TAURI_INTERNALS__) {
+      if (isDesktopHost()) {
         const mode = await desktopInvoke('observer_command', {
           action: 'connection-mode',
         });
@@ -170,7 +171,7 @@ export function MatchConnectionDialog() {
       if (saved && view) {
         const result = await resumeObserverReceiver(view, task);
         if (result?.warning) setError(result.warning);
-      } else if (window.__TAURI_INTERNALS__) {
+      } else if (isDesktopHost()) {
         const result = await desktopInvoke(
           'observer_command',
           {
@@ -347,7 +348,7 @@ export function MatchConnectionDialog() {
                   )
                   .then(async () => {
                     setCopied(true);
-                    if (window.__TAURI_INTERNALS__) {
+                    if (isDesktopHost()) {
                       const focused = await desktopInvoke('restore_cs2_focus');
                       if (!focused) setError('已复制，请用 Alt+Tab 返回 CS2 并执行。');
                     }
@@ -364,7 +365,7 @@ export function MatchConnectionDialog() {
           <Button
             variant="primary"
             onClick={() => {
-              if (window.__TAURI_INTERNALS__)
+              if (isDesktopHost())
                 void desktopInvoke('restore_cs2_focus')
                   .then((focused) => {
                     if (!focused) setError('请用 Alt+Tab 返回 CS2。');
@@ -373,7 +374,7 @@ export function MatchConnectionDialog() {
               else window.location.assign('/workspace');
             }}
           >
-            {window.__TAURI_INTERNALS__ ? '返回游戏' : '返回工作台'}
+            {isDesktopHost() ? '返回游戏' : '返回工作台'}
           </Button>
         ) : null}
         {!canReturn || paused || stoppedInactive || failed ? (
@@ -407,7 +408,7 @@ export function MatchConnectionDialog() {
                   : '提交 GoTV'}
           </Button>
         ) : null}
-        {window.__TAURI_INTERNALS__ &&
+        {isDesktopHost() &&
         enabled &&
         !paused &&
         (runtime?.active || runtime?.pending || submitted) ? (
