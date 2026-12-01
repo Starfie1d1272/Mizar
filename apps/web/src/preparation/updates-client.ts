@@ -1,4 +1,3 @@
-import { isDesktopHost } from '../workspace/desktop-transport';
 import {
   createContext,
   createElement,
@@ -103,7 +102,7 @@ export async function installDesktopUpdate(): Promise<void> {
 }
 
 export async function openUpdateReleasePage(version?: string | null): Promise<void> {
-  if (isDesktopHost()) {
+  if (window.__TAURI_INTERNALS__) {
     await desktopInvoke('open_update_page', {
       source: 'github',
       version: version ?? null,
@@ -123,7 +122,7 @@ export interface UpdateStatusContextValue {
 const UpdateStatusContext = createContext<UpdateStatusContextValue | null>(null);
 
 export function useUpdatePolling(): UpdateStatusContextValue {
-  const desktop = isDesktopHost();
+  const desktop = Boolean(window.__TAURI_INTERNALS__);
   const [status, setStatusState] = useState<UpdateStatus | null>(null);
   const [connectionError, setConnectionError] = useState('');
   const [unavailable, setUnavailable] = useState(!desktop);

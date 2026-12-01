@@ -32,12 +32,38 @@ HUD 与节目：
   多个 CS2 安装目录时，在安装命令后加 -Cs2Root "CS2 安装目录"。
   恢复 GSI：powershell -ExecutionPolicy Bypass -File .\resources\scripts\restore-gsi.ps1 -Product
 
-resources 是程序资源，不能保存运行数据。设置保存在 state\data，日志在 state\logs。
+resources 是程序资源，不能保存运行数据。设置保存在 state\data，日志在 state\logs，验收记录在 state\evidence。
 游戏配置备份保存在 state\data\cs2-session。正常运行时“已备份”是普通状态；启动不确定或恢复失败时显示警告。异常退出后在“设置 → 游戏数据”使用“恢复配置备份”或“打开备份目录”；GSI 自身备份另由 GSI 设置管理。Steam 启动超时后保留配置备份：先取消 Steam 启动请求并确认 CS2 已关闭，再勾选确认恢复。保留未完成备份，勿手工覆盖正在运行的游戏配置。
 可使用 MIZAR_STATE_ROOT 指向其它绝对运行目录；首次启动与后续脚本必须使用同一设置。请保留 state 以保留 HUD 和系列进度。
 端口被其它程序占用时先停止占用程序；不会静默换端口。文件缺损时重新解压完整 ZIP。
 桌面启动失败会显示原生错误提示，可打开日志目录；即使准备页面未打开，也能保留失败阶段和原始错误。若提示 WebView2 不可用，可在原生恢复窗口打开微软官方下载页面，选择 Evergreen Standalone Installer（x64）安装或修复，再选择“重新检测”；网吧限制安装时请联系管理员。恢复窗口不依赖 WebView2，不自动下载执行或提权。其他启动问题按具体错误提示和诊断结果处理。
 安装版日志保存在 %LOCALAPPDATA%\Mizar\logs，便携版在 state\logs（设置 MIZAR_STATE_ROOT 后以该目录为准）：desktop.ndjson、supervisor.ndjson、companion.log 与 companion.stderr.log。每类保留当前文件和 1 个历史文件；每段最多 2 MiB，运行中滚动，三类合计最多约 12 MiB。这些日志用于本机排查；对外反馈请使用导出的安全诊断包。
 若桌面页面未打开但本地服务仍正常，可在浏览器访问 http://127.0.0.1:3000/debug 导出同一安全诊断包，并在浏览器下载列表确认文件。服务未启动时先按原生错误提示恢复；保留本机日志，勿直接公开上传。诊断包为单份 ZIP，包含所选范围的产品日志，并记录缺失、不可读、轮转及未落盘情况。大包可选择明确时间范围分次导出，不以几条摘要代替完整日志。文件包含技术路径、相关配置与账号信息，凭据值被替换，请私下交付维护者，不直接公开上传。
+
+现场验收模式（先停止正常制作服务）：
+
+操作步骤：
+
+1. 在此目录打开 PowerShell。
+2. 执行：`powershell -ExecutionPolicy Bypass -File .\resources\scripts\install-gsi.ps1`
+   安装器会读取 Steam 库信息并寻找 CS2。若无法唯一定位，请使用 `-Cs2Root <path>` 指定 CS2 安装根目录或 `game\csgo\cfg`。
+3. 执行：`powershell -ExecutionPolicy Bypass -File .\resources\scripts\start.ps1`；这会启动常规现场验收。若要进行目标时钟专项验收，执行：`powershell -ExecutionPolicy Bypass -File .\resources\scripts\start.ps1 -ObjectiveTiming`。
+4. 打开 http://127.0.0.1:3000/qualification。
+5. 按页面依次完成：播放 Demo A → 在 CS2 中执行 `quit` → 等待页面显示比赛数据已过期（即一段时间未收到新的有效数据）→ 确认已退出 CS2 → 开始下一场 → 重开 CS2 → 播放 Demo B → 导出结果。
+6. 页面会自动整理并验证验收证据、恢复原 GSI 配置，然后显示“通过”“失败”或“证据不足”以及报告路径。
+7. 最终证据写入 `state\evidence\<runId>\`；`REPORT.md` 是便于人工阅读的报告，`qualification.json` 是机器可读结果。
+
+目标时钟专项验收的八类场景需要使用 `resources\scripts\mark.ps1` 记录开始与结束。重连或接收端重启场景的操作顺序是：先在已下包或拆弹状态记录 `-Phase before`，实际重连或重启接收端后执行 `resources\scripts\rotate.ps1`，等待新的已下包观测，再记录 `-Phase after`。`rotate.ps1` 会在同一轮现场验收中开始新的采集记录并推进 Program 数据来源代际，不会新建验收轮次；没有新代际的正常观测时，结束标记会被拒绝。
+
+备用自动化命令：
+
+  `powershell -ExecutionPolicy Bypass -File .\resources\scripts\mark.ps1 demo-a-live`
+  `powershell -ExecutionPolicy Bypass -File .\resources\scripts\check.ps1 -WaitForStale`
+  `powershell -ExecutionPolicy Bypass -File .\resources\scripts\mark.ps1 cs2-closed`
+  `powershell -ExecutionPolicy Bypass -File .\resources\scripts\mark.ps1 cs2-reopened`
+  `powershell -ExecutionPolicy Bypass -File .\resources\scripts\stop.ps1`
+
+验收服务只监听本机回环地址的 3000 端口。现场不需要、也不应修改代码或查看原始 JSON。
+访问令牌与验收控制令牌不会写入最终报告。正常流程由验收管理进程负责结束服务、验证证据、恢复配置和清理临时状态；只有该流程不可用时，`stop.ps1` 才作为备用入口。
 
 主动导出的完整诊断包可包含带有 Mizar 来源标记的近期 OBS 日志原文，凭据被替换，技术摘要仅作索引。未关联、超预算、读取失败与缺失会标明；文件读取开始后的追加不属于此次快照。仅私下交付维护者，不会自动上传。

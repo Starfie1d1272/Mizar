@@ -1073,6 +1073,7 @@ test('entering workspace bounds broadcast wait and BusinessJournal failure does 
     stopDirector: () => {},
     stopObservation: () => {},
     unsubscribePresentation: () => {},
+    unsubscribeObjectiveReference: undefined,
     closeCamera: () => {},
     closeMusic: () => {},
     closeGameAudio: () => {},
@@ -1091,9 +1092,10 @@ test('entering workspace bounds broadcast wait and BusinessJournal failure does 
       getState: () => ({ persistenceError: null }),
     } as unknown as Parameters<typeof registerCompanionShutdown>[1]['hudConfigStore'],
     flushBroadcastReceipts: () => {},
-    recorder: { finalize: async () => {} } as unknown as Parameters<
-      typeof registerCompanionShutdown
-    >[1]['recorder'],
+    currentRecorder: () =>
+      ({ finalize: async () => {} }) as unknown as ReturnType<
+        Parameters<typeof registerCompanionShutdown>[1]['currentRecorder']
+      >,
     readBusinessJournal: () => journal,
     closeSupport: async () => {},
     closeWebsiteOutput: () => {},

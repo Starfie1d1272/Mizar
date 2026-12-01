@@ -1,4 +1,3 @@
-import { isDesktopHost } from './desktop-transport';
 import type { DesktopResult } from '@mizar/protocol/desktop-ipc';
 import { useState } from 'react';
 import { ControlTask } from '../debug/control-task';
@@ -20,7 +19,7 @@ export function GamePictureTool() {
   const [error, setError] = useState('');
   const [limit, setLimit] = useState<Cs2FrameRateLimit>(60);
   const [reading, setReading] = useState<FrameRateReading | null>(null);
-  const desktop = isDesktopHost();
+  const desktop = Boolean(window.__TAURI_INTERNALS__);
   async function returnToGame() {
     setError('');
     try {

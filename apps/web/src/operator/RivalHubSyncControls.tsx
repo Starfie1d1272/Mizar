@@ -1,4 +1,3 @@
-import { isDesktopHost } from '../workspace/desktop-transport';
 import { useState } from 'react';
 import './rivalhub-sync.css';
 import { useLocalRead, command } from '../preparation/client';
@@ -51,7 +50,7 @@ export function RivalHubSyncControls() {
           target="_blank"
           rel="noreferrer"
           onClick={(event) => {
-            if (!isDesktopHost()) return;
+            if (!window.__TAURI_INTERNALS__) return;
             event.preventDefault();
             const url = event.currentTarget.href;
             void run(async () => {

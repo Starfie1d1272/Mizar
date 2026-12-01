@@ -1,4 +1,3 @@
-import { isDesktopHost } from './desktop-transport';
 import { usePreparationStatus } from '../preparation/AutomaticPreparation';
 import { cancelProductionEntry, retryPendingPreparation } from '../preparation/client';
 import { useRadarViewSource } from '../realtime/radar-view-source';
@@ -64,7 +63,7 @@ import { NextSceneCard } from './NextSceneCard';
 import './workspace.css';
 
 async function openPreparation(path: string) {
-  if (isDesktopHost()) {
+  if (window.__TAURI_INTERNALS__) {
     await desktopInvoke('open_main', { path });
     await closeReviewWindow();
   } else if (!window.open(path, 'mizar-preparation'))
@@ -121,7 +120,7 @@ function ContextPanel({
     setIssueError(null);
     try {
       if (issue.run === 'refresh-rivalhub') await command('/operator/rivalhub/refresh');
-      else if (path === '/debug' && isDesktopHost()) await openTool('diagnostics');
+      else if (path === '/debug' && window.__TAURI_INTERNALS__) await openTool('diagnostics');
       else await openPreparation(path);
     } catch (error) {
       setIssueError({
@@ -639,7 +638,7 @@ function WorkspaceDockContent() {
               className="workspace-window-warning"
               aria-label="窗口控制需要处理"
               onClick={() => {
-                if (exit?.message && isDesktopHost()) {
+                if (exit?.message && window.__TAURI_INTERNALS__) {
                   void desktopInvoke('open_tool', { tool: 'review', presetId: 'exit' }).catch(() =>
                     setDetailsOpen(true),
                   );
@@ -652,7 +651,7 @@ function WorkspaceDockContent() {
             <small>观战 · 本机</small>
           )}
           <Button
-            disabled={busy || !isDesktopHost()}
+            disabled={busy || !window.__TAURI_INTERNALS__}
             aria-busy={busy}
             onClick={() =>
               void action(async () => {
@@ -725,7 +724,7 @@ function WorkspaceDockContent() {
           <Button
             onClick={() =>
               navigate(
-                isDesktopHost()
+                window.__TAURI_INTERNALS__
                   ? desktopInvoke('open_tool', { tool: 'game-picture' })
                   : openPreparation('/workspace/game-picture'),
               )
@@ -744,7 +743,7 @@ function WorkspaceDockContent() {
             运行诊断
           </Button>
           <Button
-            disabled={busy || !isDesktopHost()}
+            disabled={busy || !window.__TAURI_INTERNALS__}
             onClick={() =>
               void action(async () => {
                 const request = ++layoutRequest.current;
@@ -785,7 +784,7 @@ function WorkspaceDockContent() {
             恢复布局
           </Button>
           <Button
-            disabled={busy || !isDesktopHost()}
+            disabled={busy || !window.__TAURI_INTERNALS__}
             aria-busy={overlayRecovering}
             onClick={() =>
               void action(async () => {
@@ -839,7 +838,7 @@ function WorkspaceDockContent() {
           <button
             className="workspace-error"
             onClick={() => {
-              if (exit?.message && isDesktopHost()) {
+              if (exit?.message && window.__TAURI_INTERNALS__) {
                 void desktopInvoke('open_tool', { tool: 'review', presetId: 'exit' }).catch(() =>
                   setDetailsOpen(true),
                 );
@@ -901,7 +900,7 @@ function WorkspaceDockContent() {
         }
       >
         <p>
-          {isDesktopHost() ? '将关闭本次 CS2 并恢复由 Mizar 修改的设置，' : ''}
+          {window.__TAURI_INTERNALS__ ? '将关闭本次 CS2 并恢复由 Mizar 修改的设置，' : ''}
           停止自动编排，并尝试将 OBS 切到等待画面。
         </p>
         <p>

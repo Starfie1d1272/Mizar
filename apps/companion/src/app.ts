@@ -50,6 +50,7 @@ import { registerProductionReadiness } from './program-scenes/readiness.js';
 import { ProgramChat } from './projections/program-chat.js';
 import { createProgramCueCoordinator } from './projections/program-cue-coordinator.js';
 import { createProjectionCoordinator } from './projections/projection-coordinator.js';
+import { registerQualification } from './qualification/runtime.js';
 import { registerResourceLibrary } from './resource-store/routes.js';
 import { registerCompanionStaticWeb, registerResourceRuntime } from './resource-store/runtime.js';
 import { createObservationCommit } from './runtime/observation-commit.js';
@@ -71,8 +72,9 @@ import {
   createRuntimeEvidenceStore,
 } from './support/runtime-evidence.js';
 import { registerSupportRuntime } from './support/runtime.js';
-import { createOffRecorder } from './telemetry/capture-recorder.js';
+import { createOffRecorder, type CaptureRecorder } from './telemetry/capture-recorder.js';
 import { selectCstvSources } from './telemetry/cstv-source-manager.js';
+import { subscribeObjectiveReference } from './telemetry/objective-reference.js';
 import { createObserverRuntime } from './telemetry/observer-runtime.js';
 import { registerProgramIngress } from './telemetry/program-ingress.js';
 import { registerUpdateRoutes } from './updates/routes.js';
@@ -85,7 +87,8 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     options.localTournamentPath,
   );
   const demoMutationGuard = createDemoMutationGuard();
-  const recorder = options.recorder ?? createOffRecorder();
+  let recorder = options.recorder ?? createOffRecorder();
+  const currentRecorder = (): CaptureRecorder => recorder;
 
   const programRuntime = createCompanionProgramRuntime({
     runtime: options.programRuntime,
@@ -149,6 +152,11 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
   });
   if (demoRecovery) quarantineRecoveredTrial(app.log, outputService);
 
+  const objectiveReferenceUnsubscribe = subscribeObjectiveReference(
+    cstvSources.program,
+    currentRecorder,
+    options.objectiveReferenceSource,
+  );
   const controlState = () => ({
     production: production.get(),
     program: sceneController.get(),
@@ -158,7 +166,9 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
   });
   const flushOperationDiagnostics = registerOperationDiagnostics(app, sessionJournal, controlState);
   connectWebsiteBusinessEvidence(options.rivalhubConnection, businessJournal, sessionJournal);
-  registerCompanionStaticWeb(app, options.webRoot, () => readResources());
+  registerCompanionStaticWeb(app, options.webRoot, options.qualificationMode ?? false, () =>
+    readResources(),
+  );
   const hudConfigStore = createHudConfigRuntime(
     app.log,
     options.hudConfigStore,
@@ -539,7 +549,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     recordConfiguration,
   });
   registerRuntimeHealth(app, {
-    recorder,
+    currentRecorder,
     cstvSources,
     runtimeDegraded: () => runtimeDiagnostics.degraded,
     product: options.productRuntime,
@@ -556,7 +566,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     evidence: {
       debugEvidenceStore,
       debugClock,
-      recorder,
+      currentRecorder,
       deliveryConsumers,
       cstvSources,
       latestInput,
@@ -606,12 +616,13 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     registerProgramIngress(app, {
       token: options.gsiToken,
       clock: options.clock,
+      sequenceSource: options.gsiSequenceSource,
       onAcceptedRaw: options.onAcceptedRaw,
       onObservation: options.onObservation,
       onGsiDiagnostics: options.onGsiDiagnostics,
       managedSource,
       readDemo: () => demoTest,
-      recorder,
+      currentRecorder,
       runtimeObservation: support.runtimeObservation,
       performanceContext,
       debugEvidenceStore,
@@ -622,6 +633,21 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
       dispatchObservation,
       readBinding: () => outputBinding,
       recordDiagnostic: (code) => recordRuntimeDiagnostic(code, 'telemetry'),
+    });
+
+  if (options.qualificationMode)
+    registerQualification(app, options, {
+      runtime: programRuntime,
+      currentRecorder,
+      replaceRecorder: (next) => {
+        recorder = next;
+      },
+
+      publishRuntimeCommit,
+      recordRuntime: () => debugEvidenceStore.recordRuntime(programRuntime.getSnapshot()),
+      clearCurrentTelemetry: () => debugEvidenceStore.clearCurrentTelemetry(),
+      getHostDiagnostics: () => localWebTransport.getHostDiagnostics(),
+      getDebugResponse: support.getDebugResponse,
     });
 
   registerOperatorCommandRoutes(app, {
@@ -647,6 +673,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     stopDirector: stopProgramAutomation,
     stopObservation: () => support.runtimeObservation.close(),
     unsubscribePresentation: presentationUnsubscribe,
+    unsubscribeObjectiveReference: objectiveReferenceUnsubscribe,
     closeCamera: () => media?.camera.close(),
     closeMusic: () => media?.music.close(),
     closeGameAudio: () => gameAudio?.close(),
@@ -662,7 +689,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     closeTransport: () => localWebTransport.close(),
     hudConfigStore,
     flushBroadcastReceipts: () => media?.broadcast?.flushConsumerReceipts(),
-    recorder,
+    currentRecorder,
     readBusinessJournal: () => businessJournal,
     closeSupport: support.close,
     closeWebsiteOutput: () =>

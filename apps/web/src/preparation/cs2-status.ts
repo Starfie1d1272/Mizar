@@ -1,4 +1,3 @@
-import { isDesktopHost } from '../workspace/desktop-transport';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { desktopInvoke } from '../workspace/client';
 
@@ -39,7 +38,7 @@ async function pollCs2Status() {
 }
 
 function subscribeCs2Status(listener: () => void) {
-  if (!isDesktopHost()) return () => {};
+  if (!window.__TAURI_INTERNALS__) return () => {};
   listeners.add(listener);
   if (listeners.size === 1) void pollCs2Status();
   return () => {
@@ -67,7 +66,7 @@ export function cs2OperationLabel(phase: Cs2Status['phase']) {
 export function useWorkspaceExitStatus() {
   const [status, setStatus] = useState<WorkspaceExitStatus | null>(null);
   useEffect(() => {
-    if (!isDesktopHost()) return;
+    if (!window.__TAURI_INTERNALS__) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {

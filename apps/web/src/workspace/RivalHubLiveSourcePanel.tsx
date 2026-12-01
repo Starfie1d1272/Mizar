@@ -1,4 +1,3 @@
-import { isDesktopHost } from './desktop-transport';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MatchSourceRecovery } from '@mizar/protocol/operator';
 import { desktopInvoke } from './client';
@@ -309,7 +308,7 @@ export function RivalHubLiveSourcePanel({
   }, [read, invalidateReads]);
 
   const navigate = async (path: string) => {
-    if (isDesktopHost()) {
+    if (window.__TAURI_INTERNALS__) {
       if (path === '/debug') await desktopInvoke('open_tool', { tool: 'diagnostics' });
       else {
         await desktopInvoke('open_main', { path });

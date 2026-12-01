@@ -27,7 +27,7 @@ pnpm dev
 
 ## 工作区构建图
 
-工作区由 pnpm 原生任务图调度 `build → ^build`。定向构建使用依赖闭包 `...` 与 `--fail-if-no-match`（如 `pnpm --filter @mizar/companion... --fail-if-no-match run build`）。工作区依赖循环由 pnpm 的 `disallowWorkspaceCycles` 拒绝，源码导入边界由 [ESLint](../../eslint.config.js) 检查。
+工作区由 pnpm 原生任务图调度 `build → ^build`。定向构建使用依赖闭包 `...` 与 `--fail-if-no-match`（如 `pnpm --filter @mizar/companion... --fail-if-no-match run build`）。`pnpm architecture:check` 检查依赖循环、未声明导入与任务图一致性。
 
 ## 验证层次
 
@@ -36,7 +36,7 @@ pnpm dev
 | 改动面                 | 必要核对                                                                   |
 | ---------------------- | -------------------------------------------------------------------------- |
 | 文档                   | 链接、被引用标题与当前源码一致                                             |
-| 领域逻辑、协议、持久化 | 对应现有测试、类型、ESLint 与 Program 投影隔离检查                   |
+| 领域逻辑、协议、持久化 | 对应现有测试、类型与 `pnpm architecture:check`                             |
 | 界面或视觉             | 相关交互与失败状态、`pnpm design:check`                                    |
 | 脚本、工具链、CI       | 相关脚本测试与真实入口                                                     |
 | 原生宿主、安装、更新   | Windows CI 编译/clippy；真实安装、OBS、CS2 与音画交互需在 Windows 实机验收 |
@@ -60,13 +60,10 @@ pnpm build
 node scripts/ci/tests.mjs product
 pnpm typecheck
 pnpm format:check   # Prettier、.github/**/*.{yml,yaml} 与两套 Rust workspace 的 cargo fmt --check
-pnpm exec eslint . --max-warnings=0
+pnpm lint
 pnpm architecture:check
-pnpm design:tokens:verify
 pnpm local-web:production-smoke
 ```
-
-如需核对便携包结构，先生成产品构建输出，再运行 `pnpm qualification:offline`。该命令复用现有构建输出、跳过 Windows Node 下载，并检查应用文件、GSI 脚本、元数据和说明。
 
 涉及桌面宿主、安装器或工作流的 PR 会触发 `native build / Windows` 编译与 clippy 检查。`verify-update-recovery.mjs` 为显式 `workflow_dispatch`（`update_recovery=true`）受控验证，不在常规 PR CI 中运行。
 

@@ -1,4 +1,3 @@
-import { isDesktopHost } from '../workspace/desktop-transport';
 import { useRef, useState } from 'react';
 import type { MulnxToolView } from '@mizar/protocol/orchestration';
 import { Button, Dialog, StatusBanner } from '../ui';
@@ -118,7 +117,7 @@ export function MulnxToolControls({
               : '尚无本地版本，请检查更新并安装，或安装 Full 完整包。'}
         </p>
       ) : null}
-      {!runtimeOnly && isDesktopHost() && (!maintenanceOnly || tool.latest) ? (
+      {!runtimeOnly && window.__TAURI_INTERNALS__ && (!maintenanceOnly || tool.latest) ? (
         <Button disabled={busy || tool.busy} onClick={() => void run('update')}>
           {maintenanceOnly
             ? !tool.installed
@@ -129,7 +128,7 @@ export function MulnxToolControls({
             : '更新或重新准备 MulNX'}
         </Button>
       ) : null}
-      {!maintenanceOnly && isDesktopHost() && allowStop ? (
+      {!maintenanceOnly && window.__TAURI_INTERNALS__ && allowStop ? (
         <details>
           <summary>结束工作台</summary>
           <Button disabled={busy || tool.busy} onClick={() => setConfirmStop(true)}>

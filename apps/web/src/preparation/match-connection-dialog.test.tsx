@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { isDesktopHost } from '../workspace/desktop-transport';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectionPreparationView, ObserverRuntimeView } from './observer-preparation';
 
@@ -21,11 +20,6 @@ let mockAssistState: {
     };
   } | null;
 };
-
-vi.mock('../workspace/desktop-transport', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../workspace/desktop-transport')>()),
-  isDesktopHost: vi.fn(() => false),
-}));
 
 vi.mock('./client', () => ({
   command: vi.fn().mockResolvedValue({ command: 'connect 127.0.0.1:27026' }),
@@ -159,7 +153,9 @@ describe('MatchConnectionDialog return-to-game decoupling', () => {
   });
 
   it('keeps "返回游戏" clickable and invokes restore_cs2_focus in desktop mode', async () => {
-    vi.mocked(isDesktopHost).mockReturnValue(true);
+    const win = window as unknown as { __TAURI_INTERNALS__?: unknown };
+    const previous = win.__TAURI_INTERNALS__;
+    win.__TAURI_INTERNALS__ = {};
     vi.mocked(desktopInvoke).mockResolvedValueOnce(true as never);
     try {
       mockView = makeView({ receiverPaused: true });
@@ -178,7 +174,8 @@ describe('MatchConnectionDialog return-to-game decoupling', () => {
       });
       expect(desktopInvoke).toHaveBeenCalledWith('restore_cs2_focus');
     } finally {
-      vi.mocked(isDesktopHost).mockReturnValue(false);
+      if (previous === undefined) delete win.__TAURI_INTERNALS__;
+      else win.__TAURI_INTERNALS__ = previous;
     }
   });
 });

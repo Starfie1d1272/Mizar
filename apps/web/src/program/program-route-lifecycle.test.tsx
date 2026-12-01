@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { isDesktopHost } from '../workspace/desktop-transport';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getBuiltinResolvedPreset, HUD_WIDGET_IDS } from '@mizar/hud-config';
 import type { OverlayPolicy } from '../preparation/desktop-overlay';
@@ -24,11 +23,6 @@ const mockState = vi.hoisted(() => ({
   cueStartCount: 0,
   programPageProps: [] as Array<{ resolvedPreset: unknown; overlays: unknown }>,
   policyResponse: null as OverlayPolicy | null,
-}));
-
-vi.mock('../workspace/desktop-transport', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../workspace/desktop-transport')>()),
-  isDesktopHost: vi.fn(() => false),
 }));
 
 vi.mock('../realtime/broadcast-display-client', () => ({
@@ -126,7 +120,7 @@ describe('ProgramRoute lifecycle & policy stability', () => {
     mockState.cueStartCount = 0;
     mockState.programPageProps = [];
     mockState.policyResponse = null;
-    vi.mocked(isDesktopHost).mockReturnValue(false);
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     window.history.replaceState({}, '', '/program');
     vi.stubGlobal(
       'fetch',
@@ -201,7 +195,7 @@ describe('ProgramRoute lifecycle & policy stability', () => {
   });
 
   it('enables only radar when desktop policy shows only radar, and toggles program/cue on demand', async () => {
-    vi.mocked(isDesktopHost).mockReturnValue(true);
+    (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
     window.history.replaceState({}, '', '/program?host=desktop');
     mockState.policyResponse = makePolicy('rev-1', ['radar']);
 
@@ -233,7 +227,7 @@ describe('ProgramRoute lifecycle & policy stability', () => {
   });
 
   it('keeps resolvedPreset and overlays references stable when policy revision is unchanged', async () => {
-    vi.mocked(isDesktopHost).mockReturnValue(true);
+    (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
     window.history.replaceState({}, '', '/program?host=desktop');
     mockState.policyResponse = makePolicy('rev-stable', ['top-score-bar']);
 

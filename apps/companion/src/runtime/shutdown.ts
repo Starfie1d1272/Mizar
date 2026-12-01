@@ -12,6 +12,7 @@ export function registerCompanionShutdown(
     stopDirector: () => void;
     stopObservation: CloseAction;
     unsubscribePresentation: CloseAction;
+    unsubscribeObjectiveReference: CloseAction | undefined;
     closeCamera: CloseAction;
     closeMusic: CloseAction;
     closeGameAudio: CloseAction;
@@ -27,7 +28,7 @@ export function registerCompanionShutdown(
     closeTransport: CloseAction;
     hudConfigStore: Pick<HudConfigStore, 'flush' | 'getState'>;
     flushBroadcastReceipts: CloseAction;
-    recorder: CaptureRecorder;
+    currentRecorder: () => CaptureRecorder;
     readBusinessJournal: () => BusinessJournal | undefined;
     closeSupport: (closeDiagnostic: (action: CloseAction) => Promise<void>) => Promise<void>;
     closeWebsiteOutput: CloseAction;
@@ -54,6 +55,7 @@ export function registerCompanionShutdown(
     owners.stopDirector();
     await closeStep(owners.stopObservation);
     await closeStep(owners.unsubscribePresentation);
+    await closeStep(() => owners.unsubscribeObjectiveReference?.());
     await closeStep(owners.closeCamera);
     await closeStep(owners.closeMusic);
     await closeStep(owners.closeGameAudio);
@@ -102,7 +104,7 @@ export function registerCompanionShutdown(
     });
     await closeStep(owners.flushBroadcastReceipts);
     await closeStep(async () => {
-      const { recorder } = owners;
+      const recorder = owners.currentRecorder();
       await recorder.finalize();
       recorder.assertDurableFinalized?.();
     });

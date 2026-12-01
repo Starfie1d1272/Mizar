@@ -1,4 +1,3 @@
-import { isDesktopHost } from '../workspace/desktop-transport';
 import type { PreparationStatus } from '@mizar/protocol/desktop-ipc';
 import type { OrchestrationView } from '@mizar/protocol/orchestration';
 import { useLocalRead } from './client';
@@ -11,7 +10,7 @@ import { StatusBanner } from '../ui';
 export function usePreparationStatus() {
   const [status, setStatus] = useState<PreparationStatus | null>(null);
   useEffect(() => {
-    if (!isDesktopHost()) return;
+    if (!window.__TAURI_INTERNALS__) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -35,7 +34,7 @@ export function AutomaticPreparation() {
   // A view of the OBS configuration owner's latest receipt, independent of preparation.
   const [configuration, setConfiguration] = useState('');
   useEffect(() => {
-    if (!isDesktopHost()) return;
+    if (!window.__TAURI_INTERNALS__) return;
     let active = true;
     let revision = 0;
     const refresh = () => {
@@ -59,7 +58,7 @@ export function AutomaticPreparation() {
     };
   }, []);
   const camera = useLocalRead<OrchestrationView>(
-    isDesktopHost() ? '/local/v1/orchestration' : null,
+    window.__TAURI_INTERNALS__ ? '/local/v1/orchestration' : null,
   );
   return (
     <>

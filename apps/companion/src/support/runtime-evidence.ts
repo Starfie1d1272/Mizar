@@ -20,7 +20,7 @@ export function registerRuntimeEvidence(
   options: {
     debugEvidenceStore: DebugEvidenceStore;
     debugClock: DebugRuntimeClock;
-    recorder: CaptureRecorder;
+    currentRecorder: () => CaptureRecorder;
     deliveryConsumers: readonly { getHealth(): LatestWinsConsumerHealth }[];
     cstvSources: CstvSourceManagers;
     sessionJournal: SessionJournal | undefined;
@@ -36,7 +36,7 @@ export function registerRuntimeEvidence(
   const {
     debugEvidenceStore,
     debugClock,
-    recorder,
+    currentRecorder,
     deliveryConsumers,
     cstvSources,
     sessionJournal,
@@ -44,12 +44,13 @@ export function registerRuntimeEvidence(
     latestInput,
     projectionCoordinator,
   } = options;
+  const recorder = () => currentRecorder().getHealth();
   const delivery = () => deliveryConsumers.map((consumer) => consumer.getHealth());
   const runtimeSummary = () => debugEvidenceStore.getSupportSummary(debugClock.nowMonotonicMs());
   const getDebugResponse = (nowMonotonicMs: number) =>
     debugEvidenceStore.getResponse({
       nowMonotonicMs,
-      recorderHealth: recorder.getHealth(),
+      recorderHealth: recorder(),
       deliveryHealth: delivery(),
       cstvSources: {
         program: cstvSources.program.getSnapshot(),
@@ -74,7 +75,7 @@ export function registerRuntimeEvidence(
         outbox: options.readOutboxTiming(),
         resources: options.readResourceTiming(),
         runtime: debugEvidenceStore.getSupportSummary(now),
-        recorder: recorder.getHealth(),
+        recorder: recorder(),
         delivery: delivery(),
         channels: (['program', 'radar', 'operator', 'assist'] as const).map((channel) => {
           const publisher = projectionCoordinator.getPublisher(channel);

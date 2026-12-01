@@ -21,7 +21,7 @@
 
 ## 精简 Windows 制播实测矩阵
 
-使用目标 Windows 候选包的正常制播入口进行实测。桌面冒烟使用 [desktop-smoke.mjs](../../scripts/qualification/desktop-smoke.mjs)，更新恢复通过[受控 Windows 工作流](development-validation.md#ci-检查)验证。发布前按受影响范围核对：
+发布前在目标 Windows 候选包上按受影响范围核对：
 
 | 场景             | 核对要点                                                                    |
 | ---------------- | --------------------------------------------------------------------------- |

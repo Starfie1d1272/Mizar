@@ -1,4 +1,4 @@
-import { isDesktopHost, desktopTransport } from '../workspace/desktop-transport';
+import { desktopTransport } from '../workspace/desktop-transport';
 import type { DocumentHandoffCoverage } from '@mizar/protocol';
 
 let controlDeliveryFailures = 0;
@@ -111,7 +111,7 @@ export function sendControlEvidence(
         occurrences: 1,
       },
     };
-    if (isDesktopHost()) {
+    if (window.__TAURI_INTERNALS__) {
       if (hostQueue.length >= 256 || JSON.stringify(event).length > 32768) {
         controlDeliveryFailures++;
         unconfirmedRecords++;
@@ -400,7 +400,7 @@ export function flushControlSnapshots(): void {
 /** Drain a fixed prefix only. A hung IPC or continuously arriving events cannot hold export. */
 export async function flushControlEvidence(): Promise<DocumentHandoffCoverage> {
   const throughSequence = documentSequence;
-  const transport = isDesktopHost() ? 'host' : 'http';
+  const transport = window.__TAURI_INTERNALS__ ? 'host' : 'http';
   const budgetMs = 3000;
   const deadline = performance.now() + budgetMs;
   const pending = () =>
