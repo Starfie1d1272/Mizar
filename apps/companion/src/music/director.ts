@@ -53,7 +53,7 @@ export class MusicDirector implements MusicMixerControl {
   private generation = 0;
   private commandRevision = 0;
   private desiredKey = '';
-  private inFlight = false;
+  private activeWork: Promise<void> | null = null;
   private closed = false;
   private readonly operationFailures = new RepeatedDiagnostic((stage, evidence) =>
     this.store.previewEvent(stage, evidence),
@@ -89,7 +89,6 @@ export class MusicDirector implements MusicMixerControl {
   private epoch = 0;
   private lastPoll = -Infinity;
   private nextRequested = false;
-  private monitorRefreshRequested = false;
   private manual: {
     cue: MusicCue;
     paused: boolean;
@@ -180,25 +179,40 @@ export class MusicDirector implements MusicMixerControl {
       ...(this.preview.status ? { preview: this.preview.status } : {}),
     };
   }
-  private async waitIdle(valid: () => boolean, timeoutMs?: number): Promise<void> {
-    const deadline = timeoutMs === undefined ? Infinity : Date.now() + timeoutMs;
-    while (this.inFlight && valid() && Date.now() < deadline)
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    if (!valid()) throw new Error('music_cancelled');
-    if (this.inFlight) throw new Error('music_control_pending');
+  private queueWork<T>(run: () => Promise<T>): Promise<T> {
+    const work = (this.activeWork ?? Promise.resolve()).then(run).finally(() => {
+      if (this.activeWork === active) this.activeWork = null;
+    });
+    const active = work.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.activeWork = active;
+    return work;
   }
-  private async acquireCommand<T>(
+  private acquireCommand<T>(
     valid: () => boolean,
     run: () => Promise<T>,
     timeoutMs?: number,
   ): Promise<T> {
-    await this.waitIdle(valid, timeoutMs);
-    this.inFlight = true;
-    try {
-      return await run();
-    } finally {
-      this.inFlight = false;
-    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let expired = false;
+    const work = this.queueWork(async () => {
+      clearTimeout(timer);
+      if (!valid()) throw new Error('music_cancelled');
+      if (expired) throw new Error('music_control_pending');
+      return run();
+    });
+    if (timeoutMs === undefined) return work;
+    return Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          expired = true;
+          reject(new Error(valid() ? 'music_control_pending' : 'music_cancelled'));
+        }, timeoutMs);
+      }),
+    ]);
   }
   private async readVerifiedBgmLayer(
     obs: MusicDevice,
@@ -221,30 +235,25 @@ export class MusicDirector implements MusicMixerControl {
       }
       throw new Error('music_source_changed');
     }
-    if (
-      current() &&
-      this.manualControlObserved(
-        'bgm',
-        layerRead.media.state,
-        layerRead.mute,
-        layerRead.volume,
-        true,
-      )
-    ) {
-      await this.holdForObsControl('bgm');
+    if (current() && (await this.yieldToObsControl('bgm', layerRead, true))) {
       throw new Error('music_source_changed');
     }
     return { uuid, ...layerRead };
   }
-  private async readLayerMedia(obs: MusicDevice, sourceId: string) {
+  private async readLayerMedia(
+    obs: MusicDevice,
+    sourceId: string,
+    observed?: LayerMediaSnapshot,
+    readFile = true,
+  ) {
     const args = { sourceId };
     const [media, mute, volume, settings] = await Promise.all([
-      obs.mediaStatus(args),
-      obs.mute(args),
-      obs.volume(args),
-      obs.mediaFile(args),
+      observed ? observed.media : obs.mediaStatus(args),
+      observed ? observed.mute : obs.mute(args),
+      observed ? observed.volume : obs.volume(args),
+      readFile ? obs.mediaFile(args) : undefined,
     ]);
-    return { args, media, mute, volume, settings };
+    return { media, mute, volume, settings };
   }
   private async markUnknownObsControl(): Promise<void> {
     this.manual = null;
@@ -380,12 +389,23 @@ export class MusicDirector implements MusicMixerControl {
       4000,
     );
   }
-  private async stopMedia(obs: MusicDevice, layer: MusicLayer, uuid: string, valid: () => boolean) {
-    const state = await stopMediaAndWait(obs, uuid, valid, () =>
-      this.expectedStops.set(layer, uuid),
-    );
+  private async stopMedia(
+    obs: MusicDevice,
+    layer: MusicLayer,
+    sourceId: string,
+    valid: () => boolean,
+    confirm = true,
+  ) {
+    if (!valid()) throw new Error('music_cancelled');
+    const markStop = () => this.expectedStops.set(layer, sourceId);
+    if (!confirm) {
+      markStop();
+      await obs.controlMedia({ sourceId, action: 'stop' });
+      return;
+    }
+    const state = await stopMediaAndWait(obs, sourceId, valid, markStop);
     if (!isStoppedMediaState(state)) throw new Error('music_stop_unconfirmed');
-    if (layer === 'stinger' && this.preview.confirmStopped(uuid))
+    if (layer === 'stinger' && this.preview.confirmStopped(sourceId))
       await this.preview.syncMonitor(obs, valid);
     this.expectedStops.delete(layer);
   }
@@ -446,9 +466,7 @@ export class MusicDirector implements MusicMixerControl {
         throw new Error('music_preview_channel_busy');
     }
     this.preview.submit(request);
-    while (this.inFlight && !this.closed) await new Promise((resolve) => setTimeout(resolve, 10));
-    this.lastPoll = -Infinity;
-    await this.tick(true);
+    await this.queueTick();
   }
   invalidate() {
     this.generation++;
@@ -510,7 +528,7 @@ export class MusicDirector implements MusicMixerControl {
         this.stopMedia(obs, layer, uuid, current),
       );
       if (current()) this.status.playback = 'stopped';
-    } else await this.tick(true);
+    } else await this.queueTick(current);
     if (!current()) return;
     if (persistenceError)
       throw new Error('music_hold_persistence_failed', { cause: persistenceError });
@@ -542,13 +560,8 @@ export class MusicDirector implements MusicMixerControl {
       pausedAt: null,
       epoch: null,
     };
-    try {
-      await this.waitIdle(() => revision === this.commandRevision && !this.closed);
-    } catch {
-      return;
-    }
-    this.lastPoll = -Infinity;
-    await this.tick(true);
+    const current = () => revision === this.commandRevision && !this.closed;
+    if (!(await this.queueTick(current))) return;
     if (this.status.connection !== 'connected' || !this.manual)
       throw new Error('music_play_unconfirmed');
   }
@@ -672,11 +685,13 @@ export class MusicDirector implements MusicMixerControl {
   private monitorNeedsSync(): boolean {
     if (!Object.values(this.store.state.sources).some(Boolean)) return false;
     const desired = this.store.state.monitorPreference === true ? 'enabled' : 'disabled';
-    return this.status.monitor !== desired;
+    return (
+      this.lastPoll === -Infinity ||
+      (this.status.connection === 'connected' && this.status.monitor !== desired)
+    );
   }
 
   noteMonitorSettingsChanged() {
-    this.monitorRefreshRequested = true;
     this.lastPoll = -Infinity;
   }
 
@@ -853,7 +868,19 @@ export class MusicDirector implements MusicMixerControl {
     );
     if (previewOwned && !this.preview.busy) this.expectedStops.delete('stinger');
   }
-  async tick(explicit = false): Promise<void> {
+  tick(): Promise<void> {
+    return this.reconcileTick(false);
+  }
+
+  private queueTick(valid: () => boolean = () => !this.closed): Promise<boolean> {
+    return this.queueWork(async () => {
+      if (!valid()) return false;
+      await this.reconcileTick(true);
+      return true;
+    });
+  }
+
+  private async reconcileTick(explicit: boolean): Promise<void> {
     if (this.closed) return;
     if (this.store.failure && this.preview.busy) this.preview.cancel('storage_unavailable');
     if (this.store.failure && !this.preview.busy) {
@@ -891,14 +918,11 @@ export class MusicDirector implements MusicMixerControl {
       this.desiredKey = preliminary;
       this.generation++;
     }
-    if (this.inFlight) return;
+    if (!explicit && this.activeWork) return;
     const { bgm, stinger } = this.store.state;
-    const monitorSyncConnected =
-      (this.monitorRefreshRequested && Object.values(this.store.state.sources).some(Boolean)) ||
-      (this.status.connection === 'connected' && this.monitorNeedsSync());
     if (
       !explicit &&
-      !monitorSyncConnected &&
+      !this.monitorNeedsSync() &&
       !truth.production &&
       !this.manual &&
       !this.unknownControl &&
@@ -914,12 +938,24 @@ export class MusicDirector implements MusicMixerControl {
     if (this.pendingOpening && this.pendingOpening.expires < now) this.pendingOpening = null;
     // Facts still invalidate every 100 ms; steady media polling is bounded, fades remain smooth.
     const interval = Object.keys(this.fades).length || this.preview.busy ? 100 : 250;
-    if (!changed && !this.pendingOpening && this.now() - this.lastPoll < interval) return;
+    if (!explicit && !changed && !this.pendingOpening && this.now() - this.lastPoll < interval)
+      return;
     this.lastPoll = this.now();
-    this.inFlight = true;
     const generation = this.generation;
+    const run = () => this.reconcilePlayback(truth, map, pause, collectionRevision, generation);
+    return explicit ? run() : this.queueWork(run);
+  }
+
+  private async reconcilePlayback(
+    truth: MusicTruth,
+    map: string,
+    pause: boolean,
+    collectionRevision: number | undefined,
+    generation: number,
+  ): Promise<void> {
     const currentCollection = () => collectionRevision === this.provider.collectionRevision;
     const valid = () => !this.closed && generation === this.generation && currentCollection();
+    if (!valid()) return;
     try {
       if (this.store.failure || !this.store.ready) {
         const cleanupCurrent = () => !this.closed && currentCollection();
@@ -959,7 +995,6 @@ export class MusicDirector implements MusicMixerControl {
         const reconnect = this.epoch !== epoch;
         if (reconnect) this.externalDriftCounts.clear();
         if (!valid()) return;
-        this.monitorRefreshRequested = false;
         if (this.manual) this.manual.epoch = epoch;
         this.epoch = epoch;
         this.status.connection = 'connected';
@@ -1055,8 +1090,6 @@ export class MusicDirector implements MusicMixerControl {
         this.status.monitor = 'unknown';
         this.status.message = failure.message;
       }
-    } finally {
-      this.inFlight = false;
     }
   }
   private manualControlObserved(
@@ -1128,6 +1161,17 @@ export class MusicDirector implements MusicMixerControl {
     this.pendingHold = 'external';
     this.resetPlaybackIntent();
     await this.store.hold(true, 'external', this.isStingerHeld());
+  }
+  private async yieldToObsControl(
+    layer: MusicLayer,
+    { media, mute, volume }: LayerMediaSnapshot,
+    immediate = false,
+    fileChanged = false,
+  ): Promise<boolean> {
+    if (!this.manualControlObserved(layer, media.state, mute, volume, immediate) && !fileChanged)
+      return false;
+    await this.holdForObsControl(layer);
+    return true;
   }
   private async holdForPreviewControl(valid: () => boolean) {
     if (!valid()) return;
@@ -1203,22 +1247,21 @@ export class MusicDirector implements MusicMixerControl {
       if (!this.store.state.sources[layer] || this.resumeLayers.has(layer)) continue;
       const name = await obs.hasSource(this.store, layer, valid);
       if (!name) continue;
-      const args = { sourceId: this.store.state.sources[layer]! };
       const device = obs.checkCalls(() => {
         if (!valid()) throw new Error('music_cancelled');
       });
-      const [media, mute, volume] = await Promise.all([
-        device.mediaStatus(args),
-        device.mute(args),
-        device.volume(args),
-      ]);
+      const read = await this.readLayerMedia(
+        device,
+        this.store.state.sources[layer]!,
+        undefined,
+        false,
+      );
       if (!valid()) throw new Error('music_cancelled');
-      if (layer === 'bgm') this.status.playback = observedPlayback(media.state);
-      if (this.manualControlObserved(layer, media.state, mute, volume)) {
-        await this.holdForObsControl(layer);
+      if (layer === 'bgm') this.status.playback = observedPlayback(read.media.state);
+      if (await this.yieldToObsControl(layer, read)) {
         if (layer === 'bgm') return null;
       } else {
-        observed.set(layer, { media, mute, volume });
+        observed.set(layer, read);
       }
     }
     return observed;
@@ -1264,12 +1307,6 @@ export class MusicDirector implements MusicMixerControl {
     const device = obs.checkCalls(() => {
       if (!valid()) throw new Error('music_cancelled');
     });
-    const controlMedia: MusicDevice['controlMedia'] = (data) => {
-      if (!valid()) throw new Error('music_cancelled');
-      if (data.action === 'stop') this.expectedStops.set(layer, String(data.sourceId));
-      else if (data.action === 'restart') this.expectedStops.delete(layer);
-      return obs.controlMedia(data);
-    };
     let saved = this.store.state[layer];
     const spec = cue ? this.store.state.config.groups[cue.group] : null;
     const enabled = Boolean(
@@ -1287,12 +1324,8 @@ export class MusicDirector implements MusicMixerControl {
       mute: initialMute,
       volume,
       settings,
-    } = preRead
-      ? {
-          ...preRead,
-          settings: enabled ? await device.mediaFile(args) : undefined,
-        }
-      : await this.readLayerMedia(device, sourceId);
+    } = await this.readLayerMedia(device, sourceId, preRead, !preRead || enabled);
+    const stop = () => this.stopMedia(obs, layer, sourceId, valid, false);
     let mute = initialMute;
     const resuming = this.resumeLayers.has(layer);
     if (resuming) {
@@ -1316,19 +1349,14 @@ export class MusicDirector implements MusicMixerControl {
             : null;
       else this.status.stinger = p && !p.finished ? p.track.name : null;
     };
-    if (!preRead && !resuming && this.manualControlObserved(layer, state, mute, volume)) {
-      await this.holdForObsControl(layer);
+    if (!preRead && !resuming && (await this.yieldToObsControl(layer, { media, mute, volume }))) {
       markStatus(null);
       return;
     }
     if (!enabled) {
       // Gameplay/stale/manual stop bypass ordinary fades. No delayed work can delay a cut.
       delete this.fades[layer];
-      if (active || state === 'paused')
-        await controlMedia({
-          ...args,
-          action: 'stop',
-        });
+      if (active || state === 'paused') await stop();
       if (saved && !saved.suspended)
         await this.store.update((s) => {
           const program = this.truth().program;
@@ -1361,7 +1389,7 @@ export class MusicDirector implements MusicMixerControl {
           t.endMs === saved!.track.endMs,
       );
     const stopAndClear = async () => {
-      if (active) await controlMedia({ ...args, action: 'stop' });
+      if (active) await stop();
       markStatus(null);
     };
     if (matching && saved!.finished) {
@@ -1430,7 +1458,7 @@ export class MusicDirector implements MusicMixerControl {
       }
       if (state === 'ended' || segmentEnded || (layer === 'bgm' && this.nextRequested)) {
         this.nextRequested = false;
-        if (segmentEnded || active) await controlMedia({ ...args, action: 'stop' });
+        if (segmentEnded || active) await stop();
         if (!looping(saved.group)) {
           await this.store.update((s) => {
             s[layer] = { ...saved!, finished: true };
@@ -1491,10 +1519,7 @@ export class MusicDirector implements MusicMixerControl {
       s[layer] = saved;
     });
     if (!valid()) return;
-    await controlMedia({
-      ...args,
-      action: 'stop',
-    });
+    await stop();
     await device.loadMedia({ ...args, path });
     this.expectedStops.delete(layer);
     if (
@@ -1537,13 +1562,7 @@ export class MusicDirector implements MusicMixerControl {
     await obs.setVolume({ sourceId: fade.sourceId, gain: volume });
     this.appliedVolumes.set(layer, volume);
     if (progress === 1 && valid()) {
-      if (fade.stop) {
-        this.expectedStops.set(layer, fade.sourceId);
-        await obs.controlMedia({
-          sourceId: fade.sourceId,
-          action: 'stop',
-        });
-      }
+      if (fade.stop) await this.stopMedia(obs, layer, fade.sourceId, valid, false);
       delete this.fades[layer];
     }
     return fade.stop && progress < 1;
@@ -1562,7 +1581,7 @@ export class MusicDirector implements MusicMixerControl {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let localWriteFailure: unknown;
     const cleanup = async () => {
-      while (this.inFlight && current()) await new Promise((resolve) => setTimeout(resolve, 10));
+      await this.activeWork;
       if (!current()) throw new Error('music_close_timeout');
       if (!Object.values(this.store.state.sources).some(Boolean)) return;
       await this.provider.session(async (rpc, epoch) => {
@@ -1599,25 +1618,22 @@ export class MusicDirector implements MusicMixerControl {
           const pre = observed.get(layer);
           if (!pre && !(await obs.hasSource(this.store, layer, current))) continue;
           const sourceId = this.store.state.sources[layer]!;
-          const [{ media, mute, volume, settings }, path] = await Promise.all([
-            pre
-              ? obs.mediaFile({ sourceId }).then((settings) => ({ ...pre, settings }))
-              : this.readLayerMedia(obs, sourceId),
+          const [read, path] = await Promise.all([
+            this.readLayerMedia(obs, sourceId, pre),
             this.store.trackPath(playback.track.id),
           ]);
+          const { media, mute, volume, settings } = read;
           guard();
-          if (
-            this.manualControlObserved(layer, media.state, mute, volume, true) ||
-            (path && settings !== path)
-          ) {
-            try {
-              await this.holdForObsControl(layer);
-            } catch (error) {
-              localWriteFailure = error;
-              throw error;
+          try {
+            if (
+              await this.yieldToObsControl(layer, read, true, Boolean(path && settings !== path))
+            ) {
+              if (layer === 'bgm') return;
+              continue;
             }
-            if (layer === 'bgm') return;
-            continue;
+          } catch (error) {
+            localWriteFailure = error;
+            throw error;
           }
           if (
             !path ||

@@ -1,25 +1,24 @@
 import { AUDIO_KINDS, assertManagedGlobalAudioSilent, obsRecordArray } from './audio.js';
 import { inspectAudioSceneGraph } from './audio-scene-graph.js';
-import { OBS_COLLECTION, obsDesiredScenes } from './desired-state.js';
+import { OBS_COLLECTION, obsDesiredScenes, obsSceneName } from './desired-state.js';
 import type { ObsRpc } from './reconcile.js';
 
 export const CAPTURE_AUDIO_KINDS = new Set(['game_capture', 'window_capture']);
 
-/** Close and verify all competing paths before opening any target path. */
-export async function reconcileManagedAudio(
+type AudioTarget = { desktop?: string; game?: string; commentary?: string; microphone: string };
+
+export async function preflightManagedAudio(
   obs: ObsRpc,
   baseUrl: string,
-  target: { desktop?: string; game?: string; commentary?: string; microphone: string },
-  microphoneDefault = false,
-  commentaryWindow?: { inputUuid: string; window: string },
-): Promise<void> {
+  target: Partial<AudioTarget>,
+) {
   if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
     throw new Error('audio_collection_changed');
   const inputs = obsRecordArray((await obs.call('GetInputList')).inputs);
   await assertManagedGlobalAudioSilent(obs);
   const sceneNames = obsDesiredScenes(baseUrl).map((scene) => scene.sceneName);
   const graph = await inspectAudioSceneGraph(obs, sceneNames);
-  const ids = Object.values(target);
+  const ids = Object.values(target).filter((uuid): uuid is string => typeof uuid === 'string');
   if (new Set(ids).size !== ids.length) throw new Error('audio_binding_duplicate');
   const wanted = ids.map((uuid) => {
     const input = inputs.find((row) => row.inputUuid === uuid);
@@ -41,13 +40,29 @@ export async function reconcileManagedAudio(
       visual &&
       !graph.some(
         ({ activeManagedRoots, items }) =>
-          activeManagedRoots.size > 0 &&
+          activeManagedRoots.has(obsSceneName('gameplay')) &&
           items.some((item) => item.sourceUuid === uuid && item.sceneItemEnabled),
       )
     )
       throw new Error('audio_selection_changed');
   }
 
+  return { inputs, sceneNames, graph, ids, wanted };
+}
+
+/** Close and verify all competing paths before opening any target path. */
+export async function reconcileManagedAudio(
+  obs: ObsRpc,
+  baseUrl: string,
+  target: AudioTarget,
+  microphoneDefault = false,
+  commentaryWindow?: { inputUuid: string; window: string },
+): Promise<void> {
+  const { inputs, sceneNames, graph, ids, wanted } = await preflightManagedAudio(
+    obs,
+    baseUrl,
+    target,
+  );
   const direct = graph.filter(
     (container) => !container.group && sceneNames.includes(container.name),
   );

@@ -227,13 +227,13 @@ export function registerObsRoutes(
       if (!allowed(request.headers.origin))
         return reply.code(403).send({ error: 'operator_origin_forbidden' });
       const parsed = z
-        .object({ revision: z.string().uuid(), selectionId: z.string().uuid() })
+        .object({ revision: z.string().uuid(), inputUuid: z.string().min(1).max(256) })
         .strict()
         .safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error: 'commentary_invalid' });
       try {
         return await options.adapter.audio.selectCommentaryApplication(
-          parsed.data.selectionId,
+          parsed.data.inputUuid,
           parsed.data.revision,
         );
       } catch {
@@ -248,27 +248,15 @@ export function registerObsRoutes(
     if (!allowed(request.headers.origin))
       return reply.code(403).send({ error: 'operator_origin_forbidden' });
     const parsed = z
-      .discriminatedUnion('mode', [
-        z
-          .object({
-            revision: z.string().uuid(),
-            mode: z.literal('desktop'),
-            selectionId: z.string().uuid().optional(),
-          })
-          .strict(),
-        z.object({ revision: z.string().uuid(), mode: z.literal('independent') }).strict(),
-      ])
+      .object({ revision: z.string().uuid(), mode: z.enum(['desktop', 'independent']) })
+      .strict()
       .safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'audio_mode_invalid' });
     try {
       if (!options.gameAudio) throw new Error('audio_policy_unavailable');
       const command = parsed.data;
       const result = await options.gameAudio.switchMode(() =>
-        options.adapter.audio.switchAudioMode(
-          command.revision,
-          command.mode,
-          'selectionId' in command ? command.selectionId : undefined,
-        ),
+        options.adapter.audio.switchAudioMode(command.revision, command.mode),
       );
       return { ok: true, ...result };
     } catch (error) {
@@ -524,7 +512,7 @@ export function registerObsRoutes(
           return reply
             .code(409)
             .send({ error: 'preparation_changed', message: '制作状态已变化，请重试。' });
-        const result = await options.adapter.beginCaptureWarmup(parsed.data, current);
+        const result = await options.adapter.beginCaptureWarmup(current);
         if ('transactionId' in result && result.transactionId) id = result.transactionId;
         if (!current()) {
           if (id) await options.adapter.releaseCaptureWarmup(id);

@@ -99,18 +99,8 @@ export class ObsOutputController {
   private ready = false;
   private hasConnected = false;
   private programIdentity: { endpoint: string; collection: string; scene: string } | undefined;
-  private programIdentityEpoch = 0;
-  // Broader than the UI output revision: every observed takeover invalidates a
-  // capture warmup, even when its final output state matches the prior snapshot.
-  private warmupGeneration = 0;
-  // Unlike warmupGeneration, owned scene and input writes do not invalidate this
-  // lease. Every observed output transition does, even if it returns to idle.
-  private preparationOutputGeneration = 0;
-  // Update safety follows real observations and commands, not repeated failed
-  // connection attempts while both outputs remain unknown and OBS is absent.
-  private outputObservationGeneration = 0;
-  // Configuration freshness is separate from output transitions and scene-control intent.
-  private preparationConfigurationGeneration = 0;
+  private outputVersion = 0;
+  private configurationVersion = 0;
   private readonly warmupExtraOutputs: Record<
     'replay' | 'virtual',
     'idle' | 'starting' | 'active' | 'stopping' | 'unknown'
@@ -145,6 +135,7 @@ export class ObsOutputController {
         | { kind: 'collection-ready'; collectionName: string },
     ) => void,
     private readonly onConfigurationChanged?: () => void,
+    private readonly expectsScene: (sceneUuid: string) => boolean = () => false,
   ) {
     this.connection = config.connection;
     this.subscribe();
@@ -191,15 +182,10 @@ export class ObsOutputController {
   // Media playback settings are not part of visual/capture/device preparation.
   // Classify by observed UUID and immutable kind, never by a display name.
   private mediaInputUuids = new Set<string>();
-  private mediaInputGeneration = 0;
-  preparationInputsGeneration(): number | null {
-    return this.canObservePreparation() ? this.mediaInputGeneration : null;
-  }
-  observePreparationInputs(inputs: unknown, generation: number | null): void {
+  observePreparationInputs(inputs: unknown, epoch: number): void {
     if (
-      generation === null ||
       !this.canObservePreparation() ||
-      generation !== this.mediaInputGeneration ||
+      epoch !== this.configurationEpoch ||
       this.warmupCollectionChanging ||
       !Array.isArray(inputs)
     )
@@ -227,24 +213,16 @@ export class ObsOutputController {
     );
   }
 
-  preparationConfigurationEpoch(): number {
-    return this.preparationConfigurationGeneration;
+  get configurationEpoch(): number {
+    return this.configurationVersion;
+  }
+
+  get outputEpoch(): number {
+    return this.outputVersion;
   }
 
   hasConfirmedIdleOutputs(): boolean {
     return this.captureWarmupBlockReason() === null;
-  }
-
-  captureWarmupGeneration(): number | null {
-    return this.hasConfirmedIdleOutputs() ? this.warmupGeneration : null;
-  }
-
-  preparationOutputEpoch(): number {
-    return this.preparationOutputGeneration;
-  }
-
-  outputObservationEpoch(): number {
-    return this.outputObservationGeneration;
   }
 
   captureWarmupBlockReason(): string | null {
@@ -317,9 +295,7 @@ export class ObsOutputController {
     const previous = this.values[kind];
     if (previous.phase === phase && previous.active === active) return;
     const wasIdle = this.hasConfirmedIdleOutputs();
-    this.outputObservationGeneration++;
-    this.preparationOutputGeneration++;
-    this.warmupGeneration++;
+    this.outputVersion++;
     const next = { ...previous, phase, active, revision: randomUUID() };
     if (kind === 'stream' && phase !== 'active') {
       this.streamSample = undefined;
@@ -331,12 +307,9 @@ export class ObsOutputController {
 
   private invalidate(): void {
     this.mediaInputUuids.clear();
-    this.mediaInputGeneration++;
-    this.outputObservationGeneration++;
-    this.preparationOutputGeneration++;
-    this.preparationConfigurationGeneration++;
+    this.outputVersion++;
+    this.configurationVersion++;
     this.onConfigurationChanged?.();
-    this.warmupGeneration++;
     this.streamBytes = undefined;
     this.streamSample = undefined;
     this.warmupExtraOutputs.replay = 'unknown';
@@ -381,8 +354,7 @@ export class ObsOutputController {
               : 'OBS 已停止本次录像启动，未确认录像开始。请在 OBS 核对后重试。',
         });
     }
-    this.preparationOutputGeneration++;
-    this.warmupGeneration++;
+    this.outputVersion++;
     this.events[kind]++;
     const phases: Record<string, ObsOutputPhase> = {
       OBS_WEBSOCKET_OUTPUT_STARTING: 'starting',
@@ -422,8 +394,7 @@ export class ObsOutputController {
     });
     subscribe('CurrentProgramSceneChanged', (event) => {
       if (current()) {
-        this.warmupGeneration++;
-        this.programIdentityEpoch++;
+        if (!this.expectsScene(event.sceneUuid)) this.outputVersion++;
         if (this.programIdentity)
           this.programIdentity = {
             ...this.programIdentity,
@@ -436,9 +407,8 @@ export class ObsOutputController {
     });
     subscribe('CurrentSceneCollectionChanged', (event) => {
       if (current()) {
-        this.warmupGeneration++;
+        this.configurationVersion++;
         this.warmupCollectionChanging = false;
-        this.programIdentityEpoch++;
         if (this.programIdentity)
           this.programIdentity = { ...this.programIdentity, collection: event.sceneCollectionName };
         this.observeProgram('collection', event.sceneCollectionName);
@@ -452,23 +422,17 @@ export class ObsOutputController {
     subscribe('CurrentSceneCollectionChanging', (event) => {
       if (current()) {
         this.mediaInputUuids.clear();
-        this.mediaInputGeneration++;
-        this.warmupGeneration++;
+        this.configurationVersion++;
         this.warmupCollectionChanging = true;
-        this.programIdentityEpoch++;
         this.observeProgram('collection-changing', event.sceneCollectionName);
       }
     });
-    const invalidateWarmup = () => {
-      if (current()) this.warmupGeneration++;
-    };
     const extraOutput = (
       kind: 'replay' | 'virtual',
       event: { outputActive: boolean; outputState: string },
     ) => {
       if (!current()) return;
-      this.preparationOutputGeneration++;
-      this.warmupGeneration++;
+      this.outputVersion++;
       const phases: Record<string, typeof this.warmupExtraOutputs.replay> = {
         OBS_WEBSOCKET_OUTPUT_STARTING: 'starting',
         OBS_WEBSOCKET_OUTPUT_STARTED: 'active',
@@ -505,6 +469,13 @@ export class ObsOutputController {
       subscribe(event, (data) => {
         if (!current()) return;
         if (
+          event === 'InputRemoved' &&
+          data &&
+          'inputUuid' in data &&
+          typeof data.inputUuid === 'string'
+        )
+          this.mediaInputUuids.delete(data.inputUuid);
+        if (
           event === 'SceneItemEnableStateChanged' &&
           (!this.programIdentity || this.programIdentity.collection === OBS_COLLECTION)
         ) {
@@ -526,17 +497,13 @@ export class ObsOutputController {
             });
         }
         if (event !== 'InputSettingsChanged' || this.preparationSettingsChanged(data)) {
-          this.preparationConfigurationGeneration++;
+          this.configurationVersion++;
           this.onConfigurationChanged?.();
         }
       });
-    subscribe('InputSettingsChanged', invalidateWarmup);
-    subscribe('InputRemoved', invalidateWarmup);
-    subscribe('InputNameChanged', invalidateWarmup);
     subscribe('ExitStarted', () => {
       if (current()) {
-        this.preparationOutputGeneration++;
-        this.warmupGeneration++;
+        this.outputVersion++;
         this.warmupExitStarted = true;
       }
     });
@@ -548,7 +515,8 @@ export class ObsOutputController {
 
   private async initialize(epoch: number): Promise<void> {
     const priorIdentity = this.programIdentity;
-    const identityEpoch = this.programIdentityEpoch;
+    const outputEpoch = this.outputEpoch;
+    const collectionGeneration = this.connection.observationContext().collectionGeneration;
     const [collection, scene] = await Promise.all([
       this.query(
         this.connection.call('GetSceneCollectionList', undefined, { epoch, timeoutMs: REQUEST_MS }),
@@ -560,7 +528,8 @@ export class ObsOutputController {
     if (epoch !== this.connection.epoch || this.closed)
       throw new Error('OBS connection superseded');
     const identity =
-      identityEpoch === this.programIdentityEpoch &&
+      outputEpoch === this.outputEpoch &&
+      collectionGeneration === this.connection.observationContext().collectionGeneration &&
       typeof collection?.currentSceneCollectionName === 'string' &&
       typeof scene?.currentProgramSceneName === 'string'
         ? {
@@ -585,7 +554,7 @@ export class ObsOutputController {
     }
     this.programIdentity = identity;
     this.ready = true;
-    this.outputObservationGeneration++;
+    this.outputVersion++;
     this.hasConnected = true;
     this.onConfigurationChanged?.();
     if (this.hasConfirmedIdleOutputs()) this.observeProgram('outputs-idle');
@@ -609,7 +578,7 @@ export class ObsOutputController {
   private async refresh(epoch: number): Promise<void> {
     const wasIdle = this.hasConfirmedIdleOutputs();
     const versions = { ...this.events };
-    const extraVersion = this.warmupGeneration;
+    const extraVersion = this.outputEpoch;
     const [stream, record, replay, virtual] = await Promise.all([
       this.query(
         this.connection.call('GetStreamStatus', undefined, { epoch, timeoutMs: REQUEST_MS }),
@@ -637,7 +606,7 @@ export class ObsOutputController {
     ]);
     if (this.connection.epoch !== epoch || this.closed)
       throw new Error('OBS connection superseded');
-    const extrasCurrent = extraVersion === this.warmupGeneration;
+    const extrasCurrent = extraVersion === this.outputEpoch;
     for (const [kind, value] of [
       ['replay', replay],
       ['virtual', virtual],
@@ -647,7 +616,7 @@ export class ObsOutputController {
       if (previous === 'starting' || previous === 'stopping') {
         if (Date.now() - this.extraTransitionAt[kind] < CONFIRM_MS) continue;
         this.warmupExtraOutputs[kind] = 'unknown';
-        this.warmupGeneration++;
+        this.outputVersion++;
         continue;
       }
       const phase =
@@ -657,8 +626,7 @@ export class ObsOutputController {
             ? 'idle'
             : 'unknown';
       if (this.warmupExtraOutputs[kind] !== phase) {
-        this.warmupGeneration++;
-        this.preparationOutputGeneration++;
+        this.outputVersion++;
         this.warmupExtraOutputs[kind] = phase;
       }
     }
@@ -809,9 +777,7 @@ export class ObsOutputController {
     const epoch = this.connection.epoch;
     const revision = state.revision;
     this.values[output] = { ...state, pending: action };
-    this.outputObservationGeneration++;
-    this.preparationOutputGeneration++;
-    this.warmupGeneration++;
+    this.outputVersion++;
     const reached = () => {
       const current = this.values[output];
       return action === 'start'

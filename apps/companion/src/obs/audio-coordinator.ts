@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import type { ObsAudioBindCommand } from '@mizar/protocol/obs';
 import type { MixerChannelStatus, MixerCommand, MixerCommandResult } from '@mizar/protocol/mixer';
 import { AudioMeter } from './audio-meter.js';
@@ -13,8 +13,8 @@ import type { ObsAudioPreferences, ObsAudioRouting } from './audio-routing.js';
 import type { GameAudioController } from './audio-policy-controller.js';
 import { commentaryWindows } from './remote-commentary.js';
 import { OBS_COLLECTION } from './desired-state.js';
-import { ensureAudioInput, prepareAudioBindings, resolveCommentary } from './audio-setup.js';
-import { reconcileManagedAudio } from './managed-audio.js';
+import { ensureAudioInput, planAudioBindings, resolveCommentary } from './audio-setup.js';
+import { preflightManagedAudio, reconcileManagedAudio } from './managed-audio.js';
 import type { ObsConfigStore } from './config.js';
 import { assertNoVideoOutput, ObsPreparationWriteBlocked } from './video-transaction.js';
 import { guardedPreparationWrites, type ObsFinding, type ObsRpc } from './reconcile.js';
@@ -36,13 +36,10 @@ export interface ObsAudioCoordinatorHost {
     timeoutMs?: number,
   ) => Promise<T>;
   observationValidity: () => () => boolean;
+  requestRecovery: () => void;
 }
 
 export class ObsAudioCoordinator {
-  private commentaryChoices = new Map<
-    string,
-    { window: string; revision: string; endpoint: string; probe: string; until: number }
-  >();
   private readonly warnings: Partial<Record<'setup' | 'commentary' | 'music', ObsFinding>> = {};
   private readonly audioMeter: AudioMeter;
 
@@ -68,9 +65,10 @@ export class ObsAudioCoordinator {
     return { ...this.warnings };
   }
 
-  clearCommentaryChoices() {
-    this.commentaryChoices.clear();
+  needsModeRecovery(): boolean {
+    return this.warnings.setup?.code === 'audio_mode_pending';
   }
+
   sampleAudioMeters(valid: () => boolean) {
     return this.host.observe(() => {
       const current = this.host.observationValidity();
@@ -107,41 +105,50 @@ export class ObsAudioCoordinator {
     );
   }
 
-  switchAudioMode(revision: string, mode: ObsAudioPreferences['mode'], selectionId?: string) {
+  switchAudioMode(revision: string, mode: ObsAudioPreferences['mode']) {
+    let saved = false;
     return this.host.configurationMutation(() =>
-      this.host.withObs(
-        async (obs, endpoint) => {
-          const current = await this.routing.preferences();
-          if (current.revision !== revision) throw new Error('audio_revision_changed');
-          if (selectionId) {
-            const status = await this.routing.read(obs, endpoint);
-            if (!this.routing.isDesktopSelection(selectionId, status))
-              throw new Error('audio_selection_changed');
+      this.host
+        .withObs(
+          async (obs, endpoint) => {
+            const current = await this.routing.preferences();
+            if (current.revision !== revision) throw new Error('audio_revision_changed');
+            const findings = await this.converge(obs, endpoint, { ...current, mode }, async () => {
+              const intended = await this.routing.save(current, { ...current, mode });
+              saved = true;
+              return intended;
+            });
+            return { findings };
+          },
+          { timeoutMs: 45_000, diagnosticStage: 'audio_mode_switch', observe: 'collection' },
+        )
+        .catch((error: unknown) => {
+          if (saved) {
+            this.setWarning('setup', {
+              code: 'audio_mode_pending',
+              message: '已保存目标音频模式。OBS 尚未确认切换，输出空闲后会自动重试。',
+            });
+            this.host.requestRecovery();
           }
-          const findings = await this.converge(obs, endpoint, current, mode, true);
-          return { findings };
-        },
-        { timeoutMs: 45_000, diagnosticStage: 'audio_mode_switch', observe: 'collection' },
-      ),
+          throw error;
+        }),
     );
   }
 
   private async converge(
     obs: ObsRpc,
     endpoint: string,
-    current: ObsAudioPreferences,
-    mode = current.mode,
-    explicit = false,
-    resolved?: Awaited<ReturnType<typeof resolveCommentary>>,
+    requested: ObsAudioPreferences,
+    saveIntent?: () => Promise<ObsAudioPreferences>,
   ): Promise<ObsFinding[]> {
     const { browserBaseUrl } = this.host;
+    const { mode } = requested;
     if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
       throw new Error('audio_collection_changed');
-    const requested = { ...current, mode };
+    if (!saveIntent && ['application', 'autoTeamspeak'].includes(requested.commentary.mode))
+      await ensureAudioInput(obs, browserBaseUrl, '其他解说', 'wasapi_process_output_capture', {});
     const commentary =
-      mode === 'independent'
-        ? (resolved ?? (await resolveCommentary(obs, endpoint, browserBaseUrl, requested)))
-        : null;
+      mode === 'independent' ? await resolveCommentary(obs, endpoint, requested) : null;
     const pending =
       mode === 'independent' && requested.commentary.mode !== 'disabled' && !commentary
         ? {
@@ -149,24 +156,55 @@ export class ObsAudioCoordinator {
             message: '解说来源尚未就绪。请启动解说应用或检查来源，再重新准备。',
           }
         : undefined;
-    if (pending && explicit && current.mode !== mode)
+    if (pending && saveIntent && (await this.routing.preferences()).mode !== mode)
       throw new Error('audio_commentary_unavailable');
-    const { preferences, microphone, microphoneDefault } = await prepareAudioBindings(
-      obs,
-      endpoint,
-      browserBaseUrl,
-      requested,
-    );
-    if (mode === 'independent') preferences.bindings.remoteCommentary = commentary?.binding ?? null;
+    if (pending && !saveIntent && this.needsModeRecovery()) {
+      this.setWarning('commentary', pending);
+      return [pending];
+    }
 
-    // Save the intent before the first audible write so that preparation can repeat it.
-    const intended = current.mode === mode ? current : await this.routing.save(current, requested);
+    const plan = await planAudioBindings(obs, endpoint, requested);
+    let intended = requested;
+    if (saveIntent) {
+      await preflightManagedAudio(obs, browserBaseUrl, {
+        ...(mode === 'desktop' && plan.desktop ? { desktop: plan.desktop.inputUuid } : {}),
+        ...(plan.game ? { game: plan.game.inputUuid } : {}),
+        ...(plan.microphone ? { microphone: plan.microphone.inputUuid } : {}),
+        ...(commentary?.binding ? { commentary: commentary.binding.inputUuid } : {}),
+      });
+      intended = await saveIntent();
+    }
+    const { preferences, microphone, microphoneDefault } = await plan.prepare(browserBaseUrl);
+    let commentaryBinding = commentary?.binding ?? null;
+    if (commentary && !commentaryBinding) {
+      const input = await ensureAudioInput(
+        obs,
+        browserBaseUrl,
+        '其他解说',
+        'wasapi_process_output_capture',
+        {},
+      );
+      if (
+        !(await commentaryWindows(obs, input.uuid)).some(
+          ({ window }) => window === commentary.window,
+        )
+      )
+        throw new Error('audio_commentary_unavailable');
+      commentaryBinding = {
+        inputUuid: input.uuid,
+        inputKind: 'wasapi_process_output_capture',
+        collection: OBS_COLLECTION,
+        endpoint,
+      };
+    }
+    if (mode === 'independent') preferences.bindings.remoteCommentary = commentaryBinding;
+
     const desktop = mode === 'desktop' ? preferences.desktop!.inputUuid : undefined;
     const game = mode === 'independent' ? preferences.bindings.game!.inputUuid : undefined;
     const target = {
       ...(desktop ? { desktop } : {}),
       ...(game ? { game } : {}),
-      ...(commentary ? { commentary: commentary.binding.inputUuid } : {}),
+      ...(commentaryBinding ? { commentary: commentaryBinding.inputUuid } : {}),
       microphone: microphone.inputUuid,
     };
     await reconcileManagedAudio(
@@ -174,8 +212,8 @@ export class ObsAudioCoordinator {
       browserBaseUrl,
       target,
       microphoneDefault,
-      commentary?.window
-        ? { inputUuid: commentary.binding.inputUuid, window: commentary.window }
+      commentary?.window && commentaryBinding
+        ? { inputUuid: commentaryBinding.inputUuid, window: commentary.window }
         : undefined,
     );
     await this.routing.save(intended, { ...preferences, revision: intended.revision });
@@ -340,14 +378,7 @@ export class ObsAudioCoordinator {
     const routing = this.host.audioRouting;
     if (!routing) return true;
     const current = await routing.preferences();
-    if (current.mode === 'desktop') return true;
-    if (this.warnings.commentary?.code === 'commentary_pending') {
-      const target = await resolveCommentary(obs, endpoint, this.host.browserBaseUrl, current);
-      if (!target && current.commentary.mode !== 'disabled') return false;
-      return (
-        (await this.converge(obs, endpoint, current, current.mode, false, target)).length === 0
-      );
-    }
+    if (current.mode === 'desktop' && !this.needsModeRecovery()) return true;
     return (await this.converge(obs, endpoint, current)).length === 0;
   }
 
@@ -420,19 +451,10 @@ export class ObsAudioCoordinator {
               )
             ).uuid;
           }
-          const windows = await commentaryWindows(obs, probe);
-          this.clearCommentaryChoices();
-          const candidates = windows.map(({ window, label }) => {
-            const id = randomUUID();
-            this.commentaryChoices.set(id, {
-              window,
-              revision: current.revision,
-              endpoint,
-              probe,
-              until: Date.now() + 30_000,
-            });
-            return { id, label };
-          });
+          const candidates = (await commentaryWindows(obs, probe)).map(({ window, label }) => ({
+            uuid: this.applicationIdentity(endpoint, probe, window),
+            label,
+          }));
           return { revision: current.revision, candidates };
         },
         { timeoutMs: 12000, observe: 'collection' },
@@ -440,24 +462,29 @@ export class ObsAudioCoordinator {
     );
   }
 
-  selectCommentaryApplication(id: string, revision: string) {
+  private applicationIdentity(endpoint: string, probe: string, window: string): string {
+    return createHash('sha256')
+      .update(JSON.stringify([endpoint, probe, window]))
+      .digest('hex');
+  }
+
+  selectCommentaryApplication(inputUuid: string, revision: string) {
     return this.host.configurationMutation(() =>
       this.host.withObs(
         async (obs, endpoint) => {
-          const selected = this.commentaryChoices.get(id);
-          this.clearCommentaryChoices();
+          const current = await this.routing.preferences();
           if (
-            !selected ||
-            selected.revision !== revision ||
-            selected.endpoint !== endpoint ||
-            selected.until <= Date.now() ||
-            (await obs.call('GetSceneCollectionList')).currentSceneCollectionName !==
-              OBS_COLLECTION ||
-            !(await commentaryWindows(obs, selected.probe)).some(
-              ({ window }) => window === selected.window,
-            )
+            current.revision !== revision ||
+            (await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION
           )
             throw new Error('commentary_selection_changed');
+          const probe = await obs.managedInputIdentity?.('其他解说');
+          if (!probe || probe.kind !== 'wasapi_process_output_capture')
+            throw new Error('commentary_selection_changed');
+          const selected = (await commentaryWindows(obs, probe.uuid)).find(
+            ({ window }) => this.applicationIdentity(endpoint, probe.uuid, window) === inputUuid,
+          );
+          if (!selected) throw new Error('commentary_selection_changed');
           return this.routing.setCommentary(
             { mode: 'application', window: selected.window },
             revision,

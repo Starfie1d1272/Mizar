@@ -53,8 +53,10 @@ async function rig() {
     nextSceneOnScreenshot: undefined as string | undefined,
   };
   const writes: string[] = [];
+  let collectionGeneration = 0;
   let notify: (type: string, data: object) => void = () => {};
   const rpc: ObsRpc = {
+    observationContext: () => ({ connectionId: '1', collectionGeneration, inputGeneration: 0 }),
     call: async (type, data) => {
       state.calls.push(type);
       if (/^(Set|Create|Start|Stop)/.test(type)) writes.push(type);
@@ -150,6 +152,7 @@ async function rig() {
   await server.register(websocket);
   const sockets = new Set<{ send(data: string): void }>();
   notify = (eventType, eventData) => {
+    if (/^CurrentSceneCollectionChang/.test(eventType)) collectionGeneration++;
     for (const socket of sockets)
       socket.send(JSON.stringify({ op: 5, d: { eventType, eventData, eventIntent: 1023 } }));
   };
@@ -264,7 +267,7 @@ it('reuses the visual input inventory for preparation observations', async () =>
     scene: expect.any(String),
     message: expect.any(String),
   });
-  expect(f.state.inputListReads - before).toBe(6);
+  expect(f.state.inputListReads - before).toBeLessThanOrEqual(4);
   expect(f.writes).toEqual([]);
 });
 
@@ -327,6 +330,51 @@ it('keeps the original program across preparation retries and restores it after 
   // Changing carries the OLD collection; this must not be mistaken for outside control.
   expect(events).toEqual([]);
   expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
+});
+
+it('reuses the ownership proof across writes and drops it when the collection changes', async () => {
+  const f = await rig();
+  const initial = await f.bind();
+  await initial.prepareManagedCollection!(true, initial);
+  const managed = await f.bind();
+  f.state.calls.length = 0;
+
+  const setScene = () => managed.call('SetCurrentProgramScene', { sceneUuid: 'managed-bootstrap' });
+  await setScene();
+  await setScene();
+  for (const request of [
+    'GetSceneCollectionList',
+    'GetPersistentData',
+    'GetInputList',
+    'GetSceneList',
+  ])
+    expect(f.state.calls.filter((call) => call === request)).toHaveLength(1);
+
+  f.notify('CurrentSceneCollectionChanging', { sceneCollectionName: OBS_COLLECTION });
+  f.scenes.set(OBS_COLLECTION, ['foreign-scene']);
+  f.state.scene = 'foreign-scene';
+  f.notify('CurrentSceneCollectionChanged', { sceneCollectionName: OBS_COLLECTION });
+  f.writes.length = 0;
+  await expect(setScene()).rejects.toThrow('无法确认');
+  await expect(managed.prepareManagedCollection!(true, managed)).rejects.toThrow('无法确认');
+  expect(f.writes).toEqual([]);
+});
+
+it('does not read back or persist source settings after writes', async () => {
+  const f = await rig();
+  const initial = await f.bind();
+  await initial.prepareManagedCollection!(true, initial);
+  const mic = { uuid: 'mic-existing', kind: 'wasapi_input_capture' };
+  await seedManagedScenes(f, { 麦克风: mic });
+  f.state.inputs = [{ inputName: '麦克风', inputUuid: mic.uuid, inputKind: mic.kind }];
+  const original = await readFile(f.path + '.collection.json', 'utf8');
+  const managed = await f.bind();
+  await managed.call('SetInputSettings', {
+    inputUuid: mic.uuid,
+    inputSettings: { device_id: 'abc' },
+  });
+  expect(f.state.calls).not.toContain('GetInputSettings');
+  expect(await readFile(f.path + '.collection.json', 'utf8')).toBe(original);
 });
 
 it('returns to the owned collection without overwriting the original, and retains blocked restoration', async () => {

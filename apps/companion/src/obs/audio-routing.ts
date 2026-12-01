@@ -38,7 +38,7 @@ type State = ObsAudioPreferences;
 type Input = { inputUuid: string; inputName: string; inputKind: string };
 const videoKinds = new Set(['game_capture', 'window_capture']);
 
-/** Explicit identities are revalidated against OBS; selection tokens expire and contain no PID. */
+/** Explicit input identities are revalidated against the current OBS collection. */
 export class ObsAudioRouting {
   private listeners = new Set<() => void>();
   onChanged(listener: () => void) {
@@ -49,17 +49,7 @@ export class ObsAudioRouting {
   private persisted = false;
   private writes: Promise<unknown> = Promise.resolve();
   private loading: Promise<State> | undefined;
-  private selections = new Map<
-    string,
-    { input: Input; collection: string; endpoint: string; until: number }
-  >();
-  constructor(
-    private readonly path: string,
-    private readonly now = Date.now,
-  ) {}
-  invalidateSelections() {
-    this.selections.clear();
-  }
+  constructor(private readonly path: string) {}
   preferences(): Promise<State> {
     if (this.state) return Promise.resolve(this.state);
     this.loading ??= this.readPreferences().then((state) => (this.state = state));
@@ -204,15 +194,11 @@ export class ObsAudioRouting {
   async read(obs: ObsRpc, endpoint: string): Promise<ObsAudioRoutingStatus> {
     const state = await this.preferences();
     const { collection, candidates, inputs } = await this.inputs(obs);
-    for (const [id, selection] of this.selections)
-      if (selection.until <= this.now()) this.selections.delete(id);
-    const choices = candidates.map((input) => {
-      const selectionId = randomUUID();
-      this.selections.set(selectionId, { input, collection, endpoint, until: this.now() + 30_000 });
-      return { selectionId, name: input.inputName, kind: input.inputKind, uuid: input.inputUuid };
-    });
-    while (this.selections.size > 2048)
-      this.selections.delete(this.selections.keys().next().value!);
+    const choices = candidates.map(({ inputName, inputKind, inputUuid }) => ({
+      name: inputName,
+      kind: inputKind,
+      uuid: inputUuid,
+    }));
     const bindings = Object.fromEntries(
       roles.map((role) => {
         const binding = state.bindings[role];
@@ -259,17 +245,6 @@ export class ObsAudioRouting {
       findings,
     };
   }
-  isDesktopSelection(id: string, status: ObsAudioRoutingStatus): boolean {
-    const selected = this.selections.get(id);
-    return Boolean(
-      selected &&
-      selected.until > this.now() &&
-      selected.endpoint === status.endpoint &&
-      selected.collection === status.collection &&
-      selected.input.inputKind === 'wasapi_output_capture' &&
-      selected.input.inputName === '桌面声音',
-    );
-  }
   async bind(obs: ObsRpc, command: ObsAudioBindCommand, endpoint: string) {
     const state = await this.preferences();
     const collection = (await obs.call('GetSceneCollectionList')).currentSceneCollectionName;
@@ -280,20 +255,12 @@ export class ObsAudioRouting {
       throw new Error('audio_managed_roles_required');
     if (state.revision !== command.revision) throw new Error('audio_revision_changed');
     let binding: State['bindings'][ObsAudioRole] = null;
-    if (command.selectionId) {
-      const selected = this.selections.get(command.selectionId);
-      if (!selected || selected.until <= this.now()) throw new Error('audio_selection_expired');
+    if (command.inputUuid) {
       const current = await this.inputs(obs);
       const input = current.candidates.find(
-        (i) => i.inputUuid === selected.input.inputUuid && i.inputKind === selected.input.inputKind,
+        (candidate) => candidate.inputUuid === command.inputUuid,
       );
-      if (
-        !input ||
-        current.collection !== collection ||
-        current.collection !== selected.collection ||
-        endpoint !== selected.endpoint
-      )
-        throw new Error('audio_selection_changed');
+      if (!input || current.collection !== collection) throw new Error('audio_selection_changed');
       if (
         collection === OBS_COLLECTION &&
         ['桌面声音', '游戏声音', '麦克风'].includes(input.inputName)

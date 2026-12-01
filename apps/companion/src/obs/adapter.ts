@@ -100,7 +100,7 @@ export class ObsAdapter {
         id: string;
         outputEpoch: number;
         configurationEpoch: number;
-        programContext: AbortSignal;
+        epoch: number;
         valid: () => boolean;
       }
     | undefined;
@@ -159,6 +159,7 @@ export class ObsAdapter {
       withReadObs: (operation, timeoutMs) =>
         this.withReadObs(operation, timeoutMs === undefined ? undefined : { timeoutMs }),
       observationValidity: () => this.observationValidity(),
+      requestRecovery: () => this.runRecovery(),
     });
     this.outputs = new ObsOutputController(
       configStore,
@@ -211,6 +212,9 @@ export class ObsAdapter {
         this.runRecovery();
       },
       () => this.configurationChanged(),
+      (sceneUuid) =>
+        this.expectedCollection !== undefined ||
+        (this.expectedScene !== undefined && this.expectedScene === sceneUuid),
     );
   }
 
@@ -226,30 +230,35 @@ export class ObsAdapter {
       [value.stream, value.record].every(
         (output) => output.active === false && output.phase === 'idle' && output.pending === null,
       );
-    const outputGeneration = this.outputs.captureWarmupGeneration();
-    if (outputGeneration === null || !idle(status))
+    const outputEpoch = this.outputs.outputEpoch;
+    const epoch = this.connection.epoch;
+    const collection = this.connection.observationContext().collectionGeneration;
+    if (!this.outputs.hasConfirmedIdleOutputs() || !idle(status))
       throw new ObsVideoError(
         'capture_output_unavailable',
         this.outputs.captureWarmupBlockReason() ?? 'OBS 输出状态正在变化，请等待稳定后重试。',
       );
     const automatic = this.automaticContext.signal;
     return () =>
-      this.outputs.captureWarmupGeneration() === outputGeneration &&
+      this.outputs.outputEpoch === outputEpoch &&
+      this.connection.epoch === epoch &&
+      this.connection.observationContext().collectionGeneration === collection &&
+      this.outputs.hasConfirmedIdleOutputs() &&
       !automatic.aborted &&
       idle(this.outputs.snapshot());
   }
 
   private async preparationStatus(): Promise<NonNullable<ObsOutputsStatus['preparation']> | null> {
-    let capture = await this.captureWarmup?.status().catch(() => 'cleanup_pending' as const);
-    if (capture && this.captureWarmup)
-      capture = await this.withObs(async (obs, endpoint) =>
-        (await this.captureWarmup!.affectsCurrentCollection(obs, endpoint)) ? capture : null,
-      ).catch(() => 'cleanup_pending' as const);
+    const capture =
+      this.captureWarmup && this.connection.connected
+        ? await this.withObs((obs) =>
+            this.captureWarmup!.status(
+              obs,
+              !this.recoveryPaused && this.outputs.hasConfirmedIdleOutputs(),
+            ),
+          ).catch(() => 'cleanup_pending' as const)
+        : null;
     return capture ?? (this.configurationPending ? 'checking' : null);
-  }
-
-  outputObservationEpoch(): number {
-    return this.outputs.outputObservationEpoch();
   }
 
   waitForAutomaticAudioConnection(): boolean {
@@ -280,6 +289,7 @@ export class ObsAdapter {
           this.outputs.notifyOutputActivity(true);
           if (this.configurationPending)
             throw new ObsOutputError('obs_output_busy', 'OBS 正在准备配置，请等待状态确认。');
+          if (!this.connection.connected) await this.outputs.read();
           let preparation = await this.preparationStatus();
           if (preparation === 'cleanup_pending' && command.output === 'stream') {
             const stream = (await this.outputs.read()).stream;
@@ -388,8 +398,6 @@ export class ObsAdapter {
 
   private async commitConnectionConfig(config: ObsConfig): Promise<void> {
     await this.configStore.save(config);
-    this.audioRouting?.invalidateSelections();
-    this.audio.clearCommentaryChoices();
   }
 
   pauseAutomatic(): void {
@@ -410,13 +418,13 @@ export class ObsAdapter {
   private resourceContext() {
     const epoch = this.connection.epoch;
     const program = this.programContext.signal;
-    const output = this.outputs.outputObservationEpoch();
-    const configuration = this.outputs.preparationConfigurationEpoch();
+    const output = this.outputs.outputEpoch;
+    const configuration = this.outputs.configurationEpoch;
     return () =>
       !program.aborted &&
       epoch === this.connection.epoch &&
-      output === this.outputs.outputObservationEpoch() &&
-      configuration === this.outputs.preparationConfigurationEpoch();
+      output === this.outputs.outputEpoch &&
+      configuration === this.outputs.configurationEpoch;
   }
 
   private preparationValidity(): () => boolean {
@@ -444,10 +452,9 @@ export class ObsAdapter {
       this.recoveryRequested = true;
       return;
     }
-    if (
-      !this.micSyncPending &&
-      (!this.recoveryAllowed?.() || !this.outputs.hasConfirmedIdleOutputs())
-    )
+    const recoveryAllowed = () =>
+      this.recoveryAllowed?.() === true || this.audio.needsModeRecovery();
+    if (!this.micSyncPending && (!recoveryAllowed() || !this.outputs.hasConfirmedIdleOutputs()))
       return;
     clearTimeout(this.recoveryTimer);
     this.recoveryTimer = undefined;
@@ -469,28 +476,28 @@ export class ObsAdapter {
           )
             return;
           await syncManagedMicrophoneAcrossScenes(obs, this.browserBaseUrl, target);
-          if (target || !this.recoveryAllowed?.() || !this.outputs.hasConfirmedIdleOutputs())
-            return;
-          const idle = () =>
-            valid() && this.recoveryAllowed?.() === true && this.outputs.hasConfirmedIdleOutputs();
+          if (target || !recoveryAllowed() || !this.outputs.hasConfirmedIdleOutputs()) return;
+          const idle = () => valid() && recoveryAllowed() && this.outputs.hasConfirmedIdleOutputs();
           const writer =
             obs.withMutationGuard?.(() => {
               if (!idle()) throw new Error('obs_recovery_context_changed');
             }) ?? guardedObs(obs, idle);
-          stage = 'obs_browser_recovery';
-          const browserReady = await refreshObsBrowserSources(
-            writer,
-            this.browserBaseUrl,
-            this.submittedBrowserRefreshes,
-            this.buildId,
-          ).catch((error: unknown) => {
-            if (!idle()) throw error;
-            this.recoveryFailures.record(stage, obsFailureKind(error), {
-              kind: obsFailureKind(error),
+          if (this.recoveryAllowed?.()) {
+            stage = 'obs_browser_recovery';
+            const browserReady = await refreshObsBrowserSources(
+              writer,
+              this.browserBaseUrl,
+              this.submittedBrowserRefreshes,
+              this.buildId,
+            ).catch((error: unknown) => {
+              if (!idle()) throw error;
+              this.recoveryFailures.record(stage, obsFailureKind(error), {
+                kind: obsFailureKind(error),
+              });
+              return false;
             });
-            return false;
-          });
-          retry = !browserReady;
+            retry = !browserReady;
+          }
           stage = 'obs_commentary_recovery';
           retry = !(await this.audio.recoverCommentary(writer, endpoint)) || retry;
           if (!retry) {
@@ -516,7 +523,7 @@ export class ObsAdapter {
         } else if (
           retry &&
           valid() &&
-          this.recoveryAllowed?.() &&
+          recoveryAllowed() &&
           this.outputs.hasConfirmedIdleOutputs()
         ) {
           this.recoveryTimer = setTimeout(() => this.runRecovery(), this.recoveryDelay);
@@ -577,7 +584,7 @@ export class ObsAdapter {
   }
 
   private withReadObs<T>(
-    operation: (obs: ObsRpc, endpoint: string, recovery: ObsRpc) => Promise<T>,
+    operation: (obs: ObsRpc, endpoint: string) => Promise<T>,
     options: {
       timeoutMs?: number;
       diagnosticStage?: string;
@@ -588,7 +595,7 @@ export class ObsAdapter {
   }
 
   private async withObs<T>(
-    operation: (obs: ObsRpc, endpoint: string, recovery: ObsRpc) => Promise<T>,
+    operation: (obs: ObsRpc, endpoint: string) => Promise<T>,
     options: {
       timeoutMs?: number;
       diagnosticStage?: string;
@@ -668,7 +675,7 @@ export class ObsAdapter {
         stage = 'obs_request';
         const rpc: ObsRpc = {
           reportsDispatch: true,
-          ...(readOnly ? { observationContext: () => connection.observationContext() } : {}),
+          observationContext: () => connection.observationContext(),
           onTransitionVideoEnded: (listener) => {
             const stop = connection.subscribe('SceneTransitionVideoEnded', (event) =>
               listener(event.transitionName),
@@ -701,7 +708,7 @@ export class ObsAdapter {
           endpoint,
           this.browserBaseUrl,
         );
-        const result = await operation(managed, managed.identityEndpoint ?? endpoint, rpc);
+        const result = await operation(managed, managed.identityEndpoint ?? endpoint);
         assertValid();
         if (epoch !== connection.epoch) throw new Error('obs_operation_cancelled');
         commitObservation?.(result);
@@ -761,7 +768,7 @@ export class ObsAdapter {
       this.diagnostic('obs_version_check', obsErrorEvidence(error));
       return [{ code: error.code, message: error.message }];
     }
-    const inputGeneration = this.outputs.preparationInputsGeneration();
+    const inputGeneration = this.outputs.configurationEpoch;
     let observedInputs = false;
     const observeInputs = (inputs: unknown) => {
       this.outputs.observePreparationInputs(inputs, inputGeneration);
@@ -776,10 +783,7 @@ export class ObsAdapter {
       snapshot,
     );
     if (!observedInputs) observeInputs((await obs.call('GetInputList')).inputs);
-    if (
-      this.captureWarmup &&
-      (await this.captureWarmup.affectsCurrentCollection(obs, endpoint).catch(() => true))
-    )
+    if (this.captureWarmup && (await this.captureWarmup.status(obs).catch(() => true)))
       findings.push({
         code: 'capture_warmup_pending',
         message: '上次游戏画面检查仍待清理，请停止 OBS 输出后重新配置 Mizar 场景。',
@@ -1091,16 +1095,17 @@ export class ObsAdapter {
         throw new ObsCaptureWarmupError('capture_warmup_changed', '制作状态已变化，请重新检查。');
       if (!this.captureWarmup)
         throw new ObsCaptureWarmupError('capture_warmup_unavailable', 'OBS 游戏画面检查不可用。');
-      const pending = (await this.captureWarmup.status()) !== null;
-      const lease = pending ? await this.captureWarmupGuard() : undefined;
       this.findings = await this.withObs(
         async (obs, endpoint) => {
-          if (lease)
-            await this.captureWarmup!.recoverCurrentCollection(
+          if (
+            await this.captureWarmup!.status(
               obs,
-              endpoint,
-              () => valid() && lease(),
-            );
+              !this.recoveryPaused && this.outputs.hasConfirmedIdleOutputs(),
+            )
+          ) {
+            const lease = await this.captureWarmupGuard();
+            await this.captureWarmup!.recoverCurrentCollection(obs, () => valid() && lease());
+          }
           return this.configurationFindings(guardedObs(obs, valid), endpoint);
         },
         { timeoutMs: 12_000 },
@@ -1218,10 +1223,10 @@ export class ObsAdapter {
       if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
       await this.outputs.read();
       if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
-      const outputEpoch = this.outputs.preparationOutputEpoch();
+      const outputEpoch = this.outputs.outputEpoch;
       const checkOutput = () => {
         const reason = this.outputs.captureWarmupBlockReason();
-        if (reason || this.outputs.preparationOutputEpoch() !== outputEpoch)
+        if (reason || this.outputs.outputEpoch !== outputEpoch)
           throw new ObsVideoError(
             'preparation_output_changed',
             reason ?? 'OBS 输出状态已变化，请重试。',
@@ -1251,7 +1256,7 @@ export class ObsAdapter {
             connection.withMutationGuard(assertPreparation, (send) => this.serial(send)),
             current,
           );
-        // Raw recovery sockets have no managed-resource preflight to exclude.
+        // Keep dispatch serialized for callers without a mutation guard.
         return {
           ...connection,
           withMutationGuard: (guard) =>
@@ -1283,19 +1288,16 @@ export class ObsAdapter {
         return warning;
       };
       const visualPreparation = await this.withObs(
-        async (connection, endpoint, recovery) => {
+        async (connection, endpoint) => {
           const obs = preparationObs(connection);
           await requireSupportedObs(obs);
           // Select and prove the visual collection first. Unrelated old collections
           // keep their recovery evidence but do not own this graph.
           await obs.prepareManagedCollection?.(true, guardedPreparationWrites(obs));
           await this.captureWarmup?.recoverCurrentCollection(
-            preparationObs(recovery),
-            endpoint,
+            obs,
             () =>
-              current() &&
-              (!entry || entry.valid()) &&
-              this.outputs.preparationOutputEpoch() === outputEpoch,
+              current() && (!entry || entry.valid()) && this.outputs.outputEpoch === outputEpoch,
           );
           let audioWarning: ObsFinding | undefined;
           const state = await this.audioRouting?.preferences().catch((error: unknown) => {
@@ -1379,7 +1381,7 @@ export class ObsAdapter {
       }
       // Owned writes may advance configuration freshness. Recheck their final result
       // rather than attaching a new generation to the earlier visual snapshot.
-      const configurationEpoch = this.outputs.preparationConfigurationEpoch();
+      const configurationEpoch = this.outputs.configurationEpoch;
       this.entryPermit = undefined;
       const findings = await this.withObs(
         (obs, endpoint) => this.configurationFindings(obs, endpoint, false),
@@ -1394,14 +1396,14 @@ export class ObsAdapter {
         if (
           prepared.ready &&
           this.outputs.canObservePreparation() &&
-          configurationEpoch === this.outputs.preparationConfigurationEpoch() &&
+          configurationEpoch === this.outputs.configurationEpoch &&
           obsFindingReadiness(findings).blockingFindings.length === 0
         )
           this.entryPermit = {
             id: entry.id,
             outputEpoch,
             configurationEpoch,
-            programContext: program,
+            epoch: this.connection.epoch,
             valid: entry.valid,
           };
       }
@@ -1421,9 +1423,9 @@ export class ObsAdapter {
           this.entryPermit !== permit ||
           !permit.valid() ||
           !this.outputs.canObservePreparation() ||
-          permit.configurationEpoch !== this.outputs.preparationConfigurationEpoch() ||
-          permit.programContext.aborted ||
-          permit.outputEpoch !== this.outputs.preparationOutputEpoch() ||
+          permit.configurationEpoch !== this.outputs.configurationEpoch ||
+          permit.epoch !== this.connection.epoch ||
+          permit.outputEpoch !== this.outputs.outputEpoch ||
           reason
         )
           throw new ObsVideoError(
@@ -1445,7 +1447,7 @@ export class ObsAdapter {
       this.withReadObs((obs) => gameBackgroundReady(obs)).catch(() => false),
     );
   }
-  beginCaptureWarmup(preparationId: string, valid: () => boolean) {
+  beginCaptureWarmup(valid: () => boolean) {
     const program = this.programContext.signal;
     return this.serial(async () => {
       if (!this.captureWarmup)
@@ -1456,25 +1458,28 @@ export class ObsAdapter {
       if (this.outputs.hasRunningOutput()) return { transactionId: null, startedAt: Date.now() };
       const preparationLease = await this.captureWarmupGuard();
       const automatic = this.automaticContext.signal;
-      const outputEpoch = this.outputs.preparationOutputEpoch();
+      const outputEpoch = this.outputs.outputEpoch;
       const current = () =>
         valid() &&
         !program.aborted &&
         !automatic.aborted &&
-        outputEpoch === this.outputs.preparationOutputEpoch() &&
+        outputEpoch === this.outputs.outputEpoch &&
         this.outputs.captureWarmupBlockReason() === null;
       return this.withObs(
-        async (connection, endpoint) => {
+        async (connection) => {
           if (!current())
             throw new ObsCaptureWarmupError(
               'capture_warmup_changed',
               'OBS 准备请求已失效，请重试。',
             );
-          await this.captureWarmup!.recoverCurrentCollection(
-            connection,
-            endpoint,
-            preparationLease,
-          );
+          const status = await this.captureWarmup!.status(connection);
+          if (status === 'checking')
+            throw new ObsCaptureWarmupError(
+              'capture_warmup_pending',
+              '正在检查 OBS 游戏画面，请等待完成。',
+            );
+          if (status === 'cleanup_pending')
+            await this.captureWarmup!.recoverCurrentCollection(connection, preparationLease);
           const obs = guardedObs(connection, current);
           if (!(await prepareCaptureWindow(obs)))
             return {
@@ -1484,7 +1489,7 @@ export class ObsAdapter {
             };
           // Our target write emits InputSettingsChanged. Acquire the warmup lease afterwards.
           const lease = await this.captureWarmupGuard();
-          return this.captureWarmup!.begin(connection, endpoint, preparationId, current, lease);
+          return this.captureWarmup!.begin(connection, current, lease);
         },
         { timeoutMs: 30_000 },
       );
@@ -1495,12 +1500,11 @@ export class ObsAdapter {
       if (!this.captureWarmup)
         throw new ObsCaptureWarmupError('capture_warmup_unavailable', 'OBS 游戏画面检查不可用。');
       // A completed release stays successful even if output started afterwards.
-      if (!(await this.captureWarmup.pending(id))) return;
+      if (!this.captureWarmup.pending(id)) return;
       const lease = await this.captureWarmupGuard();
-      return this.withObs(
-        (obs, endpoint) => this.captureWarmup!.release(obs, endpoint, id, lease),
-        { timeoutMs: 12_000 },
-      );
+      return this.withObs((obs) => this.captureWarmup!.release(obs, id, lease), {
+        timeoutMs: 12_000,
+      });
     });
   }
   async captureWarmupMatches(id: string, since: number): Promise<boolean> {

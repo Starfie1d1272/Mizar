@@ -39,7 +39,7 @@ export function createObsRuntime(
       ),
     audioRouting,
     new ObsVideoTransaction(`${configPath}.video-transaction.json`),
-    new ObsCaptureWarmup(`${configPath}.capture-warmup.json`),
+    new ObsCaptureWarmup(),
     options.appVersion,
   );
   app.addHook('onReady', async () => {

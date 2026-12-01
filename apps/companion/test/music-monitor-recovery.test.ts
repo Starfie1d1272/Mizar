@@ -18,7 +18,7 @@ import { createMusicDevice } from '../src/obs/music-device.js';
 async function createMusicRig(
   t: import('node:test').TestContext,
   truth: () => MusicTruth,
-  overrides: Partial<MusicDevice> & { epoch?: () => number } = {},
+  overrides: Partial<MusicDevice> & { epoch?: () => number; onClose?: () => void } = {},
 ) {
   const directory = await mkdtemp(join(await realpath(tmpdir()), 'mizar-music-rig-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -40,6 +40,7 @@ async function createMusicRig(
     prepareResources: async () => {},
     ...overrides,
     checkCalls: () => device as unknown as MusicDevice,
+    guardWrites: () => device as unknown as MusicDevice,
   };
   let now = 1000;
   const director = new MusicDirector(
@@ -47,7 +48,7 @@ async function createMusicRig(
     {
       collectionRevision: 1,
       session: (run) => run(device as unknown as MusicDevice, overrides.epoch?.() ?? 1),
-      close: async () => {},
+      close: async () => overrides.onClose?.(),
     },
     truth,
     () => now,
@@ -60,6 +61,50 @@ async function createMusicRig(
     now: () => now,
   };
 }
+
+test('music shutdown awaits active OBS work and cancels queued monitor changes', async (t) => {
+  let markPreparing!: () => void;
+  let release!: () => void;
+  const preparing = new Promise<void>((resolve) => {
+    markPreparing = resolve;
+  });
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let providerClosed = false;
+  let monitorWrites = 0;
+  const { director, store } = await createMusicRig(
+    t,
+    () => {
+      throw new Error('unexpected telemetry read during shutdown');
+    },
+    {
+      prepareResources: async () => {
+        markPreparing();
+        await blocked;
+      },
+      setMonitorMode: async () => {
+        monitorWrites++;
+      },
+      onClose: () => {
+        providerClosed = true;
+      },
+    },
+  );
+  await store.update((state) => {
+    state.sources.bgm = 'bgm-uuid';
+  });
+  const prepare = assert.rejects(director.prepare(), /music_cancelled/);
+  await preparing;
+  const monitor = director.monitor(false);
+  const close = director.close();
+  assert.equal(providerClosed, false);
+  release();
+  await Promise.all([prepare, monitor, close]);
+  assert.equal(providerClosed, true);
+  assert.equal(monitorWrites, 0);
+  assert.equal(store.state.monitorPreference, true);
+});
 
 test('default device, custom scene items, auto-prepare stinger, audition lifecycle, and single-layer fault isolation', async (t) => {
   // 1. Default device switching & custom scene items in checkObsAudio / audio convergence.

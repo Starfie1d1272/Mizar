@@ -13,7 +13,7 @@ export const obsAudioBindingSchema = z
 export const obsAudioBindCommandSchema = z
   .object({
     role: obsAudioRoleSchema,
-    selectionId: z.string().uuid().nullable(),
+    inputUuid: z.string().min(1).max(256).nullable(),
     revision: z.string().uuid(),
   })
   .strict();
@@ -41,7 +41,7 @@ export interface ObsAudioRoutingStatus {
     ObsAudioRole,
     (ObsAudioBinding & { valid: boolean; name: string | null }) | null
   >;
-  candidates: { selectionId: string; name: string; kind: string; uuid: string }[];
+  candidates: { name: string; kind: string; uuid: string }[];
   findings: string[];
 }
 

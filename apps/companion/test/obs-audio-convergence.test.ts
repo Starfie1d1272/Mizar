@@ -4,8 +4,10 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { ObsAudioCoordinator } from '../src/obs/audio-coordinator.js';
 import { ObsAudioRouting } from '../src/obs/audio-routing.js';
-import { OBS_COLLECTION, obsDesiredScenes } from '../src/obs/desired-state.js';
+import { ObsConfigStore } from '../src/obs/config.js';
+import { OBS_COLLECTION, obsDesiredScenes, obsSceneName } from '../src/obs/desired-state.js';
 import { reconcileManagedAudio } from '../src/obs/managed-audio.js';
 import type { ObsRpc } from '../src/obs/reconcile.js';
 
@@ -40,9 +42,24 @@ function audioGraph(captureKind = 'game_capture') {
   let captureAudio = false;
   let failed: 'lost-response' | 'ignored' | undefined;
   const obs: ObsRpc = {
+    managedInputIdentity: async (name) => {
+      const input = inputs.find(({ inputName }) => inputName === name);
+      return input ? { uuid: input.inputUuid, kind: input.inputKind } : null;
+    },
     call: async (type, data) => {
       const scene = String(data?.sceneName);
       switch (type) {
+        case 'GetVersion':
+          return {
+            availableRequests: [
+              'GetInputList',
+              'GetInputSettings',
+              'GetSceneCollectionList',
+              'GetSpecialInputs',
+              'GetSceneList',
+              'GetSceneItemList',
+            ],
+          };
         case 'GetSceneCollectionList':
           return { currentSceneCollectionName: OBS_COLLECTION };
         case 'GetInputList':
@@ -142,13 +159,78 @@ test('holds the new path on uncertain close and converges from OBS state on retr
 
 test('rejects a disabled window capture binding before turning off desktop audio', async () => {
   const rig = audioGraph('window_capture');
-  for (const items of rig.sceneItems.values()) items[4]!.sceneItemEnabled = false;
+  rig.sceneItems.get(obsSceneName('gameplay'))![4]!.sceneItemEnabled = false;
   await assert.rejects(
     reconcileManagedAudio(rig.obs, baseUrl, { commentary: 'capture', microphone: 'mic' }),
     /audio_selection_changed/,
   );
   assert(!rig.calls.some((call) => call.startsWith('set:')));
   assert([...rig.sceneItems.values()].every(([desktop]) => desktop?.sceneItemEnabled));
+});
+
+test('preflights before saving a mode and recovers the saved mode after a write failure', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'mizar-mode-switch-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const configStore = new ObsConfigStore(join(directory, 'obs.json'));
+  t.after(() => configStore.connection.close());
+  const path = join(directory, 'obs.json.audio-routing.json');
+  const routing = new ObsAudioRouting(path);
+  const rig = audioGraph('window_capture');
+  rig.setCaptureAudio(true);
+  const initial = await routing.preferences();
+  // The stable UUID is posted directly without first listing any candidates.
+  await routing.bind(
+    rig.obs,
+    {
+      role: 'remoteCommentary',
+      inputUuid: 'capture',
+      revision: initial.revision,
+    },
+    endpoint,
+  );
+  const saved = await routing.preferences();
+  const before = await readFile(path, 'utf8');
+  let recoveryRequests = 0;
+  const audio = new ObsAudioCoordinator({
+    configStore,
+    audioRouting: routing,
+    browserBaseUrl: baseUrl,
+    diagnostic: () => {},
+    observe: (read) => read(),
+    serial: (run) => run(),
+    configurationMutation: (run) => run(),
+    withObs: (run) => run(rig.obs, endpoint),
+    withReadObs: (run) => run(rig.obs, endpoint),
+    observationValidity: () => () => true,
+    requestRecovery: () => {
+      recoveryRequests++;
+    },
+  });
+  const capture = rig.sceneItems.get(obsSceneName('gameplay'))![4]!;
+  capture.sceneItemEnabled = false;
+  await assert.rejects(
+    audio.switchAudioMode(saved.revision, 'independent'),
+    /audio_selection_changed/,
+  );
+  assert.equal(await readFile(path, 'utf8'), before);
+  assert.equal(recoveryRequests, 0);
+  assert(!rig.calls.some((call) => call.startsWith('set:')));
+
+  capture.sceneItemEnabled = true;
+  rig.fail('lost-response');
+  await assert.rejects(audio.switchAudioMode(saved.revision, 'independent'), /OBS request timeout/);
+  assert.equal((await new ObsAudioRouting(path).preferences()).mode, 'independent');
+  assert.equal(audio.warningSnapshot().setup?.code, 'audio_mode_pending');
+  assert.equal(recoveryRequests, 1);
+
+  rig.fail(undefined);
+  assert.equal(await audio.recoverCommentary(rig.obs, endpoint), true);
+  assert.equal(audio.warningSnapshot().setup, undefined);
+  assert(
+    [...rig.sceneItems.values()].every(
+      ([desktop, game]) => !desktop?.sceneItemEnabled && game?.sceneItemEnabled,
+    ),
+  );
 });
 
 test('merges the old commentary preference once and saves only current preference fields', async (t) => {

@@ -19,7 +19,7 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
   const [busy, setBusy] = useState(false);
   const [applications, setApplications] = useState<{
     revision: string;
-    candidates: { id: string; label: string }[];
+    candidates: { uuid: string; label: string }[];
   } | null>(null);
   const [application, setApplication] = useState('');
   const [existingInput, setExistingInput] = useState('');
@@ -79,7 +79,7 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
     const response = await fetch('/operator/obs/remote-commentary/application', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision: applications.revision, selectionId: application }),
+      body: JSON.stringify({ revision: applications.revision, inputUuid: application }),
     });
     if (!response.ok) {
       const result = (await response.json()) as { message?: string };
@@ -102,7 +102,7 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
       body: JSON.stringify({
         revision: status.revision,
         role: 'remoteCommentary',
-        selectionId: existingInput,
+        inputUuid: existingInput,
       }),
     });
     if (!response.ok) throw new Error('来源绑定未确认，请刷新后重试。');
@@ -312,7 +312,7 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
             >
               <option value="">请选择应用</option>
               {applications.candidates.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
+                <option key={candidate.uuid} value={candidate.uuid}>
                   {candidate.label}
                 </option>
               ))}
@@ -346,8 +346,8 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
               <option value="">请选择来源</option>
               {status.candidates
                 .filter(({ name }) => !['桌面声音', '游戏声音', '麦克风'].includes(name))
-                .map(({ selectionId, name }) => (
-                  <option key={selectionId} value={selectionId}>
+                .map(({ uuid, name }) => (
+                  <option key={uuid} value={uuid}>
                     {name}
                   </option>
                 ))}
