@@ -36,19 +36,14 @@ export interface LocalTeamV1 {
   readonly players: MatchDocumentV1['entrants']['a']['players'];
 }
 
+type LocalMatch = MatchDocumentV1 & { readonly archived?: true };
 interface LocalTournamentState {
   readonly version: typeof LOCAL_TOURNAMENT_STORE_VERSION;
   readonly events: readonly LocalEventV1[];
   readonly teams: readonly LocalTeamV1[];
-  readonly matches: readonly MatchDocumentV1[];
-  readonly trashedMatches: readonly {
-    readonly document: MatchDocumentV1;
-    readonly deletedAt: string | null;
-    readonly scheduleIndex: number | null;
-    readonly scheduleMatchIds: readonly string[];
-  }[];
-  readonly selectedMatchId: string | null;
-  readonly selectedAt: string | null;
+  readonly matches: readonly LocalMatch[];
+  readonly revision: number;
+  readonly boundBp: MatchDocumentV1 | null;
 }
 
 const emptyState = (): LocalTournamentState => ({
@@ -56,9 +51,8 @@ const emptyState = (): LocalTournamentState => ({
   events: [],
   teams: [],
   matches: [],
-  trashedMatches: [],
-  selectedMatchId: null,
-  selectedAt: null,
+  revision: 0,
+  boundBp: null,
 });
 
 /** rc29 validated optional viewing links with the relative media-asset contract. */
@@ -107,7 +101,7 @@ function recoverPersistedLinks(input: unknown): boolean {
 async function preserveOriginal(
   filePath: string,
   bytes: Buffer,
-  reason: 'live-stream-url' | 'compact-json',
+  reason: 'live-stream-url' | 'compact-json' | 'archive',
 ): Promise<void> {
   const digest = createHash('sha256').update(bytes).digest('hex');
   const backupPath = `${filePath}.before-${reason}-${digest}.json`;
@@ -125,12 +119,29 @@ async function preserveOriginal(
 function readState(input: unknown): LocalTournamentState {
   if (durableJsonByteLength(input, true) > MAX_STORE_BYTES)
     throw new Error('local_store_too_large');
-  const { events, teams, matches, trashedMatches, selectedMatchId, selectedAt } =
-    localTournamentStateV1Schema.parse(input);
-  if (selectedMatchId !== null && !matches.some((match) => match.matchId === selectedMatchId))
+  const parsed = localTournamentStateV1Schema.parse(input);
+  const { teams, revision, boundBp } = parsed;
+  const matches: LocalMatch[] = parsed.matches.map(({ archived, ...document }) =>
+    archived ? { ...document, archived } : document,
+  );
+  if (
+    parsed.selectedMatchId &&
+    !matches.some((match) => match.matchId === parsed.selectedMatchId && !match.archived)
+  )
     throw new Error('local_selection_invalid');
-  if ((selectedMatchId === null) !== (selectedAt === null))
+  if (Boolean(parsed.selectedMatchId) !== Boolean(parsed.selectedAt))
     throw new Error('local_selection_invalid');
+  if (parsed.trashedMatches.some(({ deletedAt }) => deletedAt === null))
+    throw new Error('local_store_identity_invalid');
+
+  for (const { document } of parsed.trashedMatches) matches.push({ ...document, archived: true });
+  const events = parsed.events.map(({ bo3Rules, ...event }) => {
+    const matchIds = [...event.matchIds];
+    for (const { document, scheduleMatchIds, scheduleIndex } of parsed.trashedMatches)
+      if (document.competition?.competitionId === event.eventId)
+        restoreSchedulePosition(matchIds, document.matchId, scheduleMatchIds, scheduleIndex);
+    return { ...event, matchIds, ...(bo3Rules === undefined ? {} : { bo3Rules }) };
+  });
   const matchIds = new Set(matches.map((match) => match.matchId));
   if (
     new Set(events.map((event) => event.eventId)).size !== events.length ||
@@ -141,19 +152,8 @@ function readState(input: unknown): LocalTournamentState {
         new Set(team.players.flatMap((player) => (player.steam64 === null ? [] : [player.steam64])))
           .size !== team.players.filter((player) => player.steam64 !== null).length,
     ) ||
-    new Set([
-      ...matches.map((match) => match.matchId),
-      ...trashedMatches.map((item) => item.document.matchId),
-    ]).size !==
-      matches.length + trashedMatches.length ||
-    trashedMatches.some(
-      ({ document, deletedAt }) =>
-        deletedAt === null ||
-        !teams.some((team) => team.teamId === document.entrants.a.entryId) ||
-        !teams.some((team) => team.teamId === document.entrants.b.entryId) ||
-        (document.competition !== null &&
-          !events.some((event) => event.eventId === document.competition?.competitionId)),
-    ) ||
+    matchIds.size !== matches.length ||
+    matches.filter((match) => !match.archived).length > 256 ||
     events.some(
       (event) =>
         new Set(event.mapPool).size !== event.mapPool.length ||
@@ -174,24 +174,15 @@ function readState(input: unknown): LocalTournamentState {
             (event) =>
               event.eventId === match.competition?.competitionId &&
               event.matchIds.includes(match.matchId) &&
-              event.name === match.competition?.name &&
-              event.logoUrl === match.competition?.logoUrl &&
-              event.themeColor === match.competition?.themeColor,
+              (match.archived ||
+                (event.name === match.competition?.name &&
+                  event.logoUrl === match.competition?.logoUrl &&
+                  event.themeColor === match.competition?.themeColor)),
           )),
     )
   )
     throw new Error('local_store_identity_invalid');
-  return {
-    version: LOCAL_TOURNAMENT_STORE_VERSION,
-    events: events.map(({ bo3Rules, ...event }) =>
-      bo3Rules === undefined ? event : { ...event, bo3Rules },
-    ),
-    teams,
-    matches,
-    trashedMatches,
-    selectedMatchId,
-    selectedAt,
-  };
+  return { version: LOCAL_TOURNAMENT_STORE_VERSION, events, teams, matches, revision, boundBp };
 }
 
 function restoreSchedulePosition(
@@ -218,6 +209,7 @@ function restoreSchedulePosition(
 export class LocalTournamentStore {
   private state: LocalTournamentState = emptyState();
   private readonly queue = new SerialCommitQueue();
+  private legacySelection: string | null = null;
   private hasPersistedState = false;
   private unavailableReason: string | null = null;
 
@@ -258,15 +250,26 @@ export class LocalTournamentStore {
           throw new Error('local_store_too_large');
         const recovered = recoverPersistedLinks(input);
         const state = readState(input);
+        const legacy = localTournamentStateV1Schema.parse(input);
+        this.legacySelection = legacy.selectedMatchId ?? null;
         if (durableJsonByteLength(state, true) > MAX_STORE_BYTES)
           throw new Error('local_store_too_large');
-        if (recovered || oversizedLegacy) {
+        if (recovered || oversizedLegacy || legacy.trashedMatches.length) {
           await preserveOriginal(
             this.filePath,
             bytes,
-            recovered ? 'live-stream-url' : 'compact-json',
+            recovered ? 'live-stream-url' : oversizedLegacy ? 'compact-json' : 'archive',
           );
-          await replaceDurableJson(this.filePath, state, { compact: true });
+          await replaceDurableJson(
+            this.filePath,
+            {
+              ...state,
+              ...(legacy.selectedMatchId
+                ? { selectedMatchId: legacy.selectedMatchId, selectedAt: legacy.selectedAt }
+                : {}),
+            },
+            { compact: true },
+          );
         }
         this.state = state;
         this.hasPersistedState = true;
@@ -291,6 +294,15 @@ export class LocalTournamentStore {
   getSnapshot(): LocalTournamentState {
     this.requireAvailable();
     return this.state;
+  }
+
+  legacySelectedMatchId(): string | null {
+    return this.legacySelection;
+  }
+
+  async saveBoundBp(input: unknown, canCommit: () => boolean): Promise<void> {
+    const document = parseMatchDocumentV1(input);
+    await this.queue.run(() => this.commit({ ...this.state, boundBp: document }, canCommit));
   }
 
   async createMatch(
@@ -410,112 +422,51 @@ export class LocalTournamentStore {
           ...[a, b].filter((team) => !this.state.teams.some((old) => old.teamId === team.teamId)),
         ],
         matches: [...this.state.matches, document],
-        selectedMatchId: document.matchId,
-        selectedAt: new Date().toISOString(),
       };
       await this.commit(next, canCommit);
       return document;
     });
   }
 
-  async selectMatch(matchId: string, canCommit?: () => boolean): Promise<MatchDocumentV1> {
-    return this.queue.run(async () => {
-      this.requireAvailable();
-      const document = this.state.matches.find((match) => match.matchId === matchId);
-      if (document === undefined) throw new Error('local_match_not_found');
-      await this.commit(
-        {
-          ...this.state,
-          selectedMatchId: matchId,
-          selectedAt: new Date().toISOString(),
-        },
-        canCommit,
-      );
-      return document;
-    });
+  readMatch(matchId: string): MatchDocumentV1 {
+    this.requireAvailable();
+    const match = this.state.matches.find((item) => item.matchId === matchId && !item.archived);
+    if (!match) throw new Error('local_match_not_found');
+    return match;
   }
 
-  async trashMatch(matchId: string, canCommit: () => boolean): Promise<void> {
-    return this.queue.run(async () => {
+  async setArchived(matchId: string, archived: boolean, canCommit?: () => boolean): Promise<void> {
+    await this.queue.run(async () => {
       this.requireAvailable();
-      if (!canCommit()) throw new Error('local_match_in_use');
-      const document = this.state.matches.find((match) => match.matchId === matchId);
-      if (!document) {
-        if (this.state.trashedMatches.some((item) => item.document.matchId === matchId)) return;
-        throw new Error('local_match_not_found');
-      }
-      if (this.state.trashedMatches.length >= 256) throw new Error('local_trash_full');
-      const event = this.state.events.find((item) => item.matchIds.includes(matchId));
-      const scheduleMatchIds = [...(event?.matchIds ?? [])];
-      for (const previous of this.state.trashedMatches) {
-        if (event && previous.document.competition?.competitionId === event.eventId)
-          restoreSchedulePosition(
-            scheduleMatchIds,
-            previous.document.matchId,
-            previous.scheduleMatchIds,
-            previous.scheduleIndex,
-          );
-      }
-      const selected = this.state.selectedMatchId === matchId;
-      await this.commit(
-        {
-          ...this.state,
-          matches: this.state.matches.filter((match) => match.matchId !== matchId),
-          events: this.state.events.map((item) => ({
-            ...item,
-            matchIds: item.matchIds.filter((id) => id !== matchId),
-          })),
-          trashedMatches: [
-            ...this.state.trashedMatches,
-            {
-              document,
-              deletedAt: new Date().toISOString(),
-              scheduleIndex: event?.matchIds.indexOf(matchId) ?? null,
-              scheduleMatchIds,
-            },
-          ],
-          selectedMatchId: selected ? null : this.state.selectedMatchId,
-          selectedAt: selected ? null : this.state.selectedAt,
-        },
-        canCommit,
-      );
-    });
-  }
-
-  async restoreMatch(matchId: string): Promise<void> {
-    return this.queue.run(async () => {
-      this.requireAvailable();
-      const item = this.state.trashedMatches.find((entry) => entry.document.matchId === matchId);
-      if (!item) {
-        if (this.state.matches.some((match) => match.matchId === matchId)) return;
-        throw new Error('local_match_not_found');
-      }
-      if (this.state.matches.length >= 256) throw new Error('local_matches_full');
+      if (canCommit && !canCommit()) throw new Error('local_match_in_use');
+      const match = this.state.matches.find((item) => item.matchId === matchId);
+      if (!match) throw new Error('local_match_not_found');
+      const { archived: wasArchived, ...original } = match;
+      if (Boolean(wasArchived) === archived) return;
       const event = this.state.events.find(
-        (entry) => entry.eventId === item.document.competition?.competitionId,
+        (item) => item.eventId === match.competition?.competitionId,
       );
-      const document = parseMatchDocumentV1({
-        ...item.document,
-        competition: event
-          ? {
-              competitionId: event.eventId,
-              name: event.name,
-              logoUrl: event.logoUrl,
-              themeColor: event.themeColor,
-            }
-          : null,
-      });
-      await this.commit({
-        ...this.state,
-        matches: [...this.state.matches, document],
-        trashedMatches: this.state.trashedMatches.filter((entry) => entry !== item),
-        events: this.state.events.map((entry) => {
-          if (entry.eventId !== event?.eventId) return entry;
-          const ids = [...entry.matchIds];
-          restoreSchedulePosition(ids, matchId, item.scheduleMatchIds, item.scheduleIndex);
-          return { ...entry, matchIds: ids };
-        }),
-      });
+      const next = archived
+        ? { ...original, archived: true as const }
+        : parseMatchDocumentV1({
+            ...original,
+            competition:
+              event && original.competition
+                ? {
+                    ...original.competition,
+                    name: event.name,
+                    logoUrl: event.logoUrl,
+                    themeColor: event.themeColor,
+                  }
+                : original.competition,
+          });
+      await this.commit(
+        {
+          ...this.state,
+          matches: this.state.matches.map((item) => (item === match ? next : item)),
+        },
+        canCommit,
+      );
     });
   }
 
@@ -524,7 +475,7 @@ export class LocalTournamentStore {
     return this.queue.run(async () => {
       this.requireAvailable();
       const existing = this.state.matches.find((match) => match.matchId === document.matchId);
-      if (existing === undefined) throw new Error('local_match_not_found');
+      if (existing === undefined || existing.archived) throw new Error('local_match_not_found');
       const event = this.state.events.find(
         (item) => item.eventId === existing.competition?.competitionId,
       );
@@ -599,7 +550,7 @@ export class LocalTournamentStore {
         ...(input.bo3Rules === undefined ? {} : { bo3Rules: input.bo3Rules }),
       };
       const nextMatches = this.state.matches.map((match) =>
-        match.competition?.competitionId === input.eventId
+        !match.archived && match.competition?.competitionId === input.eventId
           ? parseMatchDocumentV1({
               ...match,
               competition: {
@@ -629,8 +580,8 @@ export class LocalTournamentStore {
     });
   }
 
-  /** One-time import of a previously saved standalone BP match. */
-  async importLegacyMatch(
+  /** Insert a standalone match authored in the BP workspace. */
+  async addMatch(
     input: unknown,
     bo3Rules?: LocalBo3BpRules,
     canCommit?: () => boolean,
@@ -641,16 +592,7 @@ export class LocalTournamentStore {
       this.requireAvailable();
       const existing = this.state.matches.find((match) => match.matchId === document.matchId);
       if (existing !== undefined) {
-        if (canCommit) {
-          await this.commit(
-            {
-              ...this.state,
-              selectedMatchId: existing.matchId,
-              selectedAt: new Date().toISOString(),
-            },
-            canCommit,
-          );
-        }
+        if (existing.archived) throw new Error('local_match_not_found');
         return existing;
       }
       const event: LocalEventV1 | null =
@@ -689,8 +631,6 @@ export class LocalTournamentStore {
               all.findIndex((candidate) => candidate.teamId === item.teamId) === index,
           ),
           matches: [...this.state.matches, document],
-          selectedMatchId: document.matchId,
-          selectedAt: new Date().toISOString(),
         },
         canCommit,
       );
@@ -702,17 +642,27 @@ export class LocalTournamentStore {
     return this.queue.run(async () => {
       this.requireAvailable();
       const event = this.state.events.find((item) => item.eventId === eventId);
+      if (!event) throw new Error('local_event_not_found');
+      const active = new Set(
+        this.state.matches.filter((match) => !match.archived).map((match) => match.matchId),
+      );
+      const eligible = new Set(event.matchIds.filter((id) => active.has(id)));
       if (
-        event === undefined ||
-        matchIds.length !== event.matchIds.length ||
-        new Set(matchIds).size !== matchIds.length ||
-        matchIds.some((id) => !event.matchIds.includes(id))
+        matchIds.length !== eligible.size ||
+        new Set(matchIds).size !== eligible.size ||
+        matchIds.some((id) => !eligible.has(id))
       )
         throw new Error('local_schedule_invalid');
+      let index = 0;
       await this.commit({
         ...this.state,
         events: this.state.events.map((item) =>
-          item.eventId === eventId ? { ...item, matchIds } : item,
+          item !== event
+            ? item
+            : {
+                ...event,
+                matchIds: event.matchIds.map((id) => (eligible.has(id) ? matchIds[index++]! : id)),
+              },
         ),
       });
     });
@@ -723,7 +673,9 @@ export class LocalTournamentStore {
     const event = this.state.events.find((item) => item.eventId === eventId);
     if (event === undefined) return null;
     const ordered = event.matchIds
-      .map((id) => this.state.matches.find((match) => match.matchId === id)!)
+      .flatMap((id) =>
+        this.state.matches.filter((match) => match.matchId === id && !match.archived),
+      )
       .filter(Boolean);
     const times = ordered
       .map((match) => match.scheduledAt)
@@ -773,7 +725,8 @@ export class LocalTournamentStore {
 
   private async commit(next: LocalTournamentState, canCommit?: () => boolean): Promise<void> {
     this.requireAvailable();
-    const validated = readState(next);
+    if (canCommit && !canCommit()) throw new Error('local_evidence_changed');
+    const validated = readState({ ...next, revision: this.state.revision + 1 });
     if (durableJsonByteLength(validated, true) > MAX_STORE_BYTES)
       throw new Error('local_store_too_large');
     if (

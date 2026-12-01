@@ -11,56 +11,31 @@ import type { RivalHubConnection } from '../match-context/rivalhub-connection.js
 import { OutputService, type OutputServiceOptions } from './service.js';
 
 export async function closeWebsiteOutput(
-  connection:
-    | Pick<RivalHubConnection, 'prepareSourceShutdown' | 'shutdownSource' | 'closeSourceState'>
-    | undefined,
+  connection: Pick<RivalHubConnection, 'shutdownSource'> | undefined,
   output: Pick<OutputService, 'close'>,
   onRemoteFailure: (error: unknown) => void,
 ): Promise<void> {
-  const failures: unknown[] = [];
-  try {
-    await connection?.prepareSourceShutdown?.();
-  } catch (error) {
-    failures.push(error);
-  }
-  if (!failures.length && connection?.shutdownSource) {
-    const remote = new AbortController();
-    const timeout = new Error('数据源远端收尾超时');
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
+  const remote = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const closing = connection
+    ? Promise.race([
         connection.shutdownSource(remote.signal),
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => {
-            remote.abort(timeout);
-            reject(timeout);
+            const error = new Error('数据源远端收尾超时');
+            remote.abort(error);
+            reject(error);
           }, 9000);
         }),
-      ]);
-    } catch (error) {
-      onRemoteFailure(error);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+      ])
+        .catch(onRemoteFailure)
+        .finally(() => clearTimeout(timer))
+    : undefined;
+  try {
+    await output.close();
+  } finally {
+    await closing;
   }
-
-  // Both local writers must close even if one reports a failure.
-  const local = await Promise.allSettled([
-    Promise.resolve().then(() => connection?.closeSourceState?.()),
-    Promise.resolve().then(() => output.close()),
-  ]);
-  for (const result of local) {
-    if (result.status === 'rejected') failures.push(result.reason);
-  }
-  if (failures.length) throw new AggregateError(failures, 'website_local_shutdown_failed');
-}
-
-export async function startWebsiteOutput(
-  connection: RivalHubConnection | undefined,
-  output: OutputService,
-): Promise<void> {
-  await output.start();
-  connection?.startSourceCleanup?.();
 }
 
 export function createWebsiteOutput({
@@ -115,16 +90,11 @@ export function createWebsiteOutput({
         peers.production.get().mode !== 'live'
       )
         return false;
-      const source = connection?.view();
-      return (
-        source?.activeSourceMatchId === binding.context.matchId &&
-        source.stoppedMatchId !== binding.context.matchId &&
-        !source.activeDeviceName
-      );
+      return true;
     },
     ...(connection !== undefined
       ? {
-          exactSource: () => connection.reliableExactSource(),
+          exactSource: (terminal) => connection.reliableExactSource(terminal),
           sink: {
             send: (event, signal) => {
               if (connection.view().paired) return connection.sendReliableV2(event, signal);
@@ -194,7 +164,7 @@ export function registerWebsiteOutputRuntime(
   const { outputService, businessJournal, sessionJournal } = options;
   app.addHook('onReady', async () => {
     outputService.setCurrent(options.readProjection(), options.readBinding());
-    await startWebsiteOutput(options.connection, outputService);
+    await outputService.start();
     businessJournal?.runtime(
       options.readProjection(),
       options.readBinding(),

@@ -29,7 +29,7 @@ export function LocalMatchControls({
   const [confirmation, setConfirmation] = useState<{ matchId: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const mutate = async (operation: 'trash' | 'restore', matchId: string) => {
+  const mutate = async (operation: 'archive' | 'restore', matchId: string) => {
     if (status !== 'ready') return;
     setBusy(true);
     setMessage('');
@@ -37,14 +37,14 @@ export function LocalMatchControls({
       await command(`/operator/local-match/${operation}`, {
         matchId,
         confirmed: true,
-        ...(operation === 'trash' && matchId === view?.activeLocalMatchId
+        ...(operation === 'archive' && matchId === view?.activeLocalMatchId
           ? { releaseCurrent: true }
           : {}),
       });
       setConfirmation(null);
       await refresh();
       setMessage(
-        operation === 'trash' ? '比赛已移入回收站，可在下方恢复。' : '比赛已恢复，请按需选择比赛。',
+        operation === 'archive' ? '比赛已移入归档，可在下方恢复。' : '比赛已恢复，请按需选择比赛。',
       );
     } finally {
       setBusy(false);
@@ -61,7 +61,7 @@ export function LocalMatchControls({
       {message ? <StatusBanner tone="info">{message}</StatusBanner> : null}
       <Dialog
         open={confirmation !== null}
-        title="删除本地比赛"
+        title="归档本地比赛"
         onClose={() => setConfirmation(null)}
         canClose={() => !busy}
         showCloseButton={false}
@@ -75,10 +75,10 @@ export function LocalMatchControls({
               loading={busy}
               disabled={status !== 'ready' || confirmation?.matchId === view?.inUseMatchId}
               onClick={() => {
-                if (confirmation) void action(() => mutate('trash', confirmation.matchId));
+                if (confirmation) void action(() => mutate('archive', confirmation.matchId));
               }}
             >
-              移入回收站
+              移入归档
             </Button>
           </>
         }
@@ -88,7 +88,7 @@ export function LocalMatchControls({
           <p>同时解除当前本地比赛选择。</p>
         ) : null}
         <p>
-          比赛将移入回收站，并从本地赛程移除。可恢复比赛资料、名单、地图与
+          比赛将移入归档，并从本地赛程移除。可恢复比赛资料、名单、地图与
           BP；共享队伍、HUD、网站比赛及其他比赛保留。
         </p>
       </Dialog>
@@ -203,7 +203,7 @@ export function LocalMatchControls({
       ) : null}
       <details>
         <summary>管理本地比赛</summary>
-        <p>正在使用的比赛需先结束制作。游戏退出确认后，可解除当前选择并回收，包括最后一场比赛。</p>
+        <p>正在使用的比赛需先结束制作。游戏退出确认后，可解除当前选择并归档，包括最后一场比赛。</p>
         {view?.canConfirmLocalExit &&
         view.activeLocalMatchId === view.inUseMatchId &&
         isDesktopHost() ? (
@@ -216,14 +216,14 @@ export function LocalMatchControls({
                 try {
                   await desktopInvoke('finish_managed_cs2');
                   await refresh();
-                  setMessage('游戏收尾已完成，已刷新比赛的删除状态。');
+                  setMessage('游戏收尾已完成，已刷新比赛的归档状态。');
                 } finally {
                   setBusy(false);
                 }
               })
             }
           >
-            关闭游戏并允许删除
+            关闭游戏并允许归档
           </Button>
         ) : null}
         {view?.matches.map((match) => (
@@ -240,13 +240,13 @@ export function LocalMatchControls({
                 })
               }
             >
-              删除本地比赛
+              归档本地比赛
             </Button>
           </div>
         ))}
         {!view?.matches.length ? <p>暂无本地比赛。</p> : null}
-        <h3>回收站</h3>
-        {view?.trashedMatches?.map(({ document }) => (
+        <h3>归档</h3>
+        {view?.archivedMatches?.map((document) => (
           <div key={document.matchId}>
             <span>
               {document.entrants.a.name} vs {document.entrants.b.name} ·{' '}
@@ -260,7 +260,7 @@ export function LocalMatchControls({
             </Button>
           </div>
         ))}
-        {!view?.trashedMatches?.length ? <p>回收站为空。</p> : null}
+        {!view?.archivedMatches?.length ? <p>归档为空。</p> : null}
       </details>
       {mode !== 'create' && view?.matches.length ? (
         <Select

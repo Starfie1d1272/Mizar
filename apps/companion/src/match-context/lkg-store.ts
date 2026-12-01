@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
 
 import {
   BroadcastManifestConversionError,
@@ -177,7 +178,6 @@ function invalidEnvelope(): MatchContextStoreFailure {
 
 export interface MatchManifestLkgSaveOptions {
   readonly canCommit?: () => boolean;
-  readonly localAuthoringMode?: LocalAuthoringMode;
 }
 
 export class MatchManifestLkgStore {
@@ -185,6 +185,7 @@ export class MatchManifestLkgStore {
   private readonly clock: () => string;
   private readonly faultInjector: DurableJsonFaultInjector | undefined;
   private readonly commitQueue = new SerialCommitQueue();
+  private checkedLegacyLocal = false;
 
   constructor(options: MatchManifestLkgStoreOptions) {
     this.filePath = options.filePath;
@@ -192,9 +193,37 @@ export class MatchManifestLkgStore {
     this.faultInjector = options.faultInjector;
   }
 
+  private async preserveLegacyLocal(): Promise<void> {
+    if (this.checkedLegacyLocal) return;
+    const bytes = await readFile(this.filePath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (bytes) {
+      let envelope: MatchManifestCacheEnvelope | undefined;
+      try {
+        envelope = parseEnvelope(JSON.parse(bytes.toString('utf8')));
+      } catch {
+        // An invalid remote cache may be replaced by a validated remote response.
+      }
+      if (envelope?.metadata.origin === 'local') {
+        const digest = createHash('sha256').update(bytes).digest('hex');
+        const backup = `${this.filePath}.legacy-local-${digest}.json`;
+        try {
+          await writeFile(backup, bytes, { flag: 'wx', mode: 0o600, flush: true });
+        } catch (error) {
+          if (
+            (error as NodeJS.ErrnoException).code !== 'EEXIST' ||
+            !(await readFile(backup)).equals(bytes)
+          )
+            throw error;
+        }
+      }
+    }
+    this.checkedLegacyLocal = true;
+  }
+
   async save(
     candidate: unknown,
-    origin: Exclude<ContextOrigin, 'cache'>,
     options: MatchManifestLkgSaveOptions = {},
   ): Promise<MatchContextStoreResult<BroadcastManifest>> {
     const validated = validateBroadcastManifest(candidate);
@@ -205,15 +234,15 @@ export class MatchManifestLkgStore {
         cacheVersion: MATCH_CONTEXT_CACHE_VERSION,
         metadata: {
           matchId: validated.value.match.matchId,
-          origin,
+          origin: 'online',
           storedAt: this.clock(),
-          localAuthoringMode:
-            origin === 'local' ? (options.localAuthoringMode ?? 'bound-overlay') : 'bound-overlay',
+          localAuthoringMode: 'bound-overlay',
         },
         payload: validated.value,
       };
 
       try {
+        await this.preserveLegacyLocal();
         const committed = await replaceDurableJson(this.filePath, envelope, {
           ...(options.canCommit === undefined ? {} : { canCommit: options.canCommit }),
           ...(this.faultInjector === undefined ? {} : { faultInjector: this.faultInjector }),
@@ -244,7 +273,7 @@ export class MatchManifestLkgStore {
     });
   }
 
-  async read(requestedMatchId: string): Promise<MatchContextStoreResult<MatchContextBinding>> {
+  async read(requestedMatchId?: string): Promise<MatchContextStoreResult<MatchContextBinding>> {
     let contents: string;
     try {
       contents = await readFile(this.filePath, 'utf8');
@@ -277,13 +306,13 @@ export class MatchManifestLkgStore {
     }
 
     const envelope = parseEnvelope(parsed);
-    if (envelope === undefined) return invalidEnvelope();
+    if (envelope?.metadata.origin !== 'online') return invalidEnvelope();
 
     const validated = validateBroadcastManifest(envelope.payload);
     if (!validated.ok) return invalidCandidate(validated.diagnostics);
     if (
       validated.value.match.matchId !== envelope.metadata.matchId ||
-      validated.value.match.matchId !== requestedMatchId
+      (requestedMatchId !== undefined && validated.value.match.matchId !== requestedMatchId)
     ) {
       return {
         ok: false,
@@ -324,38 +353,7 @@ export class MatchManifestLkgStore {
     }
   }
 
-  async readLatest(): Promise<MatchContextStoreResult<MatchContextBinding>> {
-    let contents: string;
-    try {
-      contents = await readFile(this.filePath, 'utf8');
-    } catch (error: unknown) {
-      if (
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        error.code === 'ENOENT'
-      ) {
-        return {
-          ok: false,
-          issue: { code: 'lkg_not_found', message: '没有可用的 Manifest LKG。' },
-        };
-      }
-      return {
-        ok: false,
-        issue: { code: 'lkg_read_failed', message: 'Manifest LKG 读取失败。' },
-      };
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(contents) as unknown;
-    } catch {
-      return {
-        ok: false,
-        issue: { code: 'lkg_invalid_json', message: 'Manifest LKG 不是有效 JSON。' },
-      };
-    }
-    const envelope = parseEnvelope(parsed);
-    if (envelope === undefined) return invalidEnvelope();
-    return this.read(envelope.metadata.matchId);
+  readLatest(): Promise<MatchContextStoreResult<MatchContextBinding>> {
+    return this.read();
   }
 }

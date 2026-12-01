@@ -64,16 +64,23 @@ function registerRoutes(
   const { store, controller, originPolicy } = options;
   app.get('/local/v1/tournament', (_request, reply) => {
     const state = store.getSnapshot();
-    const selected = state.matches.find((match) => match.matchId === state.selectedMatchId) ?? null;
+    const matches = state.matches.filter((match) => !match.archived);
+    const selected =
+      matches.find((match) => match.matchId === controller.getActiveBinding()?.context.matchId) ??
+      null;
     const event = state.events.find((item) => item.matchIds.includes(selected?.matchId ?? ''));
     const schedule = event === undefined ? null : store.scheduleWindow(event.eventId);
     const active = controller.getActiveBinding();
     return reply.header('cache-control', 'no-store').send({
       schemaVersion: 'mizar.local-tournament-view.v1',
-      events: state.events,
+      events: state.events.map((event) => ({
+        ...event,
+        matchIds: event.matchIds.filter((id) => matches.some((match) => match.matchId === id)),
+      })),
       teams: state.teams,
-      matches: state.matches,
-      trashedMatches: state.trashedMatches,
+      matches,
+      archivedMatches: state.matches.filter((match) => match.archived),
+      revision: state.revision,
       inUseMatchId:
         active?.origin === 'local' &&
         active.localAuthoringMode === 'standalone' &&
@@ -82,7 +89,7 @@ function registerRoutes(
           : (active?.context.matchId ?? null),
       canReleaseLocalSelection: options.canReleaseLocalSelection(),
       canConfirmLocalExit: options.canConfirmLocalExit(),
-      selectedMatchId: state.selectedMatchId,
+      selectedMatchId: selected?.matchId ?? null,
       activeLocalMatchId:
         active?.origin === 'local' && active.localAuthoringMode === 'standalone'
           ? active.context.matchId
@@ -282,7 +289,7 @@ function registerRoutes(
     }
   });
 
-  for (const operation of ['trash', 'restore'] as const) {
+  for (const operation of ['archive', 'restore'] as const) {
     app.post(`/operator/local-match/${operation}`, { bodyLimit: 2048 }, async (request, reply) => {
       if (!canMutate(originPolicy, request.headers.origin))
         return reply.code(403).send({ error: 'operator_origin_forbidden' });
@@ -292,8 +299,8 @@ function registerRoutes(
       const matchId = body.matchId;
       const canCommit = () => controller.getActiveBinding()?.context.matchId !== matchId;
       try {
-        if (operation === 'restore') await store.restoreMatch(matchId);
-        else if (canCommit()) await store.trashMatch(matchId, canCommit);
+        if (operation === 'restore') await store.setArchived(matchId, false);
+        else if (canCommit()) await store.setArchived(matchId, true, canCommit);
         else {
           const binding = controller.getActiveBinding();
           if (
@@ -306,8 +313,8 @@ function registerRoutes(
           const revision = controller.getActiveRevision();
           const safe = () =>
             controller.getActiveRevision() === revision && options.canReleaseLocalSelection();
-          await store.trashMatch(matchId, safe);
-          if (controller.getActiveRevision() === revision) controller.clearActive();
+          await store.setArchived(matchId, true, safe);
+          if (controller.getActiveRevision() === revision) await controller.clearActive();
         }
         return { ok: true };
       } catch (error) {
@@ -327,14 +334,6 @@ function registerRoutes(
             message: '当前比赛引用已变化，资料未删除。请刷新后重试。',
           },
           local_match_not_found: { status: 404, message: '本地比赛不存在，请刷新比赛列表。' },
-          local_trash_full: {
-            status: 409,
-            message: '回收站已满（256 场），比赛未删除。请先恢复回收站中的比赛，再清理其他比赛。',
-          },
-          local_matches_full: {
-            status: 409,
-            message: '本地比赛列表已满（256 场），比赛未恢复。请先将不使用的比赛移入回收站。',
-          },
           local_store_too_large: {
             status: 409,
             message: '本地比赛资料已达到存储大小上限，操作未完成。请备份资料并查看诊断后处理。',
@@ -389,24 +388,18 @@ function registerRoutes(
         return reply.code(403).send({ error: 'operator_origin_forbidden' });
       const target = store
         .getSnapshot()
-        .matches.find((match) => match.matchId === request.params.matchId);
+        .matches.find((match) => match.matchId === request.params.matchId && !match.archived);
       if (!target) return reply.code(404).send({ error: 'local_match_not_found' });
       const body = object(request.body);
       const proposed = object(body?.document);
       if (!body || !proposed || proposed.matchId !== target.matchId)
         return reply.code(400).send({ error: 'local_match_invalid' });
-      let expected: string;
-      try {
-        expected = JSON.stringify(parseMatchDocumentV1(body.expectedDocument));
-      } catch {
+      const expected = body.expectedRevision;
+      if (typeof expected !== 'number' || !Number.isSafeInteger(expected) || expected < 0)
         return reply.code(400).send({ error: 'local_match_invalid' });
-      }
       const canCommit = () =>
         controller.getActiveBinding()?.context.matchId !== target.matchId &&
-        JSON.stringify(
-          store.getSnapshot().matches.find((match) => match.matchId === target.matchId),
-        ) === expected;
-      if (!canCommit()) return reply.code(409).send({ error: 'local_match_conflict' });
+        store.getSnapshot().revision === expected;
       try {
         // Only editable authoring fields; scores, BP, maps and event identity remain authoritative.
         const document = parseMatchDocumentV1({

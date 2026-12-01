@@ -320,9 +320,7 @@ export async function productionAction(
       if (
         !production ||
         production.obsExitState === 'pending' ||
-        production.obsExitState === 'unconfirmed' ||
-        production.releaseHandoffState === 'pending' ||
-        production.releaseHandoffState === 'unconfirmed'
+        production.obsExitState === 'unconfirmed'
       ) {
         task.finish('unconfirmed', { reason: 'local_cleanup_evidence_pending' });
         return task.result;

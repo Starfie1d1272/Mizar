@@ -216,7 +216,7 @@ export const localTournamentStateV1Schema = z.strictObject({
         themeColor: optionalLabel,
         mapPool: z.array(label.min(1)).max(16),
         bo3Rules: localBo3BpRulesSchema.optional(),
-        matchIds: z.array(id).max(256),
+        matchIds: z.array(id).max(512),
       }),
     )
     .max(32),
@@ -230,7 +230,9 @@ export const localTournamentStateV1Schema = z.strictObject({
       }),
     )
     .max(128),
-  matches: z.array(matchDocumentV1Schema).max(256),
+  matches: z.array(matchDocumentV1Schema.extend({ archived: z.literal(true).optional() })).max(512),
+  revision: z.number().int().nonnegative().default(0),
+  boundBp: matchDocumentV1Schema.nullable().default(null),
   trashedMatches: z
     .array(
       z.strictObject({
@@ -242,8 +244,8 @@ export const localTournamentStateV1Schema = z.strictObject({
     )
     .max(256)
     .default([]),
-  selectedMatchId: id.nullable(),
-  selectedAt: instant,
+  selectedMatchId: id.nullable().optional(),
+  selectedAt: instant.optional(),
 });
 
 export { matchResultIssue } from './match-result.js';

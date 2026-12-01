@@ -34,11 +34,7 @@
       "retryable": false,
       "status": 409
     },
-    "handoffUnconfirmed": {
-      "error": "source_handoff_unconfirmed",
-      "retryable": false,
-      "status": 503
-    },
+
     "exitQualificationInvalid": {
       "error": "exit_qualification_invalid",
       "retryable": false,

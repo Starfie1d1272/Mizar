@@ -547,7 +547,7 @@ it('does not replace a deleted original scene by a same-name scene or discard th
   expect(f.writes).not.toContain('SetCurrentProgramScene');
 });
 
-it('production finish restores the original program and retries the website handoff automatically', async () => {
+it('production finish restores the original program after one failed website release', async () => {
   const f = await rig();
   const managed = await f.bind();
   await managed.prepareManagedCollection!(true, managed);
@@ -555,6 +555,9 @@ it('production finish restores the original program and retries the website hand
   cleanups.push(() => adapter.close());
   let obsCurrent = true;
   const clearStats = vi.fn();
+  const release = vi.fn(async () => {
+    throw new Error('release_unavailable');
+  });
   const production = createProduction({
     scenes: {
       get: () => ({ active: 'waiting', revision: 'scene' }),
@@ -570,10 +573,7 @@ it('production finish restores the original program and retries the website hand
     binding: () => undefined,
     waitForBroadcast: async () => {},
     source: {
-      handoffForExit: async () => {
-        throw new Error('rivalhub_source_capture_unconfirmed');
-      },
-      retryExitHandoffs: async () => {},
+      release,
       clearStats,
     } as unknown as ProductionDependencies['source'],
     obsExit: { previousUnconfirmed: false, record: async () => {}, wait: async () => {} },
@@ -581,7 +581,6 @@ it('production finish restores the original program and retries the website hand
     error: () => {},
   });
   cleanups.push(async () => {
-    production.stopHandoffRecovery();
     vi.useRealTimers();
   });
   const entered = await production.change({
@@ -603,7 +602,7 @@ it('production finish restores the original program and retries the website hand
   expect(finished.ok).toBe(true);
   expect(repeated).toEqual(finished);
   expect(production.get().mode).toBe('preparation');
-  expect(production.get().releaseHandoffState).toBe('unconfirmed');
+  expect(release).toHaveBeenCalledTimes(1);
   expect(await production.change(finish)).toEqual({ ok: true, value: production.get() });
   expect(clearStats).toHaveBeenCalledTimes(1);
   expect(await production.waitForObsExit()).toBe('confirmed');
@@ -612,7 +611,7 @@ it('production finish restores the original program and retries the website hand
   obsCurrent = false;
   expect(production.get().obsExitState).toBe('confirmed');
   await vi.advanceTimersByTimeAsync(10_000);
-  expect(production.get().releaseHandoffState).toBe('recorded');
+  expect(release).toHaveBeenCalledTimes(1);
   vi.useRealTimers();
   expect(
     await production.change({
