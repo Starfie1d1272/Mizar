@@ -95,15 +95,6 @@ export class ObsAdapter {
   private programContext = new AbortController();
   private automaticContext = new AbortController();
   private observationContext = new AbortController();
-  private entryPermit:
-    | {
-        id: string;
-        outputEpoch: number;
-        configurationEpoch: number;
-        epoch: number;
-        valid: () => boolean;
-      }
-    | undefined;
   onProgramChanged(callback: (kind: 'disconnected' | 'changed') => void): void {
     this.programChanged = callback;
   }
@@ -173,7 +164,6 @@ export class ObsAdapter {
           this.expectedScene = undefined;
           this.expectedCollection = undefined;
           this.resetProgramContext();
-          this.entryPermit = undefined;
           this.programChanged('disconnected');
           return;
         }
@@ -192,7 +182,6 @@ export class ObsAdapter {
           return;
         }
         this.resetProgramContext();
-        this.entryPermit = undefined;
         this.programChanged('changed');
       },
       (event) => {
@@ -402,7 +391,6 @@ export class ObsAdapter {
 
   pauseAutomatic(): void {
     this.recoveryPaused = true;
-    this.entryPermit = undefined;
     this.automaticContext.abort();
     this.automaticContext = new AbortController();
     this.micSyncPending = undefined;
@@ -1209,22 +1197,19 @@ export class ObsAdapter {
   ensure(
     activeScene: () => ProgramSceneId = () => 'waiting',
     valid: () => boolean = () => false,
-    entry?: { id: string; valid: () => boolean },
     prepareMusic?: (valid: () => boolean, guard: (obs: ObsRpc) => ObsRpc) => Promise<void>,
-    options?: { mode?: 'prepare' | 'repair' },
   ): Promise<readonly ObsFinding[]> {
     const program = this.programContext.signal;
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && valid() && !program.aborted;
     return this.configurationMutation(async () => {
       this.preparationController = controller;
-      if (entry) this.entryPermit = undefined;
       if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
       await this.withObs(requireSupportedObs);
       if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
       await this.outputs.read();
       if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
-      const liveRepair = !entry && options?.mode === 'repair' && this.outputs.hasRunningOutput();
+      const liveRepair = this.outputs.hasRunningOutput();
       const outputEpoch = this.outputs.outputEpoch;
       const checkOutput = () => {
         if (liveRepair) return;
@@ -1239,10 +1224,9 @@ export class ObsAdapter {
         checkOutput();
         await assertNoVideoOutput(obs);
         checkOutput();
-        if (!current() || (entry && !entry.valid()))
-          throw new Error('OBS 准备请求已失效，请重试。');
+        if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
       };
-      if (entry) await this.withObs(confirmOutput);
+      if (!liveRepair) await this.withObs(confirmOutput);
       const preparationObs = (connection: ObsRpc): ObsRpc => {
         const assertPreparation = () => {
           if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
@@ -1252,14 +1236,11 @@ export class ObsAdapter {
             throw new ObsPreparationWriteBlocked(error);
           }
         };
-        // Managed resources put this lock at transport dispatch, after identity
-        // reads. A stalled read cannot occupy the scene-control queue.
         if (connection.withMutationGuard)
           return guardedObs(
             connection.withMutationGuard(assertPreparation, (send) => this.serial(send)),
             current,
           );
-        // Keep dispatch serialized for callers without a mutation guard.
         return {
           ...connection,
           withMutationGuard: (guard) =>
@@ -1295,17 +1276,11 @@ export class ObsAdapter {
         async (connection, endpoint) => {
           const obs = preparationObs(connection);
           await requireSupportedObs(obs);
-          // Select and prove the visual collection first. Unrelated old collections
-          // keep their recovery evidence but do not own this graph.
-          const prepResult = await obs.prepareManagedCollection?.(true, writePolicy(obs));
-          if (prepResult && typeof prepResult === 'object' && prepResult.registerOnly) {
-            return { registerOnly: true as const };
-          }
+          await obs.prepareManagedCollection?.(true, writePolicy(obs));
           if (!liveRepair) {
             await this.captureWarmup?.recoverCurrentCollection(
               obs,
-              () =>
-                current() && (!entry || entry.valid()) && this.outputs.outputEpoch === outputEpoch,
+              () => current() && this.outputs.outputEpoch === outputEpoch,
             );
           }
           let audioWarning: ObsFinding | undefined;
@@ -1360,14 +1335,12 @@ export class ObsAdapter {
             )
           )
             return {
-              registerOnly: false as const,
               findings: visual,
               ready: false,
               visualProtection,
             };
           if (audioWarning) visual.push(audioWarning);
           return {
-            registerOnly: false as const,
             findings: visual,
             ready: true,
             visualProtection,
@@ -1376,16 +1349,8 @@ export class ObsAdapter {
         },
         { timeoutMs: 30_000 },
       );
-      const prepared = visualPreparation.registerOnly
-        ? {
-            ready: true,
-            audioReady: false,
-            findings: [] as ObsFinding[],
-            audioWarning: undefined as ObsFinding | undefined,
-            visualProtection: {},
-          }
-        : { ...visualPreparation, audioReady: false };
-      if (!liveRepair && !visualPreparation.registerOnly) {
+      const prepared = { ...visualPreparation, audioReady: false };
+      if (!liveRepair) {
         if (prepared.ready && !visualPreparation.audioWarning) {
           try {
             await this.withObs(
@@ -1415,7 +1380,7 @@ export class ObsAdapter {
         });
         this.findings = prepared.findings;
       }
-      if (prepared.ready && !liveRepair && (!visualPreparation.registerOnly || entry)) {
+      if (prepared.ready && !liveRepair) {
         await this.withObs((obs) =>
           alignPreparationScene(
             writePolicy(preparationObs(obs)),
@@ -1425,9 +1390,6 @@ export class ObsAdapter {
           ),
         );
       }
-      // Observe audio on its own deadline before the final visual snapshot.
-      // A late/failed audio read is a warning, never a visual entry veto. Shared
-      // identity, enabled state and layout still belong to the final check below.
       let audioFindings: ObsFinding[];
       try {
         audioFindings = await this.withObs((obs, endpoint) => this.audioFindings(obs, endpoint));
@@ -1436,10 +1398,6 @@ export class ObsAdapter {
         checkOutput();
         audioFindings = this.audioCheckFailure(error);
       }
-      // Owned writes may advance configuration freshness. Recheck their final result
-      // rather than attaching a new generation to the earlier visual snapshot.
-      const configurationEpoch = this.outputs.configurationEpoch;
-      this.entryPermit = undefined;
       const findings = await this.withObs(
         (obs, endpoint) => this.configurationFindings(obs, endpoint, false),
         { timeoutMs: 12_000, observe: 'preparation' },
@@ -1448,54 +1406,9 @@ export class ObsAdapter {
       this.findings = findings;
       this.configurationChanged();
       if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
-      if (entry) {
-        await this.withObs(confirmOutput);
-        if (
-          prepared.ready &&
-          this.outputs.canObservePreparation() &&
-          configurationEpoch === this.outputs.configurationEpoch &&
-          obsFindingReadiness(findings).blockingFindings.length === 0
-        )
-          this.entryPermit = {
-            id: entry.id,
-            outputEpoch,
-            configurationEpoch,
-            epoch: this.connection.epoch,
-            valid: entry.valid,
-          };
-      }
       return this.findings;
     }, false).finally(() => {
       if (this.preparationController === controller) this.preparationController = undefined;
-    });
-  }
-  verifyEntryPermit(id: string): Promise<void> {
-    return this.serial(async () => {
-      const permit = this.entryPermit;
-      const check = () => {
-        const reason = this.outputs.captureWarmupBlockReason();
-        if (
-          !permit ||
-          permit.id !== id ||
-          this.entryPermit !== permit ||
-          !permit.valid() ||
-          !this.outputs.canObservePreparation() ||
-          permit.configurationEpoch !== this.outputs.configurationEpoch ||
-          permit.epoch !== this.connection.epoch ||
-          permit.outputEpoch !== this.outputs.outputEpoch ||
-          reason
-        )
-          throw new ObsVideoError(
-            'preparation_output_changed',
-            reason ?? '启动准备已失效，请重新启动工作台。',
-          );
-      };
-      check();
-      await this.withObs(async (obs) => {
-        await assertNoVideoOutput(obs);
-        check();
-      });
-      check();
     });
   }
 
@@ -1595,19 +1508,14 @@ export class ObsAdapter {
     return this.serial(async () => {
       if (!valid() || this.recoveryClosed) throw new Error('OBS 切场请求已失效。');
       await this.outputs.read();
-      try {
-        await this.withObs((obs) =>
-          this.bpOwner.set(
-            obs,
-            this.browserBaseUrl,
-            visible ? 'compactBp' : 'normal',
-            () => valid() && !this.recoveryClosed,
-          ),
-        );
-      } catch (error) {
-        this.entryPermit = undefined;
-        throw error;
-      }
+      await this.withObs((obs) =>
+        this.bpOwner.set(
+          obs,
+          this.browserBaseUrl,
+          visible ? 'compactBp' : 'normal',
+          () => valid() && !this.recoveryClosed,
+        ),
+      );
     });
   }
   switchScene(id: ProgramSceneId, options?: ObsSceneSwitchOptions): Promise<void> {

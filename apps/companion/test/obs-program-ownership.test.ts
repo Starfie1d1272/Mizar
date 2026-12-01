@@ -5,7 +5,7 @@ import websocket from '@fastify/websocket';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ManagedObsResources, ObsOwnershipError } from '../src/obs/managed-resources.js';
+import { ManagedObsResources } from '../src/obs/managed-resources.js';
 import { ObsConfigStore } from '../src/obs/config.js';
 import { ObsAdapter } from '../src/obs/adapter.js';
 import { ObsVideoTransaction } from '../src/obs/video-transaction.js';
@@ -327,7 +327,13 @@ it('keeps the original program across preparation retries and restores it after 
   expect(f.state.collection).toBe(OBS_COLLECTION);
   const retry = await f.bind();
   await retry.prepareManagedCollection!(true, retry);
-  expect(JSON.parse(await readFile(f.path + '.collection.json', 'utf8'))[0].returnTo).toEqual({
+  expect(
+    (
+      Object.values(JSON.parse(await readFile(f.path + '.collection.json', 'utf8')))[0] as {
+        returnTo: unknown;
+      }
+    ).returnTo,
+  ).toEqual({
     collection: '个人',
     sceneUuid: 'personal-program',
   });
@@ -360,10 +366,12 @@ it.each(['CreateSceneCollection', 'SetCurrentSceneCollection'])(
     const managed = await f.bind(async (type, data) => {
       if (disconnected) throw new Error('OBS connection lost');
       if (type !== request) return f.rpc.call(type, data);
-      const [entry] = JSON.parse(await readFile(path, 'utf8'));
-      expect(entry.returnTo).toEqual({ collection: '个人', sceneUuid: 'personal-program' });
-      expect(f.state.marker).toBe(entry.instance);
-      if (creating) expect(entry.roles).toEqual({});
+      const [entry] = Object.values(JSON.parse(await readFile(path, 'utf8'))) as {
+        returnTo?: unknown;
+        roles?: Record<string, unknown>;
+      }[];
+      expect(entry!.returnTo).toEqual({ collection: '个人', sceneUuid: 'personal-program' });
+      if (creating) expect(entry!.roles).toEqual({});
       await f.rpc.call(type, data);
       disconnected = true;
       throw new Error('OBS connection lost');
@@ -404,32 +412,25 @@ it.each([false, true])(
   },
 );
 
-it('reuses the ownership proof across writes and drops it when the collection changes', async () => {
+it('blocks scoped writes when OBS leaves the managed collection and supports idempotent restore', async () => {
   const f = await rig();
   const initial = await f.bind();
   await initial.prepareManagedCollection!(true, initial);
   const managed = await f.bind();
-  f.state.calls.length = 0;
 
   const setScene = () => managed.call('SetCurrentProgramScene', { sceneUuid: 'managed-bootstrap' });
   await setScene();
-  await setScene();
-  for (const request of [
-    'GetSceneCollectionList',
-    'GetPersistentData',
-    'GetInputList',
-    'GetSceneList',
-  ])
-    expect(f.state.calls.filter((call) => call === request)).toHaveLength(1);
 
-  f.notify('CurrentSceneCollectionChanging', { sceneCollectionName: OBS_COLLECTION });
-  f.scenes.set(OBS_COLLECTION, ['foreign-scene']);
-  f.state.scene = 'foreign-scene';
-  f.notify('CurrentSceneCollectionChanged', { sceneCollectionName: OBS_COLLECTION });
+  f.state.collection = '个人';
+  f.state.scene = 'personal-program';
   f.writes.length = 0;
   await expect(setScene()).rejects.toThrow('无法确认');
   expect(f.writes).toEqual([]);
-  await expect(managed.prepareManagedCollection!(true, managed)).rejects.toThrow(ObsOwnershipError);
+
+  // Restore clears returnTo; repeating restore is a no-op.
+  await managed.restoreManagedCollection!();
+  await managed.restoreManagedCollection!();
+  expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
 });
 
 it('does not read back or persist source settings after writes', async () => {
@@ -638,11 +639,13 @@ async function seedManagedScenes(
   );
   f.state.scene = desired[0]!.sceneName;
   const { writeFile } = await import('node:fs/promises');
-  const raw = JSON.parse(await readFile(f.path + '.collection.json', 'utf8')) as {
-    roles: Record<string, { uuid: string; kind: string }>;
-  }[];
-  Object.assign(raw[0]!.roles, extraRoles);
-  for (const s of desired) raw[0]!.roles[s.sceneName] = { uuid: s.sceneName, kind: 'scene' };
+  const raw = JSON.parse(await readFile(f.path + '.collection.json', 'utf8')) as Record<
+    string,
+    { roles: Record<string, { uuid: string; kind: string }> }
+  >;
+  const entry = Object.values(raw)[0]!;
+  Object.assign(entry.roles, extraRoles);
+  for (const s of desired) entry.roles[s.sceneName] = { uuid: s.sceneName, kind: 'scene' };
   await writeFile(f.path + '.collection.json', JSON.stringify(raw));
   return desired;
 }
@@ -828,102 +831,40 @@ it('returns structured preview reasons, deduplicates preview diagnostics, and wa
   expect(diagnostics.filter((s) => s === 'obs_confidence_preview')).toHaveLength(1);
 });
 
-it.each([
-  { label: 'empty local registry', marker: undefined },
-  { label: 'mismatched instance marker', marker: '00000000-0000-4000-8000-000000000099' },
-])(
-  'refuses automatic takeover of unverified existing dedicated collection when $label',
-  async ({ marker }) => {
-    const f = await rig();
-    f.scenes.set(OBS_COLLECTION, ['个人自建场景']);
-    f.state.collection = OBS_COLLECTION;
-    f.state.scene = '个人自建场景';
-    f.state.marker = marker;
-
-    const managed = await f.bind();
-    await expect(managed.prepareManagedCollection!(true, managed)).rejects.toThrow(
-      ObsOwnershipError,
-    );
-    expect(f.scenes.get(OBS_COLLECTION)).toEqual(['个人自建场景']);
-    expect(f.writes).toEqual([]);
-  },
-);
-
-it('automatically recovers registration when Mizar scenes are intact and preserves extra scenes on subsequent prune', async () => {
+it('adopts existing dedicated collection, preserves extra scenes and duplicate custom sources on prune', async () => {
   const f = await rig();
   const desired = obsDesiredScenes('http://127.0.0.1:17777');
-  f.scenes.set(OBS_COLLECTION, [...desired.map((s) => s.sceneName), '个人保留场景']);
+  const gameplay = desired.find((s) => s.id === 'gameplay')!;
+  f.scenes.set(OBS_COLLECTION, [desired[0]!.sceneName, gameplay.sceneName, '个人保留场景']);
   f.state.collection = OBS_COLLECTION;
   f.state.scene = desired[0]!.sceneName;
   f.state.inputs = [
     { inputUuid: 'cap-uuid', inputName: '游戏画面', inputKind: 'game_capture' },
+    { inputUuid: 'custom-uuid', inputName: '个人水印', inputKind: 'image_source' },
     ...desired.map((s, i) => ({
-      inputUuid: `b-${i}`,
+      inputUuid: 'b-' + i,
       inputName: s.browserInput,
       inputKind: 'browser_source',
     })),
   ];
-
-  const managed = await f.bind();
-  const regResult = await managed.prepareManagedCollection!(true, managed);
-  expect(regResult).toEqual({ registerOnly: true });
-  expect(f.scenes.get(OBS_COLLECTION)).toContain('个人保留场景');
-
+  f.state.sceneItems.set(gameplay.sceneName, [
+    { sceneItemId: 10, sourceUuid: 'custom-uuid', sourceName: '个人水印', sceneItemEnabled: true },
+    { sceneItemId: 11, sourceUuid: 'custom-uuid', sourceName: '个人水印', sceneItemEnabled: true },
+    { sceneItemId: 12, sourceUuid: 'cap-uuid', sourceName: '游戏画面', sceneItemEnabled: true },
+    { sceneItemId: 13, sourceUuid: 'cap-uuid', sourceName: '游戏画面', sceneItemEnabled: true },
+  ]);
+  const removedIds: number[] = [];
+  const managed = await f.bind(async (type, data) => {
+    if (type === 'RemoveSceneItem') removedIds.push(Number(data?.sceneItemId));
+    return f.rpc.call(type, data);
+  });
   await managed.prepareManagedCollection!(true, managed);
-  await managed.reconcileManagedAudioResources!(managed);
+  await managed.pruneManagedResources!(managed);
+
   expect(f.scenes.get(OBS_COLLECTION)).toContain('个人保留场景');
-});
-
-it('does not inherit old instance identity or returnTo when a new OBS instance connects on the same port', async () => {
-  const f = await rig();
-  const instanceA = await f.bind();
-  await instanceA.prepareManagedCollection!(true, instanceA);
-  const markerA = f.state.marker;
-  expect(await f.store.managedResources.hasPendingReturn()).toBe(true);
-
-  // New OBS instance B on the same endpoint with no marker
-  f.state.marker = undefined;
-  f.state.collection = '其他个人';
-  f.scenes.set('其他个人', ['other-scene']);
-  f.state.scene = 'other-scene';
-  f.scenes.delete(OBS_COLLECTION);
-
-  const instanceB = await f.bind();
-  await instanceB.prepareManagedCollection!(true, instanceB);
-  expect(f.state.marker).toBeTruthy();
-  expect(f.state.marker).not.toBe(markerA);
-
-  // Instance C (unknown marker) cannot restore either A or B
-  const markerB = f.state.marker;
-  f.state.marker = '00000000-0000-4000-8000-0000000000c3';
-  await expect((await f.bind()).restoreManagedCollection!()).rejects.toThrow(
-    '实例与恢复记录不匹配',
-  );
-
-  // Instance B restores only B's own returnTo ('其他个人'), leaving A's returnTo intact
-  f.state.marker = markerB;
-  await (
-    await f.bind()
-  ).restoreManagedCollection!();
-  expect(f.state.collection).toBe('其他个人');
-  expect(await f.store.managedResources.hasPendingReturn()).toBe(true);
-});
-
-it('verifies instance marker before switching collection during restoreManagedCollection', async () => {
-  const f = await rig();
-  const managed = await f.bind();
-  await managed.prepareManagedCollection!(true, managed);
-  expect(await f.store.managedResources.hasPendingReturn()).toBe(true);
-
-  f.state.marker = '00000000-0000-4000-8000-000000000099';
-  f.writes.length = 0;
-
-  await expect((await f.bind()).restoreManagedCollection!()).rejects.toThrow(
-    '实例与恢复记录不匹配',
-  );
-  expect(f.state.collection).toBe(OBS_COLLECTION);
-  expect(f.writes).toEqual([]);
-  expect(await f.store.managedResources.hasPendingReturn()).toBe(true);
+  expect(removedIds).not.toContain(10);
+  expect(removedIds).not.toContain(11);
+  expect(removedIds).toEqual([13]);
 });
 
 it('refuses switching collection while streaming or recording is active, but allows live repair inside verified collection', async () => {
@@ -1012,7 +953,9 @@ it('does not touch shared game_capture or switch away from healthy program when 
           propertyItems: [{ itemEnabled: true, itemValue: 'Counter-Strike 2:SDL_app:cs2.exe' }],
         };
       if (type === 'GetSceneItemTransform') {
-        const isCapture = data?.sceneItemId === 1;
+        const items = sceneItems.get(String(data?.sceneName)) ?? [];
+        const matchedItem = items.find((i) => i.sceneItemId === data?.sceneItemId);
+        const isCapture = matchedItem?.sourceName === '游戏画面';
         return {
           sceneItemTransform: isCapture
             ? {
@@ -1188,7 +1131,9 @@ it('returns to original program immediately after repairing it, even if a later 
           propertyItems: [{ itemEnabled: true, itemValue: 'Counter-Strike 2:SDL_app:cs2.exe' }],
         };
       if (type === 'GetSceneItemTransform') {
-        const isCapture = data?.sceneItemId === 1;
+        const items = sceneItems.get(String(data?.sceneName)) ?? [];
+        const matchedItem = items.find((i) => i.sceneItemId === data?.sceneItemId);
+        const isCapture = matchedItem?.sourceName === '游戏画面';
         return {
           sceneItemTransform: isCapture
             ? {
@@ -1233,8 +1178,121 @@ it('returns to original program immediately after repairing it, even if a later 
     ),
   ).rejects.toThrow('backup scene rpc failed');
 
+  const programSwitches = calls
+    .filter((c) => c.type === 'SetCurrentProgramScene')
+    .map((c) => c.data?.sceneUuid ?? c.data?.sceneName);
+  expect(programSwitches).toEqual(['赛前等待', '比赛中']);
   expect(currentProgram).toBe('比赛中');
   expect(calls.some((c) => c.type === 'SetSceneItemEnabled' && c.data?.sceneItemId === 2)).toBe(
     false,
   );
+  expect(calls.some((c) => c.type === 'SetSceneItemIndex' && c.data?.sceneItemId === 2)).toBe(
+    false,
+  );
+});
+
+it('prunes duplicate managed sources in current program before returning from borrowed waiting scene', async () => {
+  const desired = obsDesiredScenes('http://127.0.0.1:17777');
+  let currentProgram = '比赛中';
+  const order: string[] = [];
+  const inputs: Record<string, unknown>[] = [
+    { inputUuid: 'cap-u', inputName: '游戏画面', inputKind: 'game_capture' },
+    ...desired.map((s, i) => ({
+      inputUuid: 'b-' + i,
+      inputName: s.browserInput,
+      inputKind: 'browser_source',
+    })),
+  ];
+  const sceneItems = new Map<string, Record<string, unknown>[]>(
+    desired.map((s) => [
+      s.sceneName,
+      s.sources.map((src, idx) => ({
+        sourceName: src,
+        sourceUuid: inputs.find((i) => i.inputName === src)?.inputUuid ?? src,
+        sceneItemId: idx + 1,
+        sceneItemEnabled: true,
+        sceneItemIndex: idx,
+      })),
+    ]),
+  );
+  const obs: ObsRpc = {
+    managedResourceConflicts: async () => [],
+    managedResourcesDrift: async () => true,
+    pruneManagedResources: async (_writer, _protection, sceneName) => {
+      order.push('prune:' + (sceneName ?? 'all') + '@program:' + currentProgram);
+    },
+    call: async (type, data) => {
+      if (type === 'GetSceneCollectionList') return { currentSceneCollectionName: OBS_COLLECTION };
+      if (type === 'GetCurrentProgramScene')
+        return { currentProgramSceneName: currentProgram, currentProgramSceneUuid: currentProgram };
+      if (type === 'SetCurrentProgramScene') {
+        currentProgram = String(data?.sceneUuid ?? data?.sceneName);
+        order.push('switch:' + currentProgram);
+        return {};
+      }
+      if (type === 'GetSceneList')
+        return { scenes: desired.map((s) => ({ sceneUuid: s.sceneName, sceneName: s.sceneName })) };
+      if (type === 'GetInputList') return { inputs };
+      if (type === 'GetSceneItemList')
+        return { sceneItems: sceneItems.get(String(data?.sceneName)) ?? [] };
+      if (type === 'GetInputSettings') {
+        if (data?.inputName === '游戏画面')
+          return {
+            inputSettings: {
+              capture_mode: 'window',
+              window: 'Counter-Strike 2:SDL_app:cs2.exe',
+              priority: 2,
+            },
+          };
+        const matched = desired.find((s) => s.browserInput === data?.inputName);
+        return { inputSettings: { url: matched?.browserUrl, width: 1920, height: 1080 } };
+      }
+      if (type === 'GetInputPropertiesListPropertyItems')
+        return {
+          propertyItems: [{ itemEnabled: true, itemValue: 'Counter-Strike 2:SDL_app:cs2.exe' }],
+        };
+      if (type === 'GetSceneItemTransform') {
+        const items = sceneItems.get(String(data?.sceneName)) ?? [];
+        const matchedItem = items.find((i) => i.sceneItemId === data?.sceneItemId);
+        const isCapture = matchedItem?.sourceName === '游戏画面';
+        return {
+          sceneItemTransform: isCapture
+            ? {
+                positionX: 0,
+                positionY: 0,
+                rotation: 0,
+                boundsType: 'OBS_BOUNDS_STRETCH',
+                boundsWidth: 1920,
+                boundsHeight: 1080,
+                cropLeft: 0,
+                cropRight: 0,
+                cropTop: 0,
+                cropBottom: 0,
+              }
+            : {
+                positionX: 0,
+                positionY: 0,
+                rotation: 0,
+                scaleX: 1,
+                scaleY: 1,
+                boundsType: 'OBS_BOUNDS_NONE',
+                cropLeft: 0,
+                cropRight: 0,
+                cropTop: 0,
+                cropBottom: 0,
+              },
+        };
+      }
+      return {};
+    },
+  };
+
+  await repairObsConfiguration(obs, 'http://127.0.0.1:17777', {}, { switchToWaiting: true });
+
+  expect(order).toEqual([
+    'switch:赛前等待',
+    'prune:比赛中@program:赛前等待',
+    'switch:比赛中',
+    'prune:all@program:比赛中',
+  ]);
 });

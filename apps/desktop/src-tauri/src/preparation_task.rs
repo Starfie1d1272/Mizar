@@ -555,18 +555,11 @@ async fn prepare_obs(
                 )
         });
         if observing {
-            let checked = http(&app, "POST", "/operator/obs/check", json!({})).await?;
-            let has_blocking = checked["blockingFindings"]
-                .as_array()
-                .is_some_and(|items| !items.is_empty());
-            if !has_blocking {
-                return check(&app, &id);
-            }
             let repaired = controlled_post(
                 &app,
                 &id,
-                "/operator/obs/repair",
-                json!({"expectedRevision": revision}),
+                "/operator/obs/ensure",
+                json!({"expectedRevision": revision, "preparationId": id}),
             )
             .await?;
             if let Some(finding) = repaired["blockingFindings"]
