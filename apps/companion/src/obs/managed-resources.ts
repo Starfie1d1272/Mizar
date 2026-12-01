@@ -194,6 +194,7 @@ export class ManagedObsResources {
         returnTo = { collection: original, sceneUuid: currentProgramSceneUuid };
       }
       let switched = false;
+      let savedReturn: Registry | undefined;
       const markSwitch = () => {
         if (originalGeneration !== collectionGeneration()) throw conflict();
         switched = original !== OBS_COLLECTION;
@@ -201,6 +202,27 @@ export class ManagedObsResources {
       try {
         if (!exists) {
           const previous = registry;
+          const created: Registry = {
+            endpoint: identityEndpoint,
+            instance:
+              previous?.instance ?? (typeof marker === 'string' && marker ? marker : randomUUID()),
+            collectionIdentity: randomUUID(),
+            roles: {},
+            returnTo,
+          };
+          if (!marker) {
+            await assertNoVideoOutput(writer);
+            await dispatch(
+              'SetPersistentData',
+              { ...markerArgs, slotValue: created.instance },
+              () => {
+                if (originalGeneration !== collectionGeneration()) throw conflict();
+              },
+            );
+          }
+          await this.save(created, 'replace', previous?.collectionIdentity);
+          registry = created;
+          if (saveReturn) savedReturn = created;
           await assertNoVideoOutput(writer);
           await dispatch(
             'CreateSceneCollection',
@@ -216,30 +238,20 @@ export class ManagedObsResources {
             roles[`bootstrap:${index}`] = { uuid: scene.sceneUuid, kind: 'scene' };
           }
           if (!scenes.length || generation !== collectionGeneration()) throw conflict();
-          const created: Registry = {
-            endpoint: identityEndpoint,
-            instance:
-              previous?.instance ?? (typeof marker === 'string' && marker ? marker : randomUUID()),
-            collectionIdentity: randomUUID(),
-            roles,
-            returnTo,
-          };
-          const currentMarker = (await raw.call('GetPersistentData', markerArgs)).slotValue;
-          if (currentMarker && currentMarker !== created.instance) throw conflict();
-          await assertNoVideoOutput(writer);
-          await dispatch(
-            'SetPersistentData',
-            { ...markerArgs, slotValue: created.instance },
-            () => {
-              if (generation !== collectionGeneration()) throw conflict();
-            },
-          );
-          await this.save(created, 'replace', previous?.collectionIdentity);
-          registry = created;
-          confirm(created, generation);
+          if ((await raw.call('GetPersistentData', markerArgs)).slotValue !== created.instance)
+            throw conflict();
+          const registered = { ...created, roles };
+          await this.save(registered, 'preserve');
+          registry = registered;
+          confirm(registered, generation);
           return;
         }
         if (original !== OBS_COLLECTION) {
+          if (saveReturn) {
+            registry = { ...registry!, returnTo };
+            await this.save(registry, 'replace');
+            savedReturn = registry;
+          }
           await assertNoVideoOutput(writer);
           await dispatch(
             'SetCurrentSceneCollection',
@@ -265,24 +277,25 @@ export class ManagedObsResources {
           }
           confirm(registry, generation);
         }
-        if (saveReturn) {
+        if (saveReturn && !savedReturn) {
           registry!.returnTo = returnTo;
           await this.save(registry!, 'replace');
         }
       } catch (cause) {
         proof = undefined;
-        if (switched) {
+        if (switched || savedReturn) {
           try {
             const current = (await raw.call('GetSceneCollectionList')).currentSceneCollectionName;
             if (current !== original) {
+              if (!switched || current !== OBS_COLLECTION) throw conflict();
               await assertNoVideoOutput(writer);
-              if (current !== OBS_COLLECTION) throw conflict();
               await dispatch('SetCurrentSceneCollection', { sceneCollectionName: original });
               if (
                 (await raw.call('GetSceneCollectionList')).currentSceneCollectionName !== original
               )
                 throw conflict();
             }
+            if (savedReturn) await this.save({ ...savedReturn, returnTo: undefined }, 'replace');
           } catch (recovery) {
             throw new AggregateError([cause], 'OBS 专用集合核验失败，无法安全返回原集合。', {
               cause: recovery,

@@ -194,9 +194,13 @@ async function rig() {
     port: Number(new URL(endpoint).port),
     password: '',
   });
-  const bind = () =>
-    new ManagedObsResources(path + '.collection.json').bind(rpc, endpoint, 'http://127.0.0.1:3000');
-  return { path, state, scenes, writes, bind, store, notify, server };
+  const bind = (call = rpc.call) =>
+    new ManagedObsResources(path + '.collection.json').bind(
+      { ...rpc, call },
+      endpoint,
+      'http://127.0.0.1:3000',
+    );
+  return { path, state, scenes, writes, bind, store, notify, server, rpc };
 }
 
 it('confirms an output already started on the observed connection without a second start', async () => {
@@ -331,6 +335,67 @@ it('keeps the original program across preparation retries and restores it after 
   expect(events).toEqual([]);
   expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
 });
+
+it.each(['CreateSceneCollection', 'SetCurrentSceneCollection'])(
+  'persists the original collection and program before %s, so loss of that reply is recoverable',
+  async (request) => {
+    const f = await rig();
+    const path = f.path + '.collection.json';
+    const creating = request === 'CreateSceneCollection';
+    if (!creating) {
+      const existing = await f.bind();
+      await existing.prepareManagedCollection!(true, existing);
+      await existing.restoreManagedCollection!();
+    }
+    let disconnected = false;
+    const managed = await f.bind(async (type, data) => {
+      if (disconnected) throw new Error('OBS connection lost');
+      if (type !== request) return f.rpc.call(type, data);
+      const [entry] = JSON.parse(await readFile(path, 'utf8'));
+      expect(entry.returnTo).toEqual({ collection: '个人', sceneUuid: 'personal-program' });
+      expect(f.state.marker).toBe(entry.instance);
+      if (creating) expect(entry.roles).toEqual({});
+      await f.rpc.call(type, data);
+      disconnected = true;
+      throw new Error('OBS connection lost');
+    });
+    await expect(managed.prepareManagedCollection!(true, managed)).rejects.toThrow();
+    expect(f.state.collection).toBe(OBS_COLLECTION);
+    expect(await f.store.managedResources.hasPendingReturn()).toBe(true);
+
+    const restarted = await f.bind();
+    if (creating) {
+      await expect(restarted.observeManagedResources!()).rejects.toMatchObject({
+        code: 'collection_ownership_unknown',
+      });
+    }
+    await restarted.restoreManagedCollection!();
+    expect(f.state.collection).toBe('个人');
+    expect(f.state.scene).toBe('personal-program');
+    expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
+  },
+);
+
+it.each([false, true])(
+  'clears the new snapshot when the failed switch stays in or returns to the original collection (rollback: %s)',
+  async (rollback) => {
+    const f = await rig();
+    const initial = await f.bind();
+    await initial.prepareManagedCollection!(true, initial);
+    await initial.restoreManagedCollection!();
+    const managed = await f.bind(async (type, data) => {
+      if (type !== 'SetCurrentSceneCollection' || data?.sceneCollectionName !== OBS_COLLECTION)
+        return f.rpc.call(type, data);
+      if (rollback) await f.rpc.call(type, data);
+      throw new Error('OBS switch failed');
+    });
+    await expect(managed.prepareManagedCollection!(true, managed)).rejects.toThrow(
+      'OBS switch failed',
+    );
+    expect(f.state.collection).toBe('个人');
+    expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
+  },
+);
 
 it('reuses the ownership proof across writes and drops it when the collection changes', async () => {
   const f = await rig();

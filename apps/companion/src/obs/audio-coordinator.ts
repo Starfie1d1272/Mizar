@@ -150,7 +150,11 @@ export class ObsAudioCoordinator {
     const { mode } = requested;
     if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
       throw new Error('audio_collection_changed');
-    if (!saveIntent && ['application', 'autoTeamspeak'].includes(requested.commentary.mode))
+    if (
+      mode === 'independent' &&
+      !saveIntent &&
+      ['application', 'autoTeamspeak'].includes(requested.commentary.mode)
+    )
       await ensureAudioInput(obs, browserBaseUrl, '其他解说', 'wasapi_process_output_capture', {});
     const commentary =
       mode === 'independent' ? await resolveCommentary(obs, endpoint, requested) : null;
@@ -171,12 +175,18 @@ export class ObsAudioCoordinator {
     const plan = await planAudioBindings(obs, endpoint, requested);
     let intended = requested;
     if (saveIntent) {
-      await preflightManagedAudio(obs, browserBaseUrl, {
-        ...(mode === 'desktop' && plan.desktop ? { desktop: plan.desktop.inputUuid } : {}),
-        ...(plan.game ? { game: plan.game.inputUuid } : {}),
-        ...(plan.microphone ? { microphone: plan.microphone.inputUuid } : {}),
-        ...(commentary?.binding ? { commentary: commentary.binding.inputUuid } : {}),
-      });
+      await preflightManagedAudio(
+        obs,
+        browserBaseUrl,
+        mode,
+        {
+          ...(mode === 'desktop' && plan.desktop ? { desktop: plan.desktop.inputUuid } : {}),
+          ...(plan.game ? { game: plan.game.inputUuid } : {}),
+          ...(plan.microphone ? { microphone: plan.microphone.inputUuid } : {}),
+          ...(commentary?.binding ? { commentary: commentary.binding.inputUuid } : {}),
+        },
+        commentary?.window ? commentary.binding?.inputUuid : undefined,
+      );
       intended = await saveIntent();
     }
     const { preferences, microphone, microphoneDefault } = await plan.prepare(browserBaseUrl);
@@ -383,7 +393,6 @@ export class ObsAudioCoordinator {
     const routing = this.host.audioRouting;
     if (!routing) return true;
     const current = await routing.preferences();
-    if (current.mode === 'desktop' && !this.needsModeRecovery()) return true;
     return (await this.converge(obs, endpoint, current)).length === 0;
   }
 

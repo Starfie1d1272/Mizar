@@ -10,7 +10,10 @@ type AudioTarget = { desktop?: string; game?: string; commentary?: string; micro
 export async function preflightManagedAudio(
   obs: ObsRpc,
   baseUrl: string,
+  mode: 'desktop' | 'independent',
   target: Partial<AudioTarget>,
+  commentaryWindowInputUuid?: string,
+  microphoneDefault = false,
 ) {
   if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
     throw new Error('audio_collection_changed');
@@ -47,22 +50,6 @@ export async function preflightManagedAudio(
       throw new Error('audio_selection_changed');
   }
 
-  return { inputs, sceneNames, graph, ids, wanted };
-}
-
-/** Close and verify all competing paths before opening any target path. */
-export async function reconcileManagedAudio(
-  obs: ObsRpc,
-  baseUrl: string,
-  target: AudioTarget,
-  microphoneDefault = false,
-  commentaryWindow?: { inputUuid: string; window: string },
-): Promise<void> {
-  const { inputs, sceneNames, graph, ids, wanted } = await preflightManagedAudio(
-    obs,
-    baseUrl,
-    target,
-  );
   const direct = graph.filter(
     (container) => !container.group && sceneNames.includes(container.name),
   );
@@ -87,7 +74,7 @@ export async function reconcileManagedAudio(
         const disable =
           !root ||
           !ids.includes(item.sourceUuid) ||
-          item.sourceUuid === commentaryWindow?.inputUuid ||
+          item.sourceUuid === commentaryWindowInputUuid ||
           (item.sourceUuid === target.microphone && !microphoneEnabled);
         if (disable && container.otherRoots.size) throw new Error('audio_nested_shared_path');
         return disable;
@@ -101,7 +88,7 @@ export async function reconcileManagedAudio(
         throw new Error('audio_duplicate_path');
   }
 
-  const captures: { inputUuid: string; wanted: boolean; read: () => Promise<unknown> }[] = [];
+  const captures: { inputUuid: string; wanted: boolean; read: () => Promise<boolean> }[] = [];
   for (const input of inputs) {
     if (!CAPTURE_AUDIO_KINDS.has(String(input.inputKind)) || typeof input.inputUuid !== 'string')
       continue;
@@ -111,24 +98,45 @@ export async function reconcileManagedAudio(
       container.items.some((item) => item.sourceUuid === inputUuid),
     );
     if (!uses.some(({ managedRoots }) => managedRoots.size)) continue;
-    const wanted = !target.desktop && ids.includes(inputUuid);
+    const wanted = mode === 'independent' && ids.includes(inputUuid);
     const read = async () => {
       const value = (await obs.call('GetInputSettings', { inputUuid })).inputSettings as
         Record<string, unknown> | undefined;
       if (!value) throw new Error('audio_response_unknown');
-      if (value.capture_audio !== undefined) return value.capture_audio;
-      const defaults = (
-        await obs.call('GetInputDefaultSettings', {
-          inputKind: input.inputKind,
-        })
-      ).defaultInputSettings as Record<string, unknown> | undefined;
-      return defaults?.capture_audio;
+      const enabled =
+        value.capture_audio === undefined
+          ? (
+              (await obs.call('GetInputDefaultSettings', { inputKind: input.inputKind }))
+                .defaultInputSettings as Record<string, unknown> | undefined
+            )?.capture_audio
+          : value.capture_audio;
+      if (typeof enabled !== 'boolean') throw new Error('audio_response_unknown');
+      return enabled;
     };
     const before = await read();
     if (before === wanted) continue;
     if (uses.some(({ otherRoots }) => otherRoots.size)) throw new Error('audio_nested_shared_path');
     captures.push({ inputUuid, wanted, read });
   }
+  return { direct, wanted, microphoneEnabled, off, captures };
+}
+
+/** Close and verify all competing paths before opening any target path. */
+export async function reconcileManagedAudio(
+  obs: ObsRpc,
+  baseUrl: string,
+  target: AudioTarget,
+  microphoneDefault = false,
+  commentaryWindow?: { inputUuid: string; window: string },
+): Promise<void> {
+  const { direct, wanted, microphoneEnabled, off, captures } = await preflightManagedAudio(
+    obs,
+    baseUrl,
+    target.desktop ? 'desktop' : 'independent',
+    target,
+    commentaryWindow?.inputUuid,
+    microphoneDefault,
+  );
   const setCapture = async ({ inputUuid, wanted, read }: (typeof captures)[number]) => {
     await obs.call('SetInputSettings', {
       inputUuid,
