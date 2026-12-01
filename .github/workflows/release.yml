@@ -69,10 +69,14 @@ jobs:
           node scripts/qualification/verify-source-ci.mjs --sha "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Verify existing tag target before build (if tag already exists)
+      - name: Verify Immutable Releases and existing tag target before build
         if: ${{ !inputs.dry_run }}
         shell: pwsh
         run: |
+          $immutable = gh api "repos/$env:GH_REPO/immutable-releases" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $immutable.enabled -ne $true) {
+            throw "GitHub Immutable Releases must be enabled on $env:GH_REPO before publishing"
+          }
           $tagJson = gh api "repos/$env:GH_REPO/git/ref/tags/$env:RELEASE_TAG" 2>$null
           if ($LASTEXITCODE -eq 0 -and $tagJson) {
             $tagRef = $tagJson | ConvertFrom-Json
