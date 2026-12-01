@@ -15,6 +15,7 @@ export interface ObsStatus {
   readonly readiness?: {
     readonly ready: boolean;
     readonly reason: string;
+    readonly blockingFindings?: readonly { readonly code: string; readonly message: string }[];
     readonly warnings?: readonly { readonly code: string; readonly message: string }[];
   };
   readonly captureDiagnostic?: ObsCaptureDiagnostic | null;
@@ -79,7 +80,17 @@ export function useObsStatus(): ObsStatus | null {
     const configured = (event: Event) => {
       const findings = (event as CustomEvent<ObsStatus['findings']>).detail;
       revision++;
-      setValue((current) => (current ? { ...current, findings } : current));
+      setValue((current) =>
+        current
+          ? {
+              ...current,
+              findings,
+              ...(findings.length === 0 && current.readiness
+                ? { readiness: { ...current.readiness, ready: true, blockingFindings: [] } }
+                : {}),
+            }
+          : current,
+      );
     };
     window.addEventListener('mizar:obs-configured', configured);
     let timer: ReturnType<typeof setTimeout>;

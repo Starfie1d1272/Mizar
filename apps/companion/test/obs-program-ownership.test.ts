@@ -365,9 +365,7 @@ it.each(['CreateSceneCollection', 'SetCurrentSceneCollection'])(
 
     const restarted = await f.bind();
     if (creating) {
-      await expect(restarted.observeManagedResources!()).rejects.toMatchObject({
-        code: 'collection_ownership_unknown',
-      });
+      await expect(restarted.observeManagedResources!()).resolves.toBe(false);
     }
     await restarted.restoreManagedCollection!();
     expect(f.state.collection).toBe('个人');
@@ -421,8 +419,8 @@ it('reuses the ownership proof across writes and drops it when the collection ch
   f.notify('CurrentSceneCollectionChanged', { sceneCollectionName: OBS_COLLECTION });
   f.writes.length = 0;
   await expect(setScene()).rejects.toThrow('无法确认');
-  await expect(managed.prepareManagedCollection!(true, managed)).rejects.toThrow('无法确认');
   expect(f.writes).toEqual([]);
+  await expect(managed.prepareManagedCollection!(true, managed)).resolves.toBeUndefined();
 });
 
 it('does not read back or persist source settings after writes', async () => {
@@ -630,7 +628,7 @@ async function seedManagedScenes(
     desired.map((s) => s.sceneName),
   );
   f.state.scene = desired[0]!.sceneName;
-  const { readFile, writeFile } = await import('node:fs/promises');
+  const { writeFile } = await import('node:fs/promises');
   const raw = JSON.parse(await readFile(f.path + '.collection.json', 'utf8')) as {
     roles: Record<string, { uuid: string; kind: string }>;
   }[];
@@ -819,4 +817,49 @@ it('returns structured preview reasons, deduplicates preview diagnostics, and wa
   expect(await adapter.confidencePreview()).toEqual({ preview: null, reason: 'disconnected' });
   expect(await adapter.confidencePreview()).toEqual({ preview: null, reason: 'disconnected' });
   expect(diagnostics.filter((s) => s === 'obs_confidence_preview')).toHaveLength(1);
+});
+
+it.each([
+  { label: 'empty local registry', marker: undefined },
+  { label: 'mismatched instance marker', marker: '00000000-0000-4000-8000-000000000099' },
+])(
+  'auto-adopts existing dedicated collection and rebinds roles when $label',
+  async ({ marker }) => {
+    const f = await rig();
+    f.scenes.set(OBS_COLLECTION, ['赛前等待']);
+    f.state.inputs = [
+      { inputUuid: 'mic-existing-uuid', inputName: '麦克风', inputKind: 'wasapi_input_capture' },
+    ];
+    f.state.marker = marker;
+
+    const managed = await f.bind();
+    await managed.prepareManagedCollection!(true, managed);
+
+    expect(f.state.collection).toBe(OBS_COLLECTION);
+    expect(await f.store.managedResources.hasPendingReturn()).toBe(true);
+    const [entry] = JSON.parse(await readFile(f.path + '.collection.json', 'utf8'));
+    expect(entry.returnTo).toEqual({ collection: '个人', sceneUuid: 'personal-program' });
+    expect(entry.roles['赛前等待']).toEqual({ uuid: '赛前等待', kind: 'scene' });
+    expect(entry.roles['麦克风']).toEqual({
+      uuid: 'mic-existing-uuid',
+      kind: 'wasapi_input_capture',
+    });
+    expect(f.state.marker).toBe(entry.instance);
+
+    await managed.restoreManagedCollection!();
+    expect(f.state.collection).toBe('个人');
+    expect(f.state.scene).toBe('personal-program');
+    expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
+  },
+);
+
+it('refuses switching collection or rebuilding while streaming or recording is active', async () => {
+  const f = await rig();
+  f.scenes.set(OBS_COLLECTION, ['赛前等待']);
+  f.state.output = true;
+  const managed = await f.bind();
+  await expect(managed.prepareManagedCollection!(true, managed)).rejects.toThrow();
+  expect(f.state.collection).toBe('个人');
+  expect(f.writes).toEqual([]);
+  expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
 });

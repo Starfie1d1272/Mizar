@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { MixerChannelStatus } from '@mizar/protocol/mixer';
 import type { ObsOutputCommand, ObsOutputKind, ObsOutputStatus } from '@mizar/protocol/obs';
 import { Button, Dialog, StatusBanner } from '../ui';
 import { ObsOutputCommandError, useObsOutputs } from './obs-client';
@@ -47,11 +48,15 @@ export function ObsOutputControls({
   connected,
   startWarning,
   audioRepair,
+  microphone,
+  onUnmuteMicrophone,
 }: {
   onError: (message: string) => void;
   connected: boolean;
   startWarning: string | null;
   audioRepair: { run: () => void; busy: boolean } | null;
+  microphone?: MixerChannelStatus | null;
+  onUnmuteMicrophone?: () => Promise<void>;
 }) {
   const {
     outputs,
@@ -63,6 +68,10 @@ export function ObsOutputControls({
     cancelStreamStart,
   } = useObsOutputs();
   const [confirmation, setConfirmation] = useState<ObsOutputCommand | null>(null);
+  const [streamMicPrompt, setStreamMicPrompt] = useState<{
+    command: ObsOutputCommand;
+    mode: 'muted' | 'unavailable';
+  } | null>(null);
   const cleanupPending = outputs?.preparation === 'cleanup_pending';
   const preparingStream =
     pending.stream?.action === 'start' && Boolean(outputs?.preparation) && !outputs?.stream.pending;
@@ -157,7 +166,22 @@ export function ObsOutputControls({
                   expectedRevision: state?.active === null || !state ? null : state.revision,
                 };
                 if (command.action === 'stop') setConfirmation(command);
-                else void run(command);
+                else if (
+                  kind === 'stream' &&
+                  command.action === 'start' &&
+                  microphone !== undefined &&
+                  (microphone === null ||
+                    microphone.control !== 'available' ||
+                    microphone.muted === true)
+                ) {
+                  setStreamMicPrompt({
+                    command,
+                    mode:
+                      microphone?.control === 'available' && microphone.muted === true
+                        ? 'muted'
+                        : 'unavailable',
+                  });
+                } else void run(command);
               }}
             >
               {displayed}
@@ -204,6 +228,64 @@ export function ObsOutputControls({
           </StatusBanner>
         ) : null;
       })}
+      <Dialog
+        showCloseButton={false}
+        open={streamMicPrompt !== null}
+        title={streamMicPrompt?.mode === 'muted' ? '麦克风当前已静音' : '麦克风当前不可用'}
+        onClose={() => setStreamMicPrompt(null)}
+        actions={
+          streamMicPrompt?.mode === 'muted' ? (
+            <>
+              <Button onClick={() => setStreamMicPrompt(null)}>取消</Button>
+              <Button
+                onClick={() => {
+                  const cmd = streamMicPrompt.command;
+                  setStreamMicPrompt(null);
+                  void run(cmd);
+                }}
+              >
+                保持静音继续开播
+              </Button>
+              <Button
+                variant="primary"
+                autoFocus
+                onClick={() => {
+                  const cmd = streamMicPrompt.command;
+                  setStreamMicPrompt(null);
+                  void (async () => {
+                    await onUnmuteMicrophone?.();
+                    await run(cmd);
+                  })();
+                }}
+              >
+                解除静音并开播
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button autoFocus onClick={() => setStreamMicPrompt(null)}>
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  const cmd = streamMicPrompt!.command;
+                  setStreamMicPrompt(null);
+                  void run(cmd);
+                }}
+              >
+                仍然开始直播
+              </Button>
+            </>
+          )
+        }
+      >
+        <p>
+          {streamMicPrompt?.mode === 'muted'
+            ? '当前麦克风已静音，开播前可选择解除静音或保持静音。'
+            : '当前未检测到可用麦克风通道，是否仍然开始直播？'}
+        </p>
+      </Dialog>
       <Dialog
         showCloseButton={false}
         open={confirmation !== null}

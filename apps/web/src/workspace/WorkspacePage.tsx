@@ -13,6 +13,7 @@ import { CameraControls } from '../orchestration/CameraControls';
 import type { OrchestrationView } from '@mizar/protocol/orchestration';
 import type { ProductionGuidance } from '@mizar/protocol/program-scenes';
 import type { ObserverRuntimeView } from '../preparation/observer-preparation';
+import { Mixer, useMixerState } from '../audio/Mixer';
 import { MusicControls } from '../music/MusicControls';
 import { ObsOutputControls } from './ObsOutputControls';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -549,8 +550,20 @@ function WorkspaceDockContent() {
         setErrorMessage(error instanceof Error ? error.message : '工具窗口未能打开。');
     });
   };
+  const mixer = useMixerState();
+  const micChannel = mixer.state?.channels.microphone ?? null;
+  const micMuted = micChannel?.control === 'available' && micChannel.muted === true;
   const mode = sceneState?.director?.mode;
   const connected = obs?.connection === 'connected';
+  const obsOutputActive = Boolean(obs?.streaming || obs?.recording);
+  const obsNeedsRepair = Boolean(
+    connected &&
+    ((obs.readiness?.blockingFindings?.length ?? 0) > 0 ||
+      obs.readiness?.ready === false ||
+      /未就绪|准备.*场景|尚未创建|尚未绑定|scene_missing|collection_missing|collection_inactive/.test(
+        visibleError,
+      )),
+  );
   return (
     <main
       className="workspace-dock mizar-surface"
@@ -632,7 +645,7 @@ function WorkspaceDockContent() {
           />
         </div>
       </section>
-      <section className="workspace-spectator" aria-label="观战控制">
+      <section className="workspace-spectator" aria-label="现场控制">
         <div className="workspace-section-heading">
           {exit?.windowMessage ? (
             <Button
@@ -649,8 +662,16 @@ function WorkspaceDockContent() {
               窗口告警
             </Button>
           ) : (
-            <small>观战 · 本机</small>
+            <small>现场控制</small>
           )}
+          {bp && bp.state !== 'hidden' && bp.projection ? (
+            <span>
+              BP · {bp.revealedCount} / {bp.projection.steps.length}
+            </span>
+          ) : null}
+        </div>
+        <div className="workspace-spectator__actions">
+          <Button onClick={() => setDockDetail('display')}>本机显示</Button>
           <Button
             disabled={busy || !isDesktopHost()}
             aria-busy={busy}
@@ -663,18 +684,13 @@ function WorkspaceDockContent() {
           >
             返回游戏
           </Button>
-          {bp && bp.state !== 'hidden' && bp.projection ? (
-            <span>
-              BP · {bp.revealedCount} / {bp.projection.steps.length}
-            </span>
-          ) : null}
         </div>
         {showCamera ? (
           <div role="region" aria-label="运镜控制">
             <CameraControls workspace />
           </div>
         ) : null}
-        <Button onClick={() => setDockDetail('display')}>本机显示</Button>
+        <Mixer compact mixer={mixer} />
       </section>
       <section className="workspace-production" aria-label="制作工具">
         <div className="workspace-section-heading">
@@ -694,6 +710,8 @@ function WorkspaceDockContent() {
         <ObsOutputControls
           onError={setErrorMessage}
           connected={connected}
+          microphone={micChannel}
+          onUnmuteMicrophone={() => mixer.update('microphone', { muted: false })}
           startWarning={
             connected && !preparingObs
               ? obs.captureDiagnostic?.state === 'needs_attention'
@@ -830,12 +848,45 @@ function WorkspaceDockContent() {
         ) : null}
       </Dialog>
       <footer className="workspace-message" role="status">
-        {!visibleError ? (
+        {micMuted ? (
+          <button
+            type="button"
+            className="workspace-mic-muted"
+            disabled={mixer.busy}
+            aria-label="麦克风已静音，点击解除静音"
+            onClick={() => void mixer.update('microphone', { muted: false })}
+          >
+            麦克风已静音
+          </button>
+        ) : null}
+        {obsNeedsRepair ? (
+          <div className="workspace-obs-repair">
+            <span>
+              OBS 场景尚未就绪 · 需要准备 Mizar 专用场景，不影响个人场景集合
+              {obsOutputActive ? '（停止推流/录像后可修复）' : ''}
+            </span>
+            <Button
+              variant="primary"
+              disabled={busy || preparingObs || obsOutputActive}
+              loading={preparingObs}
+              title={obsOutputActive ? '停止推流或录像后可修复' : undefined}
+              onClick={() =>
+                void action(async () => {
+                  await prepareObs();
+                  setMessage('OBS 场景已就绪，可以开始制作');
+                })
+              }
+            >
+              {preparingObs ? '正在修复…' : '一键修复'}
+            </Button>
+          </div>
+        ) : null}
+        {!visibleError && !obsNeedsRepair ? (
           <span title={sceneState?.director?.reason ?? undefined}>
             {sceneState?.director?.reason || '点击场景切换播出 · 切换后保持手动'}
           </span>
         ) : null}
-        {visibleError ? (
+        {visibleError && !obsNeedsRepair ? (
           <button
             className="workspace-error"
             onClick={() => {
