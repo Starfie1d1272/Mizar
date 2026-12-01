@@ -52,9 +52,16 @@ export class ManagedObsResources {
 
   private async load(): Promise<Record<string, Registry>> {
     try {
-      return z
-        .record(z.string(), registrySchema)
-        .parse(JSON.parse(await readFile(this.path, 'utf8')));
+      const parsed: unknown = JSON.parse(await readFile(this.path, 'utf8'));
+      if (Array.isArray(parsed)) {
+        const migrated: Record<string, Registry> = {};
+        for (const item of parsed) {
+          const res = registrySchema.safeParse(item);
+          if (res.success && !migrated[res.data.endpoint]) migrated[res.data.endpoint] = res.data;
+        }
+        return migrated;
+      }
+      return z.record(z.string(), registrySchema).parse(parsed);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
       throw error;
