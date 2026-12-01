@@ -107,6 +107,15 @@ export class ObsAudioCoordinator {
 
   switchAudioMode(revision: string, mode: ObsAudioPreferences['mode']) {
     let saved = false;
+    let failed = false;
+    const recover = () => {
+      if (!saved || !failed) return;
+      this.setWarning('setup', {
+        code: 'audio_mode_pending',
+        message: '已保存目标音频模式。OBS 尚未确认切换，输出空闲后会自动重试。',
+      });
+      this.host.requestRecovery();
+    };
     return this.host.configurationMutation(() =>
       this.host
         .withObs(
@@ -116,6 +125,7 @@ export class ObsAudioCoordinator {
             const findings = await this.converge(obs, endpoint, { ...current, mode }, async () => {
               const intended = await this.routing.save(current, { ...current, mode });
               saved = true;
+              recover();
               return intended;
             });
             return { findings };
@@ -123,13 +133,8 @@ export class ObsAudioCoordinator {
           { timeoutMs: 45_000, diagnosticStage: 'audio_mode_switch', observe: 'collection' },
         )
         .catch((error: unknown) => {
-          if (saved) {
-            this.setWarning('setup', {
-              code: 'audio_mode_pending',
-              message: '已保存目标音频模式。OBS 尚未确认切换，输出空闲后会自动重试。',
-            });
-            this.host.requestRecovery();
-          }
+          failed = true;
+          recover();
           throw error;
         }),
     );

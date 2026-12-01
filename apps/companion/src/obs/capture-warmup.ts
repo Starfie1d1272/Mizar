@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { OBS_CAPTURE_INPUT, OBS_COLLECTION, obsObjects, obsSceneName } from './desired-state.js';
+import { OBS_CAPTURE_INPUT, obsObjects, obsSceneName } from './desired-state.js';
 import { assertNoVideoOutput } from './video-transaction.js';
 import type { ObsRpc } from './reconcile.js';
 
@@ -42,11 +42,7 @@ async function itemsFor(obs: ObsRpc, sceneUuid: string, sourceUuid: string) {
 }
 
 async function captureItems(obs: ObsRpc) {
-  if (
-    (await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION ||
-    !(await obs.observeManagedResources?.())
-  )
-    return null;
+  if (!(await obs.observeManagedResources?.())) return null;
   const scene = await obs.managedInputIdentity?.(waiting);
   const source = await obs.managedInputIdentity?.(OBS_CAPTURE_INPUT);
   if (scene?.kind !== 'scene' || source?.kind !== 'game_capture') return null;
@@ -186,8 +182,14 @@ export class ObsCaptureWarmup {
     }
   }
 
-  async release(obs: ObsRpc, id: string, lease: () => boolean): Promise<void> {
-    if (this.pending(id)) await this.recoverCurrentCollection(obs, lease);
+  async release(
+    obs: ObsRpc,
+    id: string,
+    acquireLease: () => Promise<() => boolean>,
+  ): Promise<void> {
+    if (this.session && !this.pending(id)) return;
+    if (await this.status(obs)) await this.recoverCurrentCollection(obs, await acquireLease());
+    else this.session = undefined;
   }
 
   async recoverCurrentCollection(obs: ObsRpc, lease: () => boolean): Promise<void> {

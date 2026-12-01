@@ -1499,12 +1499,13 @@ export class ObsAdapter {
     return this.serial(async () => {
       if (!this.captureWarmup)
         throw new ObsCaptureWarmupError('capture_warmup_unavailable', 'OBS 游戏画面检查不可用。');
-      // A completed release stays successful even if output started afterwards.
-      if (!this.captureWarmup.pending(id)) return;
-      const lease = await this.captureWarmupGuard();
-      return this.withObs((obs) => this.captureWarmup!.release(obs, id, lease), {
-        timeoutMs: 12_000,
-      });
+      if (!this.connection.connected && !this.captureWarmup.pending(id)) return;
+      return this.withObs(
+        (obs) => this.captureWarmup!.release(obs, id, () => this.captureWarmupGuard()),
+        {
+          timeoutMs: 12_000,
+        },
+      );
     });
   }
   async captureWarmupMatches(id: string, since: number): Promise<boolean> {

@@ -378,30 +378,42 @@ it('rejects an audible game source before creating a temporary capture item', as
   expect(r.calls).not.toContain('CreateSceneItem');
 });
 
-it('recovers orphaned Waiting capture items after restart and leaves other sources alone', async () => {
-  const r = await rig();
-  r.items.push(
-    { sceneItemId: 11, sourceName: '游戏画面', sourceUuid: 'capture-uuid', sceneItemEnabled: true },
-    {
-      sceneItemId: 12,
-      sourceName: '游戏画面',
-      sourceUuid: 'capture-uuid',
-      sceneItemEnabled: false,
-    },
-    { sceneItemId: 13, sourceName: '其他来源', sourceUuid: 'personal', sceneItemEnabled: true },
-  );
-  const before = await r.outputStatus();
-  expect(before.preparation).toBe('cleanup_pending');
-  const start = await r.post('output', {
-    output: 'stream',
-    action: 'start',
-    expectedRevision: before.stream.revision,
-  });
-  expect(start.statusCode, start.body).toBe(200);
-  expect(r.items.map(({ sceneItemId }) => sceneItemId)).toEqual([13]);
-  expect(r.calls.filter((call) => call === 'RemoveSceneItem')).toHaveLength(2);
-  expect(r.calls.lastIndexOf('RemoveSceneItem')).toBeLessThan(r.calls.indexOf('StartStream'));
-});
+it.each(['release', 'stream'] as const)(
+  'recovers orphaned Waiting capture items after restart before %s',
+  async (action) => {
+    const r = await rig();
+    r.items.push(
+      {
+        sceneItemId: 11,
+        sourceName: '游戏画面',
+        sourceUuid: 'capture-uuid',
+        sceneItemEnabled: true,
+      },
+      {
+        sceneItemId: 12,
+        sourceName: '游戏画面',
+        sourceUuid: 'capture-uuid',
+        sceneItemEnabled: false,
+      },
+      { sceneItemId: 13, sourceName: '其他来源', sourceUuid: 'personal', sceneItemEnabled: true },
+    );
+    const before = await r.outputStatus();
+    expect(before.preparation).toBe('cleanup_pending');
+    const result =
+      action === 'release'
+        ? await r.post('capture-warmup-release', { transactionId: prep })
+        : await r.post('output', {
+            output: 'stream',
+            action: 'start',
+            expectedRevision: before.stream.revision,
+          });
+    expect(result.statusCode, result.body).toBe(200);
+    expect(r.items.map(({ sceneItemId }) => sceneItemId)).toEqual([13]);
+    expect(r.calls.filter((call) => call === 'RemoveSceneItem')).toHaveLength(2);
+    if (action === 'stream')
+      expect(r.calls.lastIndexOf('RemoveSceneItem')).toBeLessThan(r.calls.indexOf('StartStream'));
+  },
+);
 
 it.each([false, true])(
   'resolves pending capture before starting stream (cancelled: %s)',

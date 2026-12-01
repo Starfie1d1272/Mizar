@@ -70,6 +70,12 @@ function audioGraph(captureKind = 'game_capture') {
           return { currentProgramSceneName: scenes[0] };
         case 'GetSpecialInputs':
           return {};
+        case 'GetInputPropertiesListPropertyItems':
+          return {
+            propertyItems: [
+              { itemValue: 'Caster:Window:caster.exe', itemName: 'Caster', itemEnabled: true },
+            ],
+          };
         case 'GetInputSettings':
           assert.equal(data?.inputUuid, 'capture');
           calls.push(`read:capture:${captureAudio}`);
@@ -231,6 +237,18 @@ test('preflights before saving a mode and recovers the saved mode after a write 
       ([desktop, game]) => !desktop?.sceneItemEnabled && game?.sceneItemEnabled,
     ),
   );
+
+  const applications = await audio.listCommentaryApplications();
+  assert.equal(applications.candidates[0]?.label, 'Caster');
+  assert.deepEqual(await audio.listCommentaryApplications(), applications);
+  const selected = await audio.selectCommentaryApplication(
+    applications.candidates[0]!.uuid,
+    applications.revision,
+  );
+  assert.deepEqual(selected.preference, {
+    mode: 'application',
+    window: 'Caster:Window:caster.exe',
+  });
 });
 
 test('merges the old commentary preference once and saves only current preference fields', async (t) => {
