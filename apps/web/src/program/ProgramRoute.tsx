@@ -1,3 +1,4 @@
+import { isDesktopHost } from '../workspace/desktop-transport';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useBroadcastDisplayConfig } from '../realtime/broadcast-display-client';
 import { useRadarViewSource } from '../realtime/radar-view-source';
@@ -34,8 +35,7 @@ export function ProgramRoute() {
   const selectedHud = activeHud?.config ?? hudConfig.current;
 
   const desktop =
-    window.__TAURI_INTERNALS__ !== undefined &&
-    new URLSearchParams(window.location.search).get('host') === 'desktop';
+    isDesktopHost() && new URLSearchParams(window.location.search).get('host') === 'desktop';
   const surfaceActive = useProgramSurfaceActivity({
     sceneId: 'gameplay',
     scenes,
@@ -212,7 +212,7 @@ export function ProgramRoute() {
       )}
     </ProgramCueRendererBridge>
   );
-  return window.__TAURI_INTERNALS__ ? (
+  return isDesktopHost() ? (
     <div className="program-desktop-viewport">
       <div
         style={{

@@ -1,3 +1,4 @@
+import { isDesktopHost } from '../workspace/desktop-transport';
 import { useState } from 'react';
 import {
   observerSettingsSchema,
@@ -111,7 +112,7 @@ export function ObserverSettingsPanel() {
         </Button>
         {settings.enabled &&
         production?.mode === 'live' &&
-        window.__TAURI_INTERNALS__ &&
+        isDesktopHost() &&
         runtime?.retryAvailable &&
         (view?.receiverPaused || needsRecovery) ? (
           <Button

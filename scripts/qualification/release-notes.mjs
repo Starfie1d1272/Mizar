@@ -118,9 +118,9 @@ export function githubReleaseNotes(notes, { sourceSha, qualificationRunId }) {
   return (
     `${downloads}[安装与使用手册](${repo}/blob/${sourceSha}/docs/guide/quick-start.md)。\n\n` +
     `${notes.markdown}\n\n## 发行文件\n\n` +
-    `下方 Assets 提供两种产品下载。更新与资源文件供程序校验和安装使用；验收记录保存在资格构建的 CI artifacts，NSIS 许可随对应版本保留。\n\n` +
+    `下方 Assets 提供完整版（Full）、轻量版（Core）与联网安装器下载。更新清单信封与 EPL 资源包供程序校验和按需下载使用，NSIS 许可随对应版本保留。\n\n` +
     `安装包尚无 Windows 发布者代码签名。\n\n## 构建与校验\n\n` +
-    `源码：${sourceSha}\n\n[资格构建](${repo}/actions/runs/${qualificationRunId})。发布资产沿用该构建的已验证文件。\n`
+    `源码：${sourceSha}\n\n[正式发布构建](${repo}/actions/runs/${qualificationRunId})。\n`
   );
 }
 

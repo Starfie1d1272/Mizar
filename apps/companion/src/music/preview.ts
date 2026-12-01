@@ -397,8 +397,6 @@ export class MusicPreview {
           return;
         }
       }
-      await obs.verifyPlayback(this.store, 'stinger', current);
-      if (!current()) return;
       const uuid = this.store.state.sources.stinger!;
       const media = await device.mediaStatus({ sourceId: uuid });
       const mute = await device.mute({ sourceId: uuid });

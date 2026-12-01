@@ -354,7 +354,6 @@ export async function runProduct({
     HOST: '127.0.0.1',
     PORT: String(port),
     LOCAL_WEB_LAN_MODE: '0',
-    QUALIFICATION_MODE: '0',
     GSI_TOKEN: gsiToken,
     MIZAR_COMMIT: artifact.gitSha,
     MIZAR_APP_VERSION: typeof artifact.appVersion === 'string' ? artifact.appVersion : '',

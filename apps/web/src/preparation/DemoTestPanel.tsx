@@ -1,3 +1,4 @@
+import { isDesktopHost } from '../workspace/desktop-transport';
 import { CameraAudition } from '../orchestration/CameraAudition';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getBuiltinPresets } from '@mizar/hud-config';
@@ -28,7 +29,7 @@ export function DemoTestPanel({ forceExpanded = false }: { forceExpanded?: boole
   const form = useRef<HTMLFormElement>(null);
   const attemptedEntry = useRef<string | null>(null);
   const activePreset = preset ?? editor.document?.activePreset.sourceId ?? '';
-  const desktop = Boolean(window.__TAURI_INTERNALS__);
+  const desktop = isDesktopHost();
 
   useEffect(() => {
     if (expanded && !trial?.active)

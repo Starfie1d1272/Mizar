@@ -1,7 +1,33 @@
 import { createHash } from 'node:crypto';
-import type { Bundle, BundleVerifier } from 'sigstore';
+import { resolve } from 'node:path';
+import { platform } from 'node:process';
+import { createVerifier, type Bundle, type BundleVerifier, type VerifyOptions } from 'sigstore';
 import { z } from 'zod';
 import { UPDATE_REPOSITORY } from './contract.js';
+
+const tufInitializations = new Map<string, Promise<BundleVerifier>>();
+
+export function createTufVerifier(
+  options: VerifyOptions,
+  signal?: AbortSignal,
+): Promise<BundleVerifier> {
+  const path = options.tufCachePath === undefined ? 'sdk-default' : resolve(options.tufCachePath);
+  const key = platform === 'win32' ? path.toLowerCase() : path;
+  const previous = tufInitializations.get(key) ?? Promise.resolve();
+  const pending = previous
+    .catch(() => undefined)
+    .then(() => {
+      signal?.throwIfAborted();
+      return createVerifier(options);
+    });
+  tufInitializations.set(key, pending);
+  void pending
+    .finally(() => {
+      if (tufInitializations.get(key) === pending) tufInitializations.delete(key);
+    })
+    .catch(() => undefined);
+  return pending;
+}
 
 const attestationSchema = z.object({
   _type: z.literal('https://in-toto.io/Statement/v1'),
@@ -18,11 +44,7 @@ const attestationSchema = z.object({
       externalParameters: z.object({
         workflow: z.object({
           repository: z.literal(`https://github.com/${UPDATE_REPOSITORY}`),
-          path: z.enum([
-            '.github/workflows/release-qualification.yml',
-            '.github/workflows/release-promotion.yml',
-            '.github/workflows/release.yml',
-          ]),
+          path: z.literal('.github/workflows/release.yml'),
           ref: z.literal('refs/heads/main'),
         }),
       }),
@@ -35,7 +57,6 @@ export function verifyAttestation(
   name: string,
   bundle: Bundle,
   verifier: BundleVerifier,
-  workflow: 'qualification' | 'promotion' | 'release' = 'qualification',
 ): string {
   // Verify the envelope before interpreting any of its claims. The configured
   // certificate policy is mandatory and is never taken from the envelope.
@@ -50,12 +71,6 @@ export function verifyAttestation(
   const statement = attestationSchema.parse(
     JSON.parse(Buffer.from(envelope.payload, 'base64').toString('utf8')),
   );
-  const expectedWorkflowPath =
-    workflow === 'release'
-      ? '.github/workflows/release.yml'
-      : `.github/workflows/release-${workflow}.yml`;
-  if (statement.predicate.buildDefinition.externalParameters.workflow.path !== expectedWorkflowPath)
-    throw new Error('update_provenance_invalid');
   const sha = createHash('sha256').update(bytes).digest('hex');
   const subjects = statement.subject.filter((subject) => subject.name === name);
   if (subjects.length !== 1 || subjects[0]!.digest.sha256 !== sha)

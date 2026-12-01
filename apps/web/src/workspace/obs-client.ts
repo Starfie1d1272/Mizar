@@ -1,3 +1,4 @@
+import { isDesktopHost } from './desktop-transport';
 import type { DesktopResult } from '@mizar/protocol/desktop-ipc';
 import { useEffect, useRef, useState } from 'react';
 import type {
@@ -129,7 +130,7 @@ async function performObsCommand(
   body: Record<string, unknown> = {},
   signal?: AbortSignal,
 ): Promise<unknown> {
-  const nativeOpen = action === 'open' && Boolean(window.__TAURI_INTERNALS__);
+  const nativeOpen = action === 'open' && isDesktopHost();
   const response = await fetch(`/operator/obs/${nativeOpen ? 'launch-target' : action}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

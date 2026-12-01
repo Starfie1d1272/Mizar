@@ -1,3 +1,4 @@
+import { isDesktopHost } from '../workspace/desktop-transport';
 import { useState } from 'react';
 import type { ContextEnvelope } from '@mizar/core/match-context';
 import type { MatchDocumentV1 } from '@mizar/protocol/context';
@@ -32,7 +33,7 @@ export function SessionContext({
     setError('');
     try {
       if (live && production) await productionAction('enter', production);
-      else if (window.__TAURI_INTERNALS__) await desktopInvoke('open_main', { path: '/' });
+      else if (isDesktopHost()) await desktopInvoke('open_main', { path: '/' });
       else window.location.href = '/';
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '返回本场失败，请重试。');

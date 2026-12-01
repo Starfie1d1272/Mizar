@@ -7,7 +7,7 @@ import type {
   MulnxToolRef,
   ResourceRef,
 } from '@mizar/broadcast-config';
-import { PACK_ID } from '../resource-store/runtime-adapter.js';
+import { PACK_ID } from '@mizar/resource-pack-contract';
 import type { ResourceStore } from '../resource-store/store.js';
 import type { MusicStore } from '../music/store.js';
 import { musicAssetPath } from './music-assets.js';
@@ -140,7 +140,7 @@ export function createProductionBroadcastDependencies(
 /** Route official resources through their exact-version owner. */
 export function withOfficialBroadcastResources(
   base: BroadcastRuntimeDependencies,
-  currentStore: () => Pick<ResourceStore, 'readExact' | 'verifyExact' | 'isDeleting'> | undefined,
+  currentStore: () => Pick<ResourceStore, 'assertExactFile' | 'verifyExact'> | undefined,
   hudPath?: string,
 ): BroadcastRuntimeDependencies {
   const store = () => {
@@ -151,8 +151,7 @@ export function withOfficialBroadcastResources(
   return {
     ...base,
     hudPath: base.hudPath ?? hudPath,
-    isDeleting: async (ref) =>
-      ref.id === PACK_ID ? store().isDeleting(ref) : base.isDeleting(ref),
+    isDeleting: async (ref) => (ref.id === PACK_ID ? false : base.isDeleting(ref)),
     resolve: {
       scene: (value) => base.resolve.scene(value),
       camera: (value) => base.resolve.camera(value),
@@ -160,7 +159,7 @@ export function withOfficialBroadcastResources(
       ...(base.resolve.image ? { image: (value: AssetRef) => base.resolve.image!(value) } : {}),
       asset: async (ref) => {
         if (ref.resource.id !== PACK_ID) return base.resolve.asset(ref);
-        await store().readExact(ref.resource, ref.fileId);
+        await store().assertExactFile(ref.resource, ref.fileId);
       },
     },
     verifyActive: async (active) => {

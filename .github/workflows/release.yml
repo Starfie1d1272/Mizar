@@ -1,0 +1,298 @@
+name: Release
+run-name: ${{ inputs.dry_run && format('Dry-run {0}', inputs.tag) || inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact version tag (e.g. v1.16.0 or v1.16.0-rc.1)
+        required: true
+        type: string
+      ref:
+        description: Exact SHA of this main workflow run
+        required: true
+        type: string
+      resource_pack_version:
+        description: Official EPL resource version (defaults to app version)
+        required: false
+        type: string
+      dry_run:
+        description: Build, package, and verify all release assets without publishing to GitHub
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Publish ${{ inputs.tag }}
+    if: github.repository == 'Starfie1d1272/Mizar'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      RELEASE_SOURCE_INPUT: ${{ inputs.ref }}
+      RELEASE_DRY_RUN: ${{ inputs.dry_run }}
+      RELEASE_BUILD_ROOT: ${{ github.workspace }}/.agent-tmp/release-build
+      RESOURCE_BUILD_ROOT: ${{ github.workspace }}/.agent-tmp/release-resources
+    steps:
+      - name: Require main release workflow
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Release must run from main' }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate tag, source identity, and full CI
+        shell: pwsh
+        run: |
+          node scripts/qualification/app-version.mjs "$env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/qualification/release-identity.mjs release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/qualification/verify-source-ci.mjs --sha "$env:GITHUB_SHA"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify existing tag target before build (if tag already exists)
+        if: ${{ !inputs.dry_run }}
+        shell: pwsh
+        run: |
+          $tagJson = gh api "repos/$env:GH_REPO/git/ref/tags/$env:RELEASE_TAG" 2>$null
+          if ($LASTEXITCODE -eq 0 -and $tagJson) {
+            $tagRef = $tagJson | ConvertFrom-Json
+            if ($tagRef.object.type -ne 'commit' -or $tagRef.object.sha -ne $env:GITHUB_SHA) {
+              throw "Existing tag $env:RELEASE_TAG points to $($tagRef.object.sha) instead of $env:GITHUB_SHA"
+            }
+          }
+
+      - name: Set up Node.js 24 and pnpm 12
+        uses: pnpm/setup@fbda4c85fc2e1e08721cd8763afea8f48d60f024 # v3.0.0
+        with:
+          runtime: node@24
+          cache: true
+          cache-dependency-path: pnpm-lock.yaml
+          require-lockfile: true
+          install: false
+
+      - name: Restore Cargo dependency and profile caches
+        id: cargo-cache
+        uses: ./.github/actions/cargo-cache
+        with:
+          profile: release
+
+      - name: Install dependencies
+        shell: pwsh
+        run: pnpm install --frozen-lockfile
+
+      - name: Build official EPL resource pack
+        shell: pwsh
+        run: |
+          $appVersion = $env:RELEASE_TAG.TrimStart('v').Split('-')[0]
+          $packVersion = if ('${{ inputs.resource_pack_version }}') { '${{ inputs.resource_pack_version }}' } else { $appVersion }
+          node scripts/asset-packs/cli.mjs build "$env:RESOURCE_BUILD_ROOT" "$packVersion"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = Get-Content -Raw "$env:RESOURCE_BUILD_ROOT/build-report.json" | ConvertFrom-Json
+          $manifest = [ordered]@{
+            packId = 'official:epl-default'
+            version = $report.packVersion
+            url = "https://github.com/Starfie1d1272/Mizar/releases/download/$env:RELEASE_TAG/$($report.archive.name)"
+            sha256 = $report.archive.sha256
+            bytes = $report.archive.bytes
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content "$env:RESOURCE_BUILD_ROOT/official-resource-manifest.json" -Encoding utf8
+
+      - name: Build Full, Core, NSIS installers, WebInstaller, and update-manifest.json
+        shell: pwsh
+        env:
+          MIZAR_CARGO_REGISTRY_CACHE_HIT: ${{ steps.cargo-cache.outputs.registry-hit }}
+          MIZAR_CARGO_TARGET_CACHE_HIT: ${{ steps.cargo-cache.outputs.target-hit }}
+          MIZAR_OFFICIAL_RESOURCE_MANIFEST: ${{ github.workspace }}/.agent-tmp/release-resources/official-resource-manifest.json
+        run: |
+          node scripts/qualification/build.mjs --output "$env:RELEASE_BUILD_ROOT" --label "$env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/qualification/core-candidate.mjs "$env:RELEASE_BUILD_ROOT"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $releaseManifest = Get-Content -Raw "$env:RELEASE_BUILD_ROOT/release-manifest.json" | ConvertFrom-Json
+          $coreManifest = Get-Content -Raw "$env:RELEASE_BUILD_ROOT/core-release-manifest.json" | ConvertFrom-Json
+          $fullDir = Join-Path $env:RELEASE_BUILD_ROOT ([IO.Path]::GetFileNameWithoutExtension($releaseManifest.archive))
+          $coreDir = Join-Path $env:RELEASE_BUILD_ROOT ([IO.Path]::GetFileNameWithoutExtension($coreManifest.archive))
+
+          choco install nsis --version=3.11 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned NSIS installation failed' }
+
+          pwsh -File scripts/qualification/create-windows-setup.ps1 `
+            -BundleRoot $fullDir `
+            -OutputRoot $env:RELEASE_BUILD_ROOT `
+            -ExtractRoot "$env:RUNNER_TEMP\setup-full-extract" `
+            -ManifestName release-manifest.json `
+            -DistributionName distribution-manifest.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          pwsh -File scripts/qualification/create-windows-setup.ps1 `
+            -BundleRoot $coreDir `
+            -OutputRoot $env:RELEASE_BUILD_ROOT `
+            -ExtractRoot "$env:RUNNER_TEMP\setup-core-extract" `
+            -ManifestName core-release-manifest.json `
+            -DistributionName core-distribution-manifest.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          node scripts/qualification/update-manifest.mjs $env:RELEASE_BUILD_ROOT "$env:RESOURCE_BUILD_ROOT/build-report.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if ($env:RELEASE_TAG -notmatch '-') {
+            pwsh -File scripts/web-installer/build.ps1 `
+              -ProductDirectory $env:RELEASE_BUILD_ROOT `
+              -CoreDirectory $coreDir `
+              -OutputDirectory $env:RELEASE_BUILD_ROOT `
+              -Qualification
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Attest update-manifest.json
+        id: attest-manifest
+        if: ${{ !contains(inputs.tag, '-') }}
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v3.0.0
+        with:
+          subject-path: ${{ github.workspace }}/.agent-tmp/release-build/update-manifest.json
+
+      - name: Attest release installers and archives
+        if: ${{ !inputs.dry_run }}
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v3.0.0
+        with:
+          subject-path: |
+            ${{ github.workspace }}/.agent-tmp/release-build/*.zip
+            ${{ github.workspace }}/.agent-tmp/release-build/*.exe
+
+      - name: Package single-layer update-envelope.json and verify required assets
+        shell: pwsh
+        run: |
+          $root = $env:RELEASE_BUILD_ROOT
+          $appVersion = $env:RELEASE_TAG.TrimStart('v')
+          $isStable = $appVersion -notmatch '-'
+          if ($isStable) {
+            $bundlePath = '${{ steps.attest-manifest.outputs.bundle-path }}'
+            if (!$bundlePath -or !(Test-Path -LiteralPath $bundlePath -PathType Leaf)) {
+              throw 'Missing Sigstore provenance bundle for update-manifest.json'
+            }
+            $manifestBytes = [IO.File]::ReadAllBytes("$root/update-manifest.json")
+            $provenance = Get-Content -Raw -LiteralPath $bundlePath | ConvertFrom-Json
+            $envelope = [ordered]@{
+              schemaVersion = 'mizar.update-envelope.v1'
+              manifestBase64 = [Convert]::ToBase64String($manifestBytes)
+              provenance = $provenance
+            }
+            $envelope | ConvertTo-Json -Depth 100 -Compress | Set-Content -LiteralPath "$root/update-envelope.json" -Encoding utf8
+
+            # Real Sigstore/TUF + workflow identity + gitSha + schema verification (runs in dry_run too)
+            $env:ENVELOPE_PATH = "$root/update-envelope.json"
+            node --input-type=module -e "
+              import { mkdtemp, readFile, rm } from 'node:fs/promises';
+              import { tmpdir } from 'node:os';
+              import { join } from 'node:path';
+              import { StableSource } from './apps/companion/dist/updates/source.js';
+              const cache = await mkdtemp(join(tmpdir(), 'mizar-tuf-'));
+              try {
+                const source = new StableSource(cache);
+                const carrier = await readFile(process.env.ENVELOPE_PATH);
+                const manifest = await source.authenticateMetadata(carrier, AbortSignal.timeout(30000));
+                if (manifest.gitSha !== process.env.GITHUB_SHA) throw new Error('gitSha mismatch');
+                if ('v' + manifest.version !== process.env.RELEASE_TAG) throw new Error('version mismatch');
+                console.log('Verified real update-envelope.json via StableSource:', manifest.version, manifest.gitSha);
+              } finally {
+                await rm(cache, { recursive: true, force: true });
+              }
+            "
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+          $packVer = if ('${{ inputs.resource_pack_version }}') { '${{ inputs.resource_pack_version }}' } else { $appVersion.Split('-')[0] }
+          $verifiedJson = node scripts/qualification/release-assets.mjs verify-local "$root" "$env:RESOURCE_BUILD_ROOT" "$env:RELEASE_TAG" "$packVer"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $verifiedList = @($verifiedJson | ConvertFrom-Json)
+
+          # 2.0 发布时删除：1.x 稳定版携带 v1.15.1 原始 machine-metadata.json 静态跳板，供 v1.15.0 自动升级至 v1.15.1 后再升新版
+          if ($isStable -and $appVersion.StartsWith('1.')) {
+            $bridgeSha = '34be456d1a74d1d1e7dcce2deec8ec492d0cd70f38eaac698994037a3a036b38'
+            $bridgePath = "$root/machine-metadata.json"
+            Invoke-WebRequest -Uri 'https://github.com/Starfie1d1272/Mizar/releases/download/v1.15.1/machine-metadata.json' -OutFile $bridgePath -UseBasicParsing
+            $actualBridgeSha = (Get-FileHash -LiteralPath $bridgePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualBridgeSha -ne $bridgeSha) {
+              throw "v1.15.1 machine-metadata.json SHA-256 mismatch: $actualBridgeSha !== $bridgeSha"
+            }
+            $verifiedList += [pscustomobject]@{
+              name = 'machine-metadata.json'
+              path = $bridgePath
+              size = (Get-Item -LiteralPath $bridgePath).Length
+              sha256 = $actualBridgeSha
+            }
+          }
+          $verifiedList | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$root/verified-assets.json" -Encoding utf8
+
+          $notesPath = "$root/release-notes.md"
+          node scripts/qualification/release-notes.mjs $appVersion $env:GITHUB_SHA $env:GITHUB_RUN_ID $notesPath
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload verified dry-run update-envelope.json artifact
+        if: ${{ inputs.dry_run && !contains(inputs.tag, '-') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: update-envelope
+          path: ${{ github.workspace }}/.agent-tmp/release-build/update-envelope.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Publish Draft GitHub Release and verify public/immutable state
+        if: ${{ !inputs.dry_run }}
+        shell: pwsh
+        run: |
+          $root = $env:RELEASE_BUILD_ROOT
+          $appVersion = $env:RELEASE_TAG.TrimStart('v')
+          $isStable = $appVersion -notmatch '-'
+          $expected = Get-Content -Raw -LiteralPath "$root/verified-assets.json" | ConvertFrom-Json
+          $assets = $expected | ForEach-Object { $_.path }
+          $prereleaseFlag = if ($isStable) { @() } else { @('--prerelease') }
+          gh release create $env:RELEASE_TAG @assets `
+            --draft `
+            --target $env:GITHUB_SHA `
+            --title "Mizar $env:RELEASE_TAG" `
+            --notes-file "$root/release-notes.md" `
+            @prereleaseFlag
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $releases = gh api "repos/$env:GH_REPO/releases?per_page=10" | ConvertFrom-Json
+          $draft = $releases | Where-Object { $_.draft -and $_.tag_name -eq $env:RELEASE_TAG } | Select-Object -First 1
+          if (!$draft) { throw "Draft release not found for $env:RELEASE_TAG" }
+          $draft | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath "$root/draft-release.json" -Encoding utf8
+          node scripts/qualification/release-assets.mjs verify-remote "$root/draft-release.json" - "$root/verified-assets.json" "$env:RELEASE_TAG" "$env:GITHUB_SHA" draft
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          gh api --method PATCH "repos/$env:GH_REPO/releases/$($draft.id)" -F draft=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          gh api "repos/$env:GH_REPO/releases/tags/$env:RELEASE_TAG" | Set-Content -LiteralPath "$root/published-release.json" -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh api "repos/$env:GH_REPO/git/ref/tags/$env:RELEASE_TAG" | Set-Content -LiteralPath "$root/published-ref.json" -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $summaryJson = node scripts/qualification/release-assets.mjs verify-remote "$root/published-release.json" "$root/published-ref.json" "$root/verified-assets.json" "$env:RELEASE_TAG" "$env:GITHUB_SHA" published
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $summary = $summaryJson | ConvertFrom-Json
+          if ($summary.immutable -ne $true) {
+            throw "GitHub Immutable Releases must be enabled at repository level (immutable=$($summary.immutable))."
+          }

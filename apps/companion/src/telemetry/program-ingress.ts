@@ -19,13 +19,12 @@ export function registerProgramIngress(
   options: {
     token: string;
     clock: GsiIngressOptions['clock'];
-    sequenceSource: GsiIngressOptions['sequenceSource'];
     onAcceptedRaw: GsiIngressOptions['onAcceptedRaw'];
     onObservation: GsiIngressOptions['onObservation'];
     onGsiDiagnostics: GsiIngressOptions['onGsiDiagnostics'];
     managedSource: ReturnType<typeof registerManagedSourceRoutes>;
     readDemo: () => DemoTestController;
-    currentRecorder: () => CaptureRecorder;
+    recorder: CaptureRecorder;
     runtimeObservation: ReturnType<typeof observeRuntime>;
     performanceContext: PerformanceWindow | undefined;
     debugEvidenceStore: DebugEvidenceStore;
@@ -40,7 +39,7 @@ export function registerProgramIngress(
 ): void {
   const {
     managedSource,
-    currentRecorder,
+    recorder,
     runtimeObservation,
     performanceContext,
     debugEvidenceStore,
@@ -55,8 +54,7 @@ export function registerProgramIngress(
     classifySource: (sourceId) => managedSource.classify(sourceId),
     canAccept: () => options.readDemo().canAcceptGsi(),
     canRecord: () => options.readDemo().get().active !== true,
-    recorder: currentRecorder,
-    ...(options.sequenceSource === undefined ? {} : { sequenceSource: options.sequenceSource }),
+    recorder,
     onAcceptedRaw: (input) => {
       runtimeObservation.acceptRaw(input);
       if (performanceContext?.shouldSample(input.receivedMonotonicMs))

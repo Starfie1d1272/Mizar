@@ -10,7 +10,6 @@ import {
   obsOutputCommandSchema,
 } from '@mizar/protocol/obs';
 import type { GameAudioController } from './audio-policy-controller.js';
-import type { MusicAudioRecovery } from '../music/device.js';
 import { ObsOutputError } from './outputs.js';
 import { ObsActionError, obsActionMessage } from './action-error.js';
 import type { ObsNativeEvidence } from './native-evidence.js';
@@ -43,8 +42,7 @@ const outputMessages: Record<ObsOutputError['code'], string> = {
   obs_output_failed: 'OBS 操作未完成，请检查 OBS 配置与版本，再查看诊断。',
   obs_output_unconfirmed: '操作结果尚未确认，请等待 OBS 重新连接后核对，勿重复操作。',
 };
-const commentaryRecoveryMessage =
-  '上次解说来源切换结果未确认，Mizar 暂不能更改解说选择。请在 OBS 核对音源和电平、录制试听，并保存诊断包排查。';
+
 function outputFailure(error: ObsOutputError) {
   const code = Object.hasOwn(outputMessages, error.code) ? error.code : 'obs_output_failed';
   return { error: code, message: error.message || outputMessages[code] };
@@ -61,7 +59,6 @@ export function registerObsRoutes(
     readonly outputStartValidity?: () => () => boolean;
     readonly runtimeControlToken?: string;
     readonly gameAudio?: GameAudioController;
-    readonly musicAudio?: () => MusicAudioRecovery | undefined;
     readonly prepareMusic?: (valid: () => boolean, guard: (obs: ObsRpc) => ObsRpc) => Promise<void>;
     readonly readCaptureEvidence?: () => Promise<ObsNativeEvidence>;
   },
@@ -153,7 +150,7 @@ export function registerObsRoutes(
     if (!allowed(request.headers.origin))
       return reply.code(403).send({ error: 'operator_origin_forbidden' });
     try {
-      return { ok: true, findings: await options.adapter.audio.prepareCommentaryAudio() };
+      return { ok: true, findings: await options.adapter.audio.prepareAudio('commentary') };
     } catch (error) {
       request.log.error(
         {
@@ -203,16 +200,10 @@ export function registerObsRoutes(
     if (!result.success) return reply.code(400).send({ error: 'commentary_invalid' });
     try {
       return await options.adapter.audio.setCommentaryMode(result.data.mode, result.data.revision);
-    } catch (error) {
+    } catch {
       return reply.code(409).send({
         error: 'commentary_changed',
-        message:
-          error instanceof Error &&
-          error.message === 'commentary_binding_change_requires_independent'
-            ? '已有解说来源与此选择不一致，请先在 OBS 核对；桌面声音保持不变。'
-            : error instanceof Error && error.message === 'commentary_switch_recovery_required'
-              ? commentaryRecoveryMessage
-              : '设置未确认，请核对后重试。',
+        message: '设置未确认，请核对后重试。',
       });
     }
   });
@@ -236,25 +227,19 @@ export function registerObsRoutes(
       if (!allowed(request.headers.origin))
         return reply.code(403).send({ error: 'operator_origin_forbidden' });
       const parsed = z
-        .object({ revision: z.string().uuid(), selectionId: z.string().uuid() })
+        .object({ revision: z.string().uuid(), inputUuid: z.string().min(1).max(256) })
         .strict()
         .safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error: 'commentary_invalid' });
       try {
         return await options.adapter.audio.selectCommentaryApplication(
-          parsed.data.selectionId,
+          parsed.data.inputUuid,
           parsed.data.revision,
         );
-      } catch (error) {
+      } catch {
         return reply.code(409).send({
           error: 'commentary_changed',
-          message:
-            error instanceof Error &&
-            error.message === 'commentary_binding_change_requires_independent'
-              ? '已有解说来源与此选择不一致，请先在 OBS 核对；桌面声音保持不变。'
-              : error instanceof Error && error.message === 'commentary_switch_recovery_required'
-                ? commentaryRecoveryMessage
-                : '设置未确认，请重新读取应用并核对。',
+          message: '设置未确认，请重新读取应用并核对。',
         });
       }
     },
@@ -263,40 +248,15 @@ export function registerObsRoutes(
     if (!allowed(request.headers.origin))
       return reply.code(403).send({ error: 'operator_origin_forbidden' });
     const parsed = z
-      .discriminatedUnion('mode', [
-        z
-          .object({
-            revision: z.string().uuid(),
-            mode: z.literal('desktop'),
-            selectionId: z.string().uuid().optional(),
-          })
-          .strict(),
-        z.object({ revision: z.string().uuid(), mode: z.literal('independent') }).strict(),
-        z.object({ revision: z.string().uuid(), mode: z.literal('cancel') }).strict(),
-        z.object({ revision: z.string().uuid(), mode: z.literal('recover') }).strict(),
-      ])
+      .object({ revision: z.string().uuid(), mode: z.enum(['desktop', 'independent']) })
+      .strict()
       .safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'audio_mode_invalid' });
     try {
-      if (parsed.data.mode === 'cancel')
-        return { ok: true, ...(await options.adapter.audio.cancelAudioWait(parsed.data.revision)) };
       if (!options.gameAudio) throw new Error('audio_policy_unavailable');
       const command = parsed.data;
-      const music = options.musicAudio?.();
-      if (!music) throw new Error('music_unavailable');
       const result = await options.gameAudio.switchMode(() =>
-        command.mode === 'recover'
-          ? options.adapter.audio
-              .recoverAudioMode(music, undefined, command.revision)
-              .then(() => ({}))
-          : command.mode === 'independent'
-            ? options.adapter.audio.requestIndependentMode(command.revision, music)
-            : options.adapter.audio.switchAudioMode(
-                command.revision,
-                'desktop',
-                command.selectionId,
-                music,
-              ),
+        options.adapter.audio.switchAudioMode(command.revision, command.mode),
       );
       return { ok: true, ...result };
     } catch (error) {
@@ -314,28 +274,18 @@ export function registerObsRoutes(
       } catch {
         // Diagnostic failures must not replace the operation's result.
       }
+      const reason = error instanceof Error ? error.message : '';
+      const messages: Record<string, string> = {
+        audio_commentary_unavailable: '解说来源尚未就绪，桌面混音仍可用。请启动解说应用后重试。',
+        audio_nested_shared_path: '音频来源与其他场景共用，请为 Mizar 单独设置音源后重试。',
+        audio_global_path_unresolved: '请在 OBS 停用重复的全局音频后重试。',
+        audio_revision_changed: '音频设置已变化，请刷新后重试。',
+      };
       return reply.code(409).send({
-        error:
-          error instanceof Error && error.message === 'audio_desktop_choice_required'
-            ? 'audio_desktop_choice_required'
-            : 'audio_mode_unavailable',
+        error: 'audio_mode_unavailable',
         message:
-          error instanceof Error && error.message === 'audio_desktop_choice_required'
-            ? '检测到多个 OBS 桌面音频来源，请选择来源并在 OBS 核对其播放设备。'
-            : error instanceof Error && error.message === 'audio_commentary_unavailable'
-              ? '解说来源尚未就绪，桌面混音仍可用。'
-              : error instanceof Error &&
-                  (error.message.startsWith('audio_nested_shared_path:') ||
-                    error.message.startsWith('audio_video_path_unresolved:'))
-                ? `来源“${decodeURIComponent(error.message.split(':')[1] ?? '')}”也用于场景“${decodeURIComponent(error.message.split(':')[2] ?? '')}”；请为 Mizar 单独设置该来源后重试。`
-                : error instanceof Error && error.message.startsWith('audio_monitor_shared:')
-                  ? `来源“${error.message.slice('audio_monitor_shared:'.length)}”也用于其他场景或全局音频；请为 Mizar 单独设置该来源后重试。`
-                  : error instanceof Error &&
-                      error.message.startsWith('audio_global_path_unresolved:')
-                    ? `OBS 全局音频来源“${error.message.slice('audio_global_path_unresolved:'.length)}”与目标重复，请在 OBS 停用该来源后重试。`
-                    : parsed.data.mode === 'recover'
-                      ? '音频恢复尚未确认。请核对 OBS 连接和当前场景集合后重试；原恢复记录已保留。'
-                      : '切换结果未确认，请立即在 OBS 核对直播电平和当前音源；如无声，请手动恢复可用来源，勿反复切换。',
+          (Object.hasOwn(messages, reason) ? messages[reason] : undefined) ??
+          '切换结果未确认，请在 OBS 核对音源与直播电平，再重新应用目标模式。',
       });
     }
   });
@@ -381,7 +331,6 @@ export function registerObsRoutes(
         audio_device_monitor_conflict:
           '新设备会改变当前监听回采路径。请先在 OBS 中核对相关音源的监听与节目输出，再更换设备。',
         audio_device_monitor_unknown: '无法确认当前监听回采路径，请在 OBS 中核对后重试。',
-        audio_mode_pending: '请先完成或恢复当前音频切换，再更换设备。',
         audio_devices_changed: '设备或音频配置已变化，请重新读取设备后选择。',
         audio_devices_prepare_required: '固定音源身份未确认，请先修复场景与音频，再重新读取设备。',
         video_output_active: 'OBS 正在输出，请停止直播与录像后再更换设备。',
@@ -419,13 +368,10 @@ export function registerObsRoutes(
     try {
       await options.adapter.audio.bindAudio(parsed.data);
       return { ok: true };
-    } catch (error) {
+    } catch {
       return reply.code(409).send({
         error: 'audio_binding_changed',
-        message:
-          error instanceof Error && error.message === 'commentary_switch_recovery_required'
-            ? commentaryRecoveryMessage
-            : '绑定结果未确认，请刷新 OBS 来源后核对。',
+        message: '绑定结果未确认，请刷新 OBS 来源后核对。',
       });
     }
   });
@@ -566,7 +512,7 @@ export function registerObsRoutes(
           return reply
             .code(409)
             .send({ error: 'preparation_changed', message: '制作状态已变化，请重试。' });
-        const result = await options.adapter.beginCaptureWarmup(parsed.data, current);
+        const result = await options.adapter.beginCaptureWarmup(current);
         if ('transactionId' in result && result.transactionId) id = result.transactionId;
         if (!current()) {
           if (id) await options.adapter.releaseCaptureWarmup(id);
@@ -813,7 +759,7 @@ export function registerObsRoutes(
           };
         }
         if (action === 'audio-setup') {
-          await options.adapter.setupAudio();
+          await options.adapter.audio.prepareAudio('all');
           return { ok: true };
         }
         if (action === 'open') {

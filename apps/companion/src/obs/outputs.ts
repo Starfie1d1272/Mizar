@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { EventSubscription, OBSWebSocket, OBSWebSocketError } from 'obs-websocket-js';
+import { OBSWebSocketError } from 'obs-websocket-js';
+import type { ObsConnection } from './connection.js';
 import type {
   ObsOutputCommand,
   ObsOutputResult,
@@ -13,7 +14,6 @@ import { OBS_COLLECTION } from './desired-state.js';
 
 const REQUEST_MS = 4000;
 const CONFIRM_MS = 8000;
-const RETRY_MS = 1500;
 const kinds = ['stream', 'record'] as const;
 const requests = {
   stream: { start: 'StartStream', stop: 'StopStream' },
@@ -84,50 +84,23 @@ function nonnegative(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-async function bounded<T>(task: Promise<T>, ms = REQUEST_MS): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      task,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('OBS output timeout')), ms);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** One observed output state for all operator windows. Never retries a mutation. */
 export class ObsOutputController {
   private values: Record<ObsOutputKind, ObsOutputStatus> = { stream: unknown(), record: unknown() };
-  private client: OBSWebSocket | undefined;
-  private generation = 0;
   private events = { stream: 0, record: 0 };
   private unconfirmedStart = { stream: false, record: false };
   private transitionAt = { stream: 0, record: 0 };
   private streamBytes: number | undefined;
   private streamSample: { bytes: number; at: number; durationMs: number } | undefined;
-  private connecting: Promise<void> | undefined;
+  private readonly connection: ObsConnection;
+  private readonly subscriptions: (() => void)[] = [];
   private reading: Promise<void> | undefined;
-  private retry: ReturnType<typeof setTimeout> | undefined;
-  private reconnectDelay = RETRY_MS;
   private closed = false;
   private ready = false;
   private hasConnected = false;
   private programIdentity: { endpoint: string; collection: string; scene: string } | undefined;
-  private programIdentityEpoch = 0;
-  // Broader than the UI output revision: every observed takeover invalidates a
-  // capture warmup, even when its final output state matches the prior snapshot.
-  private warmupGeneration = 0;
-  // Unlike warmupGeneration, owned scene and input writes do not invalidate this
-  // lease. Every observed output transition does, even if it returns to idle.
-  private preparationOutputGeneration = 0;
-  // Update safety follows real observations and commands, not repeated failed
-  // connection attempts while both outputs remain unknown and OBS is absent.
-  private outputObservationGeneration = 0;
-  // Configuration freshness is separate from output transitions and scene-control intent.
-  private preparationConfigurationGeneration = 0;
+  private outputVersion = 0;
+  private configurationVersion = 0;
   private readonly warmupExtraOutputs: Record<
     'replay' | 'virtual',
     'idle' | 'starting' | 'active' | 'stopping' | 'unknown'
@@ -151,10 +124,6 @@ export class ObsOutputController {
       kind: 'scene' | 'collection' | 'collection-changing' | 'disconnected' | 'outputs-idle',
       name?: string,
     ) => void = () => undefined,
-    private readonly ownedPreparationEvent: (
-      event: string,
-      data: Record<string, unknown>,
-    ) => boolean = () => false,
     private readonly onCollectionSceneItemEvent?: (
       event:
         | {
@@ -166,7 +135,11 @@ export class ObsOutputController {
         | { kind: 'collection-ready'; collectionName: string },
     ) => void,
     private readonly onConfigurationChanged?: () => void,
-  ) {}
+    private readonly expectsScene: (sceneUuid: string) => boolean = () => false,
+  ) {
+    this.connection = config.connection;
+    this.subscribe();
+  }
 
   get busy(): boolean {
     return kinds.some((kind) => {
@@ -209,15 +182,10 @@ export class ObsOutputController {
   // Media playback settings are not part of visual/capture/device preparation.
   // Classify by observed UUID and immutable kind, never by a display name.
   private mediaInputUuids = new Set<string>();
-  private mediaInputGeneration = 0;
-  preparationInputsGeneration(): number | null {
-    return this.canObservePreparation() ? this.mediaInputGeneration : null;
-  }
-  observePreparationInputs(inputs: unknown, generation: number | null): void {
+  observePreparationInputs(inputs: unknown, epoch: number): void {
     if (
-      generation === null ||
       !this.canObservePreparation() ||
-      generation !== this.mediaInputGeneration ||
+      epoch !== this.configurationEpoch ||
       this.warmupCollectionChanging ||
       !Array.isArray(inputs)
     )
@@ -245,24 +213,16 @@ export class ObsOutputController {
     );
   }
 
-  preparationConfigurationEpoch(): number {
-    return this.preparationConfigurationGeneration;
+  get configurationEpoch(): number {
+    return this.configurationVersion;
+  }
+
+  get outputEpoch(): number {
+    return this.outputVersion;
   }
 
   hasConfirmedIdleOutputs(): boolean {
     return this.captureWarmupBlockReason() === null;
-  }
-
-  captureWarmupGeneration(): number | null {
-    return this.hasConfirmedIdleOutputs() ? this.warmupGeneration : null;
-  }
-
-  preparationOutputEpoch(): number {
-    return this.preparationOutputGeneration;
-  }
-
-  outputObservationEpoch(): number {
-    return this.outputObservationGeneration;
   }
 
   captureWarmupBlockReason(): string | null {
@@ -312,8 +272,8 @@ export class ObsOutputController {
   }
 
   waitForAutomaticAudioConnection(): boolean {
-    if (this.ready) return false;
-    if (!this.closed && !this.retry && !this.connecting) void this.connect().catch(() => undefined);
+    if (this.connection.connected) return false;
+    void this.connection.connect().catch(() => undefined);
     return true;
   }
 
@@ -335,9 +295,7 @@ export class ObsOutputController {
     const previous = this.values[kind];
     if (previous.phase === phase && previous.active === active) return;
     const wasIdle = this.hasConfirmedIdleOutputs();
-    this.outputObservationGeneration++;
-    this.preparationOutputGeneration++;
-    this.warmupGeneration++;
+    this.outputVersion++;
     const next = { ...previous, phase, active, revision: randomUUID() };
     if (kind === 'stream' && phase !== 'active') {
       this.streamSample = undefined;
@@ -347,57 +305,27 @@ export class ObsOutputController {
     if (!suppressIdleNotice) this.notifyOutputsIdle(wasIdle);
   }
 
-  private invalidate(client?: OBSWebSocket, retry = true): void {
-    if (client && this.client !== client) return;
+  private invalidate(): void {
     this.mediaInputUuids.clear();
-    this.mediaInputGeneration++;
-    if (this.ready) this.outputObservationGeneration++;
-    this.preparationOutputGeneration++;
-    // A failed reconnect has no configuration to revoke; explicit reset still does.
-    if (this.ready || !client) {
-      this.preparationConfigurationGeneration++;
-      this.onConfigurationChanged?.();
-    }
-    this.warmupGeneration++;
+    this.outputVersion++;
+    this.configurationVersion++;
+    this.onConfigurationChanged?.();
     this.streamBytes = undefined;
+    this.streamSample = undefined;
     this.warmupExtraOutputs.replay = 'unknown';
     this.warmupExtraOutputs.virtual = 'unknown';
     this.warmupCollectionChanging = false;
     this.warmupExitStarted = false;
-    const old = this.client;
-    this.client = undefined;
-    // Closing our own observer is not an external OBS disconnection.
-    if (this.ready && !this.closed) this.observeProgram('disconnected');
     this.ready = false;
-    this.generation++;
-    this.connecting = undefined;
     this.reading = undefined;
     for (const kind of kinds) this.update(kind, 'unknown', null);
-    if (old) void old.disconnect().catch(() => undefined);
-    if (retry && !this.closed && !this.retry) {
-      this.retry = setTimeout(() => {
-        this.retry = undefined;
-        void this.read().catch(() => undefined);
-      }, this.reconnectDelay);
-      this.retry.unref();
-      this.reconnectDelay = Math.min(15_000, this.reconnectDelay * 2);
-    }
-  }
-
-  reset(): void {
-    clearTimeout(this.retry);
-    this.retry = undefined;
-    this.reconnectDelay = RETRY_MS;
-    this.invalidate(undefined, false);
+    if (!this.closed) this.observeProgram('disconnected');
   }
 
   async close(): Promise<void> {
     this.closed = true;
-    clearTimeout(this.retry);
-    this.retry = undefined;
-    const client = this.client;
+    for (const stop of this.subscriptions) stop();
     this.invalidate();
-    await client?.disconnect().catch(() => undefined);
   }
 
   private event(kind: ObsOutputKind, event: { outputState: string; outputActive: boolean }): void {
@@ -426,8 +354,7 @@ export class ObsOutputController {
               : 'OBS 已停止本次录像启动，未确认录像开始。请在 OBS 核对后重试。',
         });
     }
-    this.preparationOutputGeneration++;
-    this.warmupGeneration++;
+    this.outputVersion++;
     this.events[kind]++;
     const phases: Record<string, ObsOutputPhase> = {
       OBS_WEBSOCKET_OUTPUT_STARTING: 'starting',
@@ -451,25 +378,23 @@ export class ObsOutputController {
     }
   }
 
-  private async connect(): Promise<void> {
-    if (this.closed) throw new Error('OBS outputs closed');
-    if (this.ready) return;
-    if (this.connecting) return this.connecting;
-    if (this.retry) throw new Error('OBS reconnect scheduled');
-    const generation = this.generation;
-    const client = new OBSWebSocket();
-    this.client = client;
-    const current = () => this.client === client && this.generation === generation && !this.closed;
-    client.on('StreamStateChanged', (event) => {
+  private subscribe(): void {
+    const client = this.connection;
+    const subscribe: ObsConnection['subscribe'] = (event, listener) => {
+      const stop = client.subscribe(event, listener);
+      this.subscriptions.push(stop);
+      return stop;
+    };
+    const current = () => !this.closed && client.connected;
+    subscribe('StreamStateChanged', (event) => {
       if (current()) this.event('stream', event);
     });
-    client.on('RecordStateChanged', (event) => {
+    subscribe('RecordStateChanged', (event) => {
       if (current()) this.event('record', event);
     });
-    client.on('CurrentProgramSceneChanged', (event) => {
+    subscribe('CurrentProgramSceneChanged', (event) => {
       if (current()) {
-        this.warmupGeneration++;
-        this.programIdentityEpoch++;
+        if (!this.expectsScene(event.sceneUuid)) this.outputVersion++;
         if (this.programIdentity)
           this.programIdentity = {
             ...this.programIdentity,
@@ -480,11 +405,10 @@ export class ObsOutputController {
         this.observeProgram('scene', event.sceneUuid);
       }
     });
-    client.on('CurrentSceneCollectionChanged', (event) => {
+    subscribe('CurrentSceneCollectionChanged', (event) => {
       if (current()) {
-        this.warmupGeneration++;
+        this.configurationVersion++;
         this.warmupCollectionChanging = false;
-        this.programIdentityEpoch++;
         if (this.programIdentity)
           this.programIdentity = { ...this.programIdentity, collection: event.sceneCollectionName };
         this.observeProgram('collection', event.sceneCollectionName);
@@ -495,26 +419,20 @@ export class ObsOutputController {
           });
       }
     });
-    client.on('CurrentSceneCollectionChanging', (event) => {
+    subscribe('CurrentSceneCollectionChanging', (event) => {
       if (current()) {
         this.mediaInputUuids.clear();
-        this.mediaInputGeneration++;
-        this.warmupGeneration++;
+        this.configurationVersion++;
         this.warmupCollectionChanging = true;
-        this.programIdentityEpoch++;
         this.observeProgram('collection-changing', event.sceneCollectionName);
       }
     });
-    const invalidateWarmup = () => {
-      if (current()) this.warmupGeneration++;
-    };
     const extraOutput = (
       kind: 'replay' | 'virtual',
       event: { outputActive: boolean; outputState: string },
     ) => {
       if (!current()) return;
-      this.preparationOutputGeneration++;
-      this.warmupGeneration++;
+      this.outputVersion++;
       const phases: Record<string, typeof this.warmupExtraOutputs.replay> = {
         OBS_WEBSOCKET_OUTPUT_STARTING: 'starting',
         OBS_WEBSOCKET_OUTPUT_STARTED: 'active',
@@ -530,8 +448,8 @@ export class ObsOutputController {
       if (phase === 'starting' || phase === 'stopping') this.extraTransitionAt[kind] = Date.now();
       this.notifyOutputsIdle(wasIdle);
     };
-    client.on('ReplayBufferStateChanged', (event) => extraOutput('replay', event));
-    client.on('VirtualcamStateChanged', (event) => extraOutput('virtual', event));
+    subscribe('ReplayBufferStateChanged', (event) => extraOutput('replay', event));
+    subscribe('VirtualcamStateChanged', (event) => extraOutput('virtual', event));
     for (const event of [
       'SceneCreated',
       'SceneRemoved',
@@ -548,8 +466,15 @@ export class ObsOutputController {
       'CurrentProfileChanging',
       'CurrentProfileChanged',
     ] as const)
-      client.on(event, (data) => {
+      subscribe(event, (data) => {
         if (!current()) return;
+        if (
+          event === 'InputRemoved' &&
+          data &&
+          'inputUuid' in data &&
+          typeof data.inputUuid === 'string'
+        )
+          this.mediaInputUuids.delete(data.inputUuid);
         if (
           event === 'SceneItemEnableStateChanged' &&
           (!this.programIdentity || this.programIdentity.collection === OBS_COLLECTION)
@@ -571,124 +496,78 @@ export class ObsOutputController {
               sceneItemEnabled: item.sceneItemEnabled,
             });
         }
-        if (
-          (event !== 'InputSettingsChanged' || this.preparationSettingsChanged(data)) &&
-          !this.ownedPreparationEvent(event, data as unknown as Record<string, unknown>)
-        ) {
-          this.preparationConfigurationGeneration++;
+        if (event !== 'InputSettingsChanged' || this.preparationSettingsChanged(data)) {
+          this.configurationVersion++;
           this.onConfigurationChanged?.();
         }
       });
-    client.on('InputSettingsChanged', invalidateWarmup);
-    client.on('InputRemoved', invalidateWarmup);
-    client.on('InputNameChanged', invalidateWarmup);
-    client.on('ExitStarted', () => {
+    subscribe('ExitStarted', () => {
       if (current()) {
-        this.preparationOutputGeneration++;
-        this.warmupGeneration++;
+        this.outputVersion++;
         this.warmupExitStarted = true;
       }
     });
-    client.on('ConnectionClosed', () => {
-      if (current()) this.invalidate(client);
+    subscribe('ConnectionClosed', () => this.invalidate());
+    subscribe('ready', () => {
+      void this.read().catch(() => undefined);
     });
-    // ConnectionClosed owns invalidation; an error alone need not mean the socket is closed.
-    client.on('ConnectionError', () => undefined);
-    const task = (async () => {
-      const config = await this.config.read();
-      try {
-        if (!current()) throw new Error('OBS connection superseded');
-        await bounded(
-          client
-            .connect(`ws://${config.host}:${config.port}`, config.password, {
-              eventSubscriptions:
-                EventSubscription.Outputs |
-                EventSubscription.Scenes |
-                EventSubscription.SceneItems |
-                EventSubscription.SceneItemTransformChanged |
-                EventSubscription.Config |
-                EventSubscription.Inputs |
-                EventSubscription.General,
-            })
-            .then(async (result) => {
-              if (!current()) await client.disconnect();
-              return result;
-            }),
-        );
-        if (!current()) {
-          await client.disconnect();
-          throw new Error('OBS connection superseded');
-        }
-        await this.refresh(client, generation);
-        const priorIdentity = this.programIdentity;
-        const identityEpoch = this.programIdentityEpoch;
-        const [collection, scene] = await bounded(
-          Promise.all([
-            client.call('GetSceneCollectionList'),
-            client.call('GetCurrentProgramScene'),
-          ]),
-        ).catch((error: unknown) => {
-          this.diagnostic(error, config.password);
-          return [undefined, undefined] as const;
-        });
-        if (!current() || identityEpoch !== this.programIdentityEpoch)
-          throw new Error('OBS program identity changed during reconnect');
-        const identity =
-          typeof collection?.currentSceneCollectionName === 'string' &&
-          typeof scene?.currentProgramSceneName === 'string'
-            ? {
-                endpoint: `${config.host}:${config.port}`,
-                collection: collection.currentSceneCollectionName,
-                scene:
-                  typeof scene.currentProgramSceneUuid === 'string'
-                    ? `uuid:${scene.currentProgramSceneUuid}`
-                    : `name:${scene.currentProgramSceneName}`,
-              }
-            : undefined;
-        // Missing program identity must not disable output controls. It cannot,
-        // however, justify resuming automatic scene intent after a disconnect.
-        if (this.hasConnected) {
-          if (
-            !identity ||
-            !priorIdentity ||
-            priorIdentity.endpoint !== identity.endpoint ||
-            priorIdentity.collection !== identity.collection
-          )
-            this.observeProgram('collection', identity?.collection);
-          else if (priorIdentity.scene !== identity.scene)
-            this.observeProgram('scene', scene?.currentProgramSceneUuid);
-        }
-        this.programIdentity = identity;
-        if (!current()) throw new Error('OBS connection superseded');
-        const reconnected = this.hasConnected;
-        this.ready = true;
-        this.reconnectDelay = RETRY_MS;
-        this.outputObservationGeneration++;
-        this.hasConnected = true;
-        this.onConfigurationChanged?.();
-        if (this.hasConfirmedIdleOutputs()) this.observeProgram('outputs-idle');
-        if (reconnected && identity?.collection === OBS_COLLECTION)
-          this.onCollectionSceneItemEvent?.({
-            kind: 'collection-ready',
-            collectionName: identity.collection,
-          });
-      } catch (error) {
-        this.diagnostic(error, config.password);
-        if (current()) this.invalidate(client);
-        throw error;
-      }
-    })();
-    this.connecting = task;
-    try {
-      await task;
-    } finally {
-      if (this.connecting === task) this.connecting = undefined;
+  }
+
+  private async initialize(epoch: number): Promise<void> {
+    const priorIdentity = this.programIdentity;
+    const outputEpoch = this.outputEpoch;
+    const collectionGeneration = this.connection.observationContext().collectionGeneration;
+    const [collection, scene] = await Promise.all([
+      this.query(
+        this.connection.call('GetSceneCollectionList', undefined, { epoch, timeoutMs: REQUEST_MS }),
+      ),
+      this.query(
+        this.connection.call('GetCurrentProgramScene', undefined, { epoch, timeoutMs: REQUEST_MS }),
+      ),
+    ]);
+    if (epoch !== this.connection.epoch || this.closed)
+      throw new Error('OBS connection superseded');
+    const identity =
+      outputEpoch === this.outputEpoch &&
+      collectionGeneration === this.connection.observationContext().collectionGeneration &&
+      typeof collection?.currentSceneCollectionName === 'string' &&
+      typeof scene?.currentProgramSceneName === 'string'
+        ? {
+            endpoint: this.connection.endpoint!,
+            collection: collection.currentSceneCollectionName,
+            scene:
+              typeof scene.currentProgramSceneUuid === 'string'
+                ? `uuid:${scene.currentProgramSceneUuid}`
+                : `name:${scene.currentProgramSceneName}`,
+          }
+        : undefined;
+    if (this.hasConnected) {
+      if (
+        !identity ||
+        !priorIdentity ||
+        priorIdentity.endpoint !== identity.endpoint ||
+        priorIdentity.collection !== identity.collection
+      )
+        this.observeProgram('collection', identity?.collection);
+      else if (priorIdentity.scene !== identity.scene)
+        this.observeProgram('scene', scene?.currentProgramSceneUuid);
     }
+    this.programIdentity = identity;
+    this.ready = true;
+    this.outputVersion++;
+    this.hasConnected = true;
+    this.onConfigurationChanged?.();
+    if (this.hasConfirmedIdleOutputs()) this.observeProgram('outputs-idle');
+    if (identity?.collection === OBS_COLLECTION)
+      this.onCollectionSceneItemEvent?.({
+        kind: 'collection-ready',
+        collectionName: identity.collection,
+      });
   }
 
   private async query<T>(request: Promise<T>): Promise<T | null> {
     try {
-      return await bounded(request);
+      return await request;
     } catch (error) {
       const config = await this.config.read();
       this.diagnostic(error, config.password);
@@ -696,30 +575,38 @@ export class ObsOutputController {
     }
   }
 
-  private async refresh(client: OBSWebSocket, generation: number): Promise<void> {
+  private async refresh(epoch: number): Promise<void> {
     const wasIdle = this.hasConfirmedIdleOutputs();
     const versions = { ...this.events };
-    const extraVersion = this.warmupGeneration;
+    const extraVersion = this.outputEpoch;
     const [stream, record, replay, virtual] = await Promise.all([
-      this.query(client.call('GetStreamStatus')),
-      this.query(client.call('GetRecordStatus')),
       this.query(
-        client.call('GetReplayBufferStatus').catch((error: unknown) => {
-          // OBS reports an absent replay output, not an unknown activity state.
-          if (
-            error instanceof OBSWebSocketError &&
-            error.code === 604 &&
-            error.message === 'Replay buffer is not available.'
-          )
-            return { outputActive: false };
-          throw error;
-        }),
+        this.connection.call('GetStreamStatus', undefined, { epoch, timeoutMs: REQUEST_MS }),
       ),
-      this.query(client.call('GetVirtualCamStatus')),
+      this.query(
+        this.connection.call('GetRecordStatus', undefined, { epoch, timeoutMs: REQUEST_MS }),
+      ),
+      this.query(
+        this.connection
+          .call('GetReplayBufferStatus', undefined, { epoch, timeoutMs: REQUEST_MS })
+          .catch((error: unknown) => {
+            // OBS reports an absent replay output, not an unknown activity state.
+            if (
+              error instanceof OBSWebSocketError &&
+              error.code === 604 &&
+              error.message === 'Replay buffer is not available.'
+            )
+              return { outputActive: false };
+            throw error;
+          }),
+      ),
+      this.query(
+        this.connection.call('GetVirtualCamStatus', undefined, { epoch, timeoutMs: REQUEST_MS }),
+      ),
     ]);
-    if (this.client !== client || this.generation !== generation || this.closed)
+    if (this.connection.epoch !== epoch || this.closed)
       throw new Error('OBS connection superseded');
-    const extrasCurrent = extraVersion === this.warmupGeneration;
+    const extrasCurrent = extraVersion === this.outputEpoch;
     for (const [kind, value] of [
       ['replay', replay],
       ['virtual', virtual],
@@ -729,7 +616,7 @@ export class ObsOutputController {
       if (previous === 'starting' || previous === 'stopping') {
         if (Date.now() - this.extraTransitionAt[kind] < CONFIRM_MS) continue;
         this.warmupExtraOutputs[kind] = 'unknown';
-        this.warmupGeneration++;
+        this.outputVersion++;
         continue;
       }
       const phase =
@@ -739,8 +626,7 @@ export class ObsOutputController {
             ? 'idle'
             : 'unknown';
       if (this.warmupExtraOutputs[kind] !== phase) {
-        this.warmupGeneration++;
-        this.preparationOutputGeneration++;
+        this.outputVersion++;
         this.warmupExtraOutputs[kind] = phase;
       }
     }
@@ -831,18 +717,22 @@ export class ObsOutputController {
   }
 
   async read(): Promise<ObsOutputsStatus> {
-    await this.connect();
-    const client = this.client;
-    if (!client || !this.ready) throw new Error('OBS unavailable');
+    if (this.closed) throw new Error('OBS outputs closed');
+    await this.connection.connect();
+    const epoch = this.connection.epoch;
     if (!this.reading) {
-      const task = this.refresh(client, this.generation).catch((error: unknown) => {
-        if (this.client === client) {
-          this.warmupExtraOutputs.replay = 'unknown';
-          this.warmupExtraOutputs.virtual = 'unknown';
-          for (const kind of kinds) this.update(kind, 'unknown', null);
-        }
-        throw error;
-      });
+      const task = this.refresh(epoch)
+        .then(async () => {
+          if (!this.ready) await this.initialize(epoch);
+        })
+        .catch((error: unknown) => {
+          if (this.connection.epoch === epoch) {
+            this.warmupExtraOutputs.replay = 'unknown';
+            this.warmupExtraOutputs.virtual = 'unknown';
+            for (const kind of kinds) this.update(kind, 'unknown', null);
+          }
+          throw error;
+        });
       this.reading = task;
       void task
         .finally(() => {
@@ -884,13 +774,10 @@ export class ObsOutputController {
     if (expectedRevision !== null && state.revision !== expectedRevision)
       throw new ObsOutputError('obs_output_stale', 'OBS 状态已变化，请核对后重新操作。');
     if (!this.ready || state.active === null) throw missingOutputObservation();
-    const generation = this.generation;
+    const epoch = this.connection.epoch;
     const revision = state.revision;
-    const client = this.client!;
     this.values[output] = { ...state, pending: action };
-    this.outputObservationGeneration++;
-    this.preparationOutputGeneration++;
-    this.warmupGeneration++;
+    this.outputVersion++;
     const reached = () => {
       const current = this.values[output];
       return action === 'start'
@@ -898,10 +785,11 @@ export class ObsOutputController {
         : current.active === false && current.phase === 'idle';
     };
     try {
-      await this.read().catch((cause: unknown) => {
-        throw missingOutputObservation(cause);
-      });
-      if (generation !== this.generation)
+      if (action === 'start')
+        await this.read().catch((cause: unknown) => {
+          throw missingOutputObservation(cause);
+        });
+      if (epoch !== this.connection.epoch)
         throw new ObsOutputError('obs_output_stale', 'OBS 状态已变化，请核对后重新操作。');
       if (reached()) return this.snapshot();
       if (this.values[output].active === null) throw missingOutputObservation();
@@ -917,7 +805,10 @@ export class ObsOutputController {
       try {
         if (action === 'start') this.unconfirmedStart[output] = true;
         this.result(output, { action, state: 'pending' });
-        await bounded(client.call(requests[output][action]));
+        await this.connection.call(requests[output][action], undefined, {
+          epoch,
+          timeoutMs: REQUEST_MS,
+        });
         // A terminal event can arrive before the RPC acknowledgement.
         if (this.values[output].result?.state === 'pending')
           this.result(output, { action, state: 'accepted' });
@@ -928,7 +819,7 @@ export class ObsOutputController {
       }
       // A successful RPC only acknowledges the request. Confirm the actual output.
       const deadline = Date.now() + CONFIRM_MS;
-      while (this.generation === generation && Date.now() < deadline) {
+      while (this.connection.epoch === epoch && Date.now() < deadline) {
         const result = this.values[output].result;
         if (action === 'start' && result?.state === 'failed')
           throw new ObsOutputError('obs_output_failed', result.message ?? 'OBS 输出启动失败。');
@@ -938,7 +829,7 @@ export class ObsOutputController {
           return this.snapshot();
         }
         await this.read().catch(() => undefined);
-        if (this.generation !== generation) break;
+        if (this.connection.epoch !== epoch) break;
         if (reached()) {
           if (action === 'start') this.unconfirmedStart[output] = false;
           this.result(output, { action, state: action === 'start' ? 'started' : 'stopped' });
@@ -952,7 +843,7 @@ export class ObsOutputController {
         }
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
-      if (this.generation === generation && this.values[output].phase !== 'starting')
+      if (this.connection.epoch === epoch && this.values[output].phase !== 'starting')
         this.update(output, 'unknown', null);
       throw new ObsOutputError(
         'obs_output_unconfirmed',

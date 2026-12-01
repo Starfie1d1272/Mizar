@@ -28,7 +28,7 @@ Mizar 契约严格校验结构、版本与大小，各契约独立演进；破�
 
 默认仅监听 `127.0.0.1`，生产网页和 WebSocket 由同一服务提供。非回环查看须显式启用 `LOCAL_WEB_LAN_MODE=1` 并配置精确 `LOCAL_WEB_ALLOWED_ORIGINS`；**LAN 模式只开放公共查看，允许 Origin 不授予私有读取或写入权。**
 
-私有页面、HTTP 接口和私有 WebSocket 要求回环模式及回环 authority。权限按 HTTP 路由实际匹配的入口判断；普通请求读取 Host，绝对 URL 请求读取 URL 中的 authority。页面路径由[网页路径表](../../packages/protocol/src/local-pages.ts)和节目场景共用。普通本机写入另要求可信 Origin。Host 私有 `/operator/runtime/*` 入口另要求本次运行的 `x-runtime-token` 并拒绝网页 Origin；具体入口仍核对制作、窗口或事务资格。GSI 认证、运行时能力、验收令牌和平台凭据互相独立，不混用。
+私有页面、HTTP 接口和私有 WebSocket 要求回环模式及回环 authority。权限按 HTTP 路由实际匹配的入口判断；普通请求读取 Host，绝对 URL 请求读取 URL 中的 authority。页面路径由[网页路径表](../../packages/protocol/src/local-pages.ts)和节目场景共用。普通本机写入另要求可信 Origin。Host 私有 `/operator/runtime/*` 入口另要求本次运行的 `x-runtime-token` 并拒绝网页 Origin；具体入口仍核对制作、窗口或事务资格。GSI 认证、运行时能力和平台凭据互相独立，不混用。
 
 WebSocket 校验 Origin、子协议和消息大小，只允许服务端发送业务数据；客户端业务消息以 1008 关闭。压缩关闭，心跳和缓冲有界。客户端按页面选择 `ws:`/`wss:`。凭据和底层密钥不进入公共投影或诊断导出。诊断可保留排查必需的技术路径，但不接受任意路径采集私人文件内容；高影响操作不离线排队后静默执行。
 
@@ -213,13 +213,15 @@ Host 私有 `POST /operator/runtime/managed-source` 使用 `prepare/commit/resum
 | `POST /operator/obs/capture-warmup`、`capture-initialization`、`capture-warmup-release` | 按准备事务和租约建立、核对、清理临时捕获                                                                                                                                                                                                                              |
 | `POST /operator/obs/launch-target`                                                      | 供 Host 解析既有 OBS 启动目标，不启动进程、不回密码                                                                                                                                                                                                                   |
 
-输出启动与结构写入串行，停止命令由输出所有者去重和确认，不等待只读扫描；停止使在途准备的输出租约失效。RPC 成功后仍需事件/查询确认，未知/超时不重发。`active` 只表示 OBS 占用输出，`phase:active` 还需当前代际开始事件或新增发送字节，不能证明平台最终画面。断线/查询失败为 unknown，不当作停止。
+输出启动与结构写入串行。停止推流或录像由输出所有者通过共享 OBS 连接直发、去重和确认，并撤销在途准备的输出租约。RPC 成功后仍需事件/查询确认，未知/超时不重发。`active` 只表示 OBS 占用输出，`phase:active` 还需当前代际开始事件或新增发送字节，不能证明平台最终画面。断线/查询失败为 unknown，不当作停止。
 
-新建来源、集合结构与视频写入要求全部视频输出明确空闲。当前集合相关临时捕获租约未结束时阻止新输出；其他集合未决记录分开保全，不以旧责任阻塞当前集合。已有输出只读核对。无唯一实际窗口返回等待，不凭默认目标创建；清理只按原身份与受管变换，未知或人工修改保留责任。结束制作不隐式停止 OBS 输出。
+创建或切换集合、修复视觉结构和视频写入要求全部视频输出明确空闲。当前专用集合等待场景中仍有临时游戏捕获项目时，先完成清理再允许新输出。清理依据已登记的场景和来源 UUID，重启后也可执行。已有输出只读核对。无唯一实际窗口返回等待，不凭默认目标创建。结束制作不隐式停止 OBS 输出。
 
-状态、检查、现有设备枚举和采集证据独立于配置写入队列；旧观察不得覆盖新准备结果。`GET /local/v1/obs` 遇到代际变化返回 `409 obs_observation_changed`，客户端重新读取，不按断线或未准备处理。
+音频绑定提交当前修订与 OBS 输入 UUID，服务端按当前集合重新验证来源。应用选择按当前探测源重新枚举可用窗口，再解析提交的标识。音频模式切换只提交修订和目标模式。
 
-`programEvidence/captureDiagnostic` 区分节目是否对齐、来源启用、可选目标、尺寸及有限日志原因。场景变化标记 changed，查询失败保持未知；活动、尺寸、日志 `reported_success` 都不证明实际像素。敏感采证 GET 要求可信本机来源；无 Origin 的同源浏览器须同时满足 Fetch Metadata、Referrer、回环和本机 Host，不能仅凭缺 Origin 放行。附件/索引说明扫描范围与遗漏，不冒充完整 OBS 原日志。
+状态、检查、现有设备枚举和采集证据通过共享 OBS 连接异步读取，在配置写入队列外执行。跨代观察结果丢弃。`GET /local/v1/obs` 遇到代际变化返回 `409 obs_observation_changed`，客户端重新读取，不按断线或未准备处理。
+
+`programEvidence/captureDiagnostic` 区分节目是否对齐、来源启用、可选目标、尺寸及有限日志原因。场景变化标记 changed，查询失败保持未知；活动、尺寸、日志 `reported_success` 都不证明实际像素。敏感采证 GET 要求可信本机来源；无 Origin 的同源浏览器须同时满足 Fetch Metadata、Referrer、回环和本机 Host，不能仅凭缺 Origin 放行。支持包中的 OBS 日志收录与脱敏规则见[反馈契约](diagnostics-delivery.md)。
 
 ### OBS 配置实例归属
 
@@ -229,18 +231,18 @@ Host 私有 `POST /operator/runtime/managed-source` 使用 `prepare/commit/resum
 
 ### 本机混音控制
 
-| 入口                                                                 | 语义                                                                 |
-| -------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `GET /local/v1/mixer`、`POST /operator/mixer`                        | 有修订的固定角色混音，写后读回才 `confirmed`                         |
-| `POST /operator/obs/audio-mode`                                      | `desktop/independent/cancel/recover`，按绑定修订切换或恢复原模式事务 |
-| `GET /local/v1/obs/audio-devices`、`POST /operator/obs/audio-device` | 固定桌面/麦克风角色的短期设备候选，输出空闲时重验、写入和读回        |
-| `POST /operator/obs/remote-commentary/applications`、`application`   | 本机应用候选及一次性选择，重验连接、集合和候选，不公开窗口信息       |
-| `POST /operator/obs/commentary-prepare`、`audio-setup`               | 显式音频准备，不替代实际音轨与试听                                   |
-| `POST /operator/obs/audio-meter`                                     | 约两秒只读输入峰值采样，取消/断线/身份变化结束，不改配置             |
+| 入口                                                                 | 语义                                                           |
+| -------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `GET /local/v1/mixer`、`POST /operator/mixer`                        | 有修订的固定角色混音，核对当前绑定后根据 OBS 写入回执返回结果  |
+| `POST /operator/obs/audio-mode`                                      | 按偏好修订应用 `desktop` 或 `independent`                      |
+| `GET /local/v1/obs/audio-devices`、`POST /operator/obs/audio-device` | 固定桌面/麦克风角色的短期设备候选，输出空闲时重验、写入和读回  |
+| `POST /operator/obs/remote-commentary/applications`、`application`   | 本机应用候选及一次性选择，重验连接、集合和候选，不公开窗口信息 |
+| `POST /operator/obs/commentary-prepare`、`audio-setup`               | 显式音频准备，不替代实际音轨与试听                             |
+| `POST /operator/obs/audio-meter`                                     | 约两秒输入峰值采样，临时开启主连接的音量表事件                 |
 
-音频切换可沿已准备模式事务在输出期间进行；新增结构仍要求空闲。未知原事务保留，恢复核对 before/applied/mixed 与来源身份，不清空记录。桌面模式可直接换采集设备，但先核对新设备与全部实际监听路径；未知或将重复/丢失节目声音时返回 `audio_device_monitor_unknown/conflict`，只拒绝本次换址，不重放旧监听恢复或加载音乐库。应用未运行可等待或取消，不后台自行切换。
+音频模式可在输出期间切换，新增音源先以禁用状态创建。切换先确认旧互斥路径关闭，再启用目标路径。切换失败后可重新应用同一偏好。更换桌面采集设备前核对当前监听路径，未知或冲突时返回 `audio_device_monitor_unknown/conflict`。
 
-混音音量与音乐 master/曲目 gain 分别归属，输入电平不代表输出音轨或平台有声。OBS 版本、监听设备及回采约束见[音频架构](architecture.md#专用集合音频与迁移)。
+混音音量与音乐 master/曲目 gain 分别归属，输入电平不代表输出音轨或平台有声。OBS 版本、监听设备及回采约束见[音频架构](architecture.md#专用集合音频)。
 
 ## HUD 配置
 
@@ -303,13 +305,13 @@ Host 续租绑定当前实例与退出代次，辅助租约失效停止接收。
 
 随包早源观察器使用 Managed Protocol 2。同一组件进程的 `source` 固定，`session-start` 建立递增的 `channel`，公共 `sequence` 跨连接和世界连续递增。连接断点关闭当前 channel，世界断点切换同一 channel 内的 world，快照断点清除该世界的就绪。只有匹配当前代际的有效 `cursor` 恢复投递。诊断从持续读取的 stderr 提取 v2 健康摘要及终态，普通日志仅保留小段；诊断包可收录既有 v1 与当前 v2 的本机报告。
 
-`POST /operator/obs/use-local-connection` 需要本机操作来源。设置页提交 `useLocalSettings: true`，制作准备提交当前 `expectedRevision`，仅在尚未保存连接设置时自动尝试。两者均先核对正在运行的同用户 OBS 与监听进程，再以本机设置完成认证并保存至 Mizar。响应只确认操作结果。
+`POST /operator/obs/use-local-connection` 需要本机操作来源。设置页提交 `useLocalSettings: true`，制作准备提交当前 `expectedRevision`，仅在尚未保存连接设置时自动尝试。两者均先核对正在运行的同用户 OBS 与监听进程，通过临时连接认证成功后保存配置并切换主连接。响应只确认操作结果。
 
 ## 本机节目音乐
 
 `GET /local/v1/music` 提供曲库配置和播放摘要；`POST /operator/music` 管理配置、人工播放/暂停/继续/停止/下一首/恢复自动。`play` 优先使用组内 `entryId`，旧 `trackId` 仅唯一匹配时有效，同时提供须指同一条目。
 
-人工播放不依赖比赛阶段或遥测，持续到明确停止、恢复自动或控制变化；自动阶段规则独立。`POST /operator/music/preview` 使用窗口身份、会话令牌和递增编号管理有期限试听，不写正式游标或配置。试听通过 OBS，可能进入输出，不能当私下浏览器播放。监听借用与恢复有独立回执，不改变长期偏好或音轨；媒体播放、监听开启和实际有声分别判断。
+人工播放不依赖比赛阶段或遥测，持续到明确停止、恢复自动或控制变化；自动阶段规则独立。`POST /operator/music/preview` 使用窗口身份、会话令牌和递增编号管理有期限试听，不写正式游标或配置。试听通过 OBS，可能进入输出，不能当私下浏览器播放。试听临时借用音效监听，释放后按已保存偏好同步。媒体播放、监听开启和实际有声分别判断。
 
 查询和播放/停止中的来源核验不准备结构；缺少来源须通过 OBS `ensure/repair` 显式准备，不由试听或后台轮询补建。音乐准备在视觉建立后、最终复核及进入许可之前执行，失败与视觉能力分别报告。
 

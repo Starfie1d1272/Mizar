@@ -1,151 +1,20 @@
+import type { ObsConnection } from './connection.js';
 import {
   OBS_COLLECTION,
   OBS_HEIGHT,
   OBS_WIDTH,
   obsBrowserInputName,
+  obsDesiredScenes,
   obsObjects as objects,
   obsSceneName,
 } from './desired-state.js';
+import { guardedObs } from './prepare-readiness.js';
 import type { ObsRpc } from './reconcile.js';
-import { OBSWebSocket } from 'obs-websocket-js';
 
-export const BP_COMPACT_INPUT = '禁选紧凑底栏';
-export const BP_COMPACT_PATH = '/program/bp-compact';
-
-/** Mutates only the compact source in the managed gameplay scene and verifies the result. */
-export async function setBpCompactVisible(
-  obs: ObsRpc,
-  baseUrl: string,
-  visible: boolean,
-): Promise<void> {
-  const base = new URL(baseUrl);
-  if (base.protocol !== 'http:' || base.hostname !== '127.0.0.1')
-    throw new Error('无效的本机地址。');
-  const url = new URL(BP_COMPACT_PATH, base).toString();
-  const sceneName = obsSceneName('gameplay');
-  const collection = await obs.call('GetSceneCollectionList');
-  if (collection.currentSceneCollectionName !== OBS_COLLECTION)
-    throw new Error('请先在 OBS 中选择 「Mizar 制播」场景集合。');
-  const scenes = await obs.call('GetSceneList');
-  if (visible && scenes.currentProgramSceneName !== sceneName)
-    throw new Error('请先将比赛画面切到播出。');
-  const inputs = objects((await obs.call('GetInputList')).inputs);
-  const input = inputs.find((item) => item.inputName === BP_COMPACT_INPUT);
-  if (input && input.inputKind !== 'browser_source') throw new Error('紧凑 BP 来源名称冲突。');
-  let items = objects((await obs.call('GetSceneItemList', { sceneName })).sceneItems);
-  // Avoid obscuring an enabled managed HUD; its layout can be customized arbitrarily.
-  if (
-    visible &&
-    items.some(
-      (item) =>
-        item.sourceName === obsBrowserInputName('gameplay') && item.sceneItemEnabled !== false,
-    )
-  )
-    throw new Error('比赛 HUD 与底栏可能重叠。请先在 OBS 中关闭比赛 HUD 来源，再播出紧凑 BP。');
-  if (input) {
-    const settings = (await obs.call('GetInputSettings', { inputName: BP_COMPACT_INPUT }))
-      .inputSettings as Record<string, unknown> | undefined;
-    if (settings?.url !== url || settings.width !== OBS_WIDTH || settings.height !== OBS_HEIGHT)
-      throw new Error('紧凑 BP 来源配置不匹配，请检查 OBS。');
-  } else if (visible) {
-    await obs.call('CreateInput', {
-      sceneName,
-      inputName: BP_COMPACT_INPUT,
-      inputKind: 'browser_source',
-      inputSettings: { url, width: OBS_WIDTH, height: OBS_HEIGHT },
-      sceneItemEnabled: false,
-    });
-    items = objects((await obs.call('GetSceneItemList', { sceneName })).sceneItems);
-  }
-  if (visible && input && !items.some((item) => item.sourceName === BP_COMPACT_INPUT)) {
-    await obs.call('CreateSceneItem', {
-      sceneName,
-      sourceName: BP_COMPACT_INPUT,
-      sceneItemEnabled: false,
-    });
-    items = objects((await obs.call('GetSceneItemList', { sceneName })).sceneItems);
-  }
-  const matches = items.filter((item) => item.sourceName === BP_COMPACT_INPUT);
-  if (matches.length > 1) throw new Error('紧凑 BP 来源重复，请在 OBS 中检查。');
-  const item = matches[0];
-  if (!item) {
-    if (!visible) return;
-    throw new Error('未能确认紧凑 BP 来源。');
-  }
-  if (typeof item.sceneItemId !== 'number') throw new Error('未能确认紧凑 BP 来源。');
-  if (visible) {
-    await obs.call('SetSceneItemTransform', {
-      sceneName,
-      sceneItemId: item.sceneItemId,
-      sceneItemTransform: {
-        positionX: 0,
-        positionY: 0,
-        rotation: 0,
-        scaleX: 1,
-        scaleY: 1,
-        boundsType: 'OBS_BOUNDS_NONE',
-        cropLeft: 0,
-        cropRight: 0,
-        cropTop: 0,
-        cropBottom: 0,
-      },
-    });
-    await obs.call('SetSceneItemIndex', {
-      sceneName,
-      sceneItemId: item.sceneItemId,
-      sceneItemIndex: items.length - 1,
-    });
-  }
-  await obs.call('SetSceneItemEnabled', {
-    sceneName,
-    sceneItemId: item.sceneItemId,
-    sceneItemEnabled: visible,
-  });
-  const verifiedItems = objects((await obs.call('GetSceneItemList', { sceneName })).sceneItems);
-  const verified = verifiedItems.find(
-    (candidate) =>
-      candidate.sceneItemId === item.sceneItemId && candidate.sourceName === BP_COMPACT_INPUT,
-  );
-  if (
-    visible &&
-    verifiedItems.some(
-      (candidate) =>
-        candidate.sourceName === obsBrowserInputName('gameplay') &&
-        candidate.sceneItemEnabled !== false,
-    )
-  ) {
-    await obs.call('SetSceneItemEnabled', {
-      sceneName,
-      sceneItemId: item.sceneItemId,
-      sceneItemEnabled: false,
-    });
-    throw new Error('比赛 HUD 已重新启用，底栏未播出。');
-  }
-  if (visible) {
-    const actualInput = objects((await obs.call('GetInputList')).inputs).find(
-      (candidate) => candidate.inputName === BP_COMPACT_INPUT,
-    );
-    const settings = (await obs.call('GetInputSettings', { inputName: BP_COMPACT_INPUT }))
-      .inputSettings as Record<string, unknown> | undefined;
-    if (
-      actualInput?.inputKind !== 'browser_source' ||
-      settings?.url !== url ||
-      settings.width !== OBS_WIDTH ||
-      settings.height !== OBS_HEIGHT
-    )
-      throw new Error('未能确认紧凑 BP 来源配置。');
-  }
-  if (!verified || verified.sceneItemEnabled !== visible)
-    throw new Error('OBS 未确认紧凑 BP 状态。');
-  if (
-    (await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION ||
-    (visible && (await obs.call('GetCurrentProgramScene')).currentProgramSceneName !== sceneName)
-  )
-    throw new Error('OBS 场景已变化，紧凑 BP 状态待确认。');
-}
-
-/** Do not re-enable the managed HUD while a compact source is on air. */
-const DEFAULT_COMPACT_TRANSFORM: Record<string, unknown> = {
+const SCENE = obsSceneName('gameplay');
+const HUD = obsBrowserInputName('gameplay');
+const COMPACT = '禁选紧凑底栏';
+const DEFAULT_TRANSFORM = {
   positionX: 0,
   positionY: 0,
   rotation: 0,
@@ -153,708 +22,318 @@ const DEFAULT_COMPACT_TRANSFORM: Record<string, unknown> = {
   scaleY: 1,
   alignment: 5,
   boundsType: 'OBS_BOUNDS_NONE',
-  boundsAlignment: 0,
-  boundsWidth: 0,
-  boundsHeight: 0,
+  cropToBounds: false,
   cropLeft: 0,
   cropRight: 0,
   cropTop: 0,
   cropBottom: 0,
-  cropToBounds: false,
 };
-function configuredTransform(value: unknown): Record<string, unknown> | null {
-  if (!value || typeof value !== 'object') return null;
-  const fields = value as Record<string, unknown>;
-  if (!Object.keys(DEFAULT_COMPACT_TRANSFORM).every((key) => fields[key] !== undefined))
-    return null;
-  return Object.fromEntries(
-    Object.keys(DEFAULT_COMPACT_TRANSFORM).map((key) => [key, fields[key]]),
+
+type Intent = 'normal' | 'compactBp';
+type Item = { id: number; uuid: string; enabled: boolean; index: unknown; transform: unknown };
+type HudVisibility = {
+  sceneUuid: string;
+  hud: Pick<Item, 'id' | 'uuid' | 'enabled'>;
+  compact: Pick<Item, 'id' | 'uuid'> | undefined;
+  compactVisible: boolean;
+  pendingHudVisibility: boolean | null;
+  changed: boolean;
+};
+
+function sceneItem(items: Record<string, unknown>[], name: string): Item | undefined {
+  const matches = items.filter((item) => item.sourceName === name);
+  if (matches.length === 0) return undefined;
+  const item = matches[0]!;
+  if (
+    matches.length !== 1 ||
+    typeof item.sceneItemId !== 'number' ||
+    typeof item.sourceUuid !== 'string' ||
+    typeof item.sceneItemEnabled !== 'boolean'
+  )
+    throw new Error('紧凑 BP 场景项身份未确认。');
+  return {
+    id: item.sceneItemId,
+    uuid: item.sourceUuid,
+    enabled: item.sceneItemEnabled,
+    index: item.sceneItemIndex,
+    transform: item.sceneItemTransform,
+  };
+}
+
+function defaultTransform(transform: unknown): boolean {
+  return Object.entries(DEFAULT_TRANSFORM).every(
+    ([field, value]) => (transform as Record<string, unknown> | undefined)?.[field] === value,
   );
 }
-function sameTransform(expected: Record<string, unknown>, actual: unknown): boolean {
-  const fields = configuredTransform(actual);
-  return fields !== null && Object.entries(expected).every(([key, value]) => fields[key] === value);
-}
 
-type PreparationReceipt = {
-  event: string;
-  fields: Record<string, unknown>;
-  expires: number;
-  received?: Record<string, unknown>;
-  onReceived?: (data: Record<string, unknown>) => void;
-};
-
-async function beforeDeadline<T>(work: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      work,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** Owns the compact playback lease and the connection observing its scene items. */
 export class BpOverlayOwner {
-  private connection: { client: OBSWebSocket; endpoint: string } | undefined;
+  private visibility: HudVisibility | undefined;
+  private operation: AbortController | undefined;
   private disconnected: (() => void) | undefined;
-  private preparationReceipts: PreparationReceipt[] = [];
-  private compactTransform: {
-    sceneUuid: string;
-    inputUuid: string;
-    itemId: number;
-    fields: Record<string, unknown>;
-  } | null = null;
+  private readonly subscriptions: (() => void)[];
+
+  constructor(private readonly connection: Pick<ObsConnection, 'epoch' | 'subscribe'>) {
+    const invalidate = () => {
+      this.operation?.abort();
+      if (this.visibility) {
+        this.visibility.compactVisible = false;
+        this.visibility.pendingHudVisibility = null;
+      }
+      this.disconnected?.();
+    };
+    this.subscriptions = [
+      connection.subscribe('ConnectionClosed', invalidate),
+      connection.subscribe('CurrentSceneCollectionChanging', invalidate),
+      connection.subscribe('SceneRemoved', ({ sceneUuid }) => {
+        if (this.visibility?.sceneUuid !== sceneUuid) return;
+        this.visibility = undefined;
+        invalidate();
+      }),
+      connection.subscribe('SceneItemRemoved', ({ sceneUuid, sceneItemId }) => {
+        const state = this.visibility;
+        if (
+          state?.sceneUuid === sceneUuid &&
+          (state.hud.id === sceneItemId || state.compact?.id === sceneItemId)
+        ) {
+          if (state.hud.id === sceneItemId) this.visibility = undefined;
+          invalidate();
+        }
+      }),
+      connection.subscribe('SceneItemEnableStateChanged', (event) => {
+        const state = this.visibility;
+        if (!state || state.sceneUuid !== event.sceneUuid) return;
+        if (state.hud.id === event.sceneItemId) {
+          if (state.pendingHudVisibility === event.sceneItemEnabled) {
+            state.pendingHudVisibility = null;
+            return;
+          }
+          state.changed = true;
+          this.disconnected?.();
+        } else if (state.compact?.id === event.sceneItemId && !event.sceneItemEnabled) {
+          if (!state.compactVisible) return;
+          state.compactVisible = false;
+          this.disconnected?.();
+        }
+      }),
+    ];
+  }
 
   onDisconnect(callback: () => void): void {
     this.disconnected = callback;
   }
 
-  async close(notify = false): Promise<void> {
-    this.invalidate();
-    await this.disconnect();
-    if (notify) this.disconnected?.();
+  close(): void {
+    this.operation?.abort();
+    this.visibility = undefined;
+    for (const unsubscribe of this.subscriptions) unsubscribe();
   }
 
-  private async disconnect(): Promise<void> {
-    const connection = this.connection;
-    this.connection = undefined;
-    await connection?.client.disconnect().catch(() => undefined);
-  }
-
-  async setConnected(
-    endpoint: string,
-    password: string,
-    baseUrl: string,
-    visible: boolean,
-    valid: () => boolean,
-    bind: (rpc: ObsRpc) => Promise<ObsRpc>,
-    timeoutMs: number,
-  ): Promise<void> {
-    if (this.connection && this.connection.endpoint !== endpoint) await this.close(true);
-    if (!valid()) throw new Error('OBS 切场请求已失效。');
-    const existing = this.connection;
-    const connection = existing ?? { endpoint, client: new OBSWebSocket() };
-    const { client } = connection;
-    const assertCurrent = () => {
-      if (!valid() || this.connection !== connection) throw new Error('OBS 切场请求已失效。');
-    };
-    try {
-      if (!existing) {
-        this.connection = connection;
-        const invalidate = () => {
-          if (this.connection === connection) void this.close(true);
-        };
-        client.on('ConnectionClosed', invalidate);
-        client.on('CurrentSceneCollectionChanging', invalidate);
-        client.on('SceneItemEnableStateChanged', (event) => {
-          if (
-            this.connection === connection &&
-            this.observeItem(event.sceneUuid, event.sceneItemId, event.sceneItemEnabled)
-          )
-            this.disconnected?.();
-        });
-        client.on('SceneItemRemoved', (event) => {
-          if (
-            this.connection === connection &&
-            this.observeRemoval(event.sceneUuid, event.sceneItemId)
-          )
-            this.disconnected?.();
-        });
-        client.on('SceneRemoved', (event) => {
-          if (this.connection === connection && this.observeSceneRemoval(event.sceneUuid))
-            this.disconnected?.();
-        });
-        await beforeDeadline(client.connect(endpoint, password), timeoutMs, 'OBS 连接超时。');
-      }
-      assertCurrent();
-      const rpc: ObsRpc = {
-        reportsDispatch: true,
-        async call(type, data, onDispatch) {
-          assertCurrent();
-          onDispatch?.();
-          return (await client.call(type as Parameters<OBSWebSocket['call']>[0], data)) as Record<
-            string,
-            unknown
-          >;
-        },
-      };
-      const operation = async () => {
-        const managed = await bind(rpc);
-        assertCurrent();
-        await this.set(this.preparationRpc(managed, baseUrl), baseUrl, visible);
-        assertCurrent();
-      };
-      await beforeDeadline(operation(), timeoutMs, 'OBS 操作超时，请检查连接。');
-      if (!visible) await this.disconnect();
-    } catch (error) {
-      if (this.connection === connection) await this.close();
-      throw error;
-    }
-  }
-
-  /** Consume only one exact receipt of a submitted compact-owner write. */
-  observePreparationEvent(event: string, data: Record<string, unknown>): boolean {
-    this.preparationReceipts = this.preparationReceipts.filter((item) => item.expires > Date.now());
-    const same = (expected: unknown, actual: unknown): boolean => {
-      if (Array.isArray(expected))
-        return (
-          Array.isArray(actual) &&
-          expected.length === actual.length &&
-          expected.every((value, index) => same(value, actual[index]))
-        );
-      if (expected && typeof expected === 'object')
-        return (
-          actual !== null &&
-          typeof actual === 'object' &&
-          Object.entries(expected).every(([key, value]) =>
-            same(value, (actual as Record<string, unknown>)[key]),
-          )
-        );
-      return expected === actual;
-    };
-    const normalized =
-      event === 'SceneItemListReindexed'
-        ? {
-            ...data,
-            sceneItems: objects(data.sceneItems).sort(
-              (a, b) => Number(a.sceneItemIndex) - Number(b.sceneItemIndex),
-            ),
-          }
-        : data;
-    const index = this.preparationReceipts.findIndex(
-      (item) => item.event === event && same(item.fields, normalized),
-    );
-    if (index < 0) {
-      const owned = this.compactTransform;
-      if (
-        owned &&
-        ((event === 'SceneItemRemoved' &&
-          data.sceneUuid === owned.sceneUuid &&
-          data.sceneItemId === owned.itemId) ||
-          (event === 'SceneRemoved' && data.sceneUuid === owned.sceneUuid) ||
-          (event === 'InputRemoved' && data.inputUuid === owned.inputUuid))
-      )
-        this.compactTransform = null;
-      // OBS repeats transform events when source dimensions become available. Only
-      // unchanged configured fields of the exact owned item are equivalent evidence.
-      return Boolean(
-        event === 'SceneItemTransformChanged' &&
-        owned &&
-        data.sceneUuid === owned.sceneUuid &&
-        data.sceneItemId === owned.itemId &&
-        sameTransform(owned.fields, data.sceneItemTransform),
-      );
-    }
-    const [receipt] = this.preparationReceipts.splice(index, 1);
-    receipt!.received = normalized;
-    receipt!.onReceived?.(normalized);
-    return true;
-  }
-
-  /** Expectations survive the RPC response because OBS observers use separate sockets. */
-  preparationRpc(obs: ObsRpc, baseUrl: string): ObsRpc {
-    return {
-      ...obs,
-      call: async (type, data, onDispatch) => {
-        if (type === 'SetSceneItemTransform' && data) {
-          const fields = data.sceneItemTransform as Record<string, unknown>;
-          const crop = Object.fromEntries(
-            Object.entries(fields).filter(([key]) => /^crop(Left|Right|Top|Bottom)$/.test(key)),
-          );
-          const geometry = Object.fromEntries(
-            Object.entries(fields).filter(([key]) => !/^crop(Left|Right|Top|Bottom)$/.test(key)),
-          );
-          // OBS applies info2 before crop. Separate the two known states rather than
-          // assuming one event, a fixed count, or accepting arbitrary intermediate geometry.
-          if (Object.keys(crop).length && Object.keys(geometry).length) {
-            await this.preparationRpc(obs, baseUrl).call(
-              type,
-              {
-                ...data,
-                sceneItemTransform: geometry,
-              },
-              onDispatch,
-            );
-            return this.preparationRpc(obs, baseUrl).call(
-              type,
-              {
-                ...data,
-                sceneItemTransform: crop,
-              },
-              onDispatch,
-            );
-          }
-        }
-        if (
-          !data ||
-          ![
-            'CreateInput',
-            'CreateSceneItem',
-            'SetSceneItemEnabled',
-            'SetSceneItemTransform',
-            'SetSceneItemIndex',
-          ].includes(type)
-        )
-          return obs.call(type, data, onDispatch);
-        const sceneName = obsSceneName('gameplay');
-        const scene = objects((await obs.call('GetSceneList')).scenes).find(
-          (item) => item.sceneName === sceneName,
-        );
-        if (typeof scene?.sceneUuid !== 'string' || data.sceneName !== sceneName)
-          throw new Error('紧凑 BP 场景身份未确认。');
-        const sceneUuid = scene.sceneUuid;
-        const items = objects((await obs.call('GetSceneItemList', { sceneName })).sceneItems);
-        const receipts: PreparationReceipt[] = [];
-        const expect = (event: string, fields: Record<string, unknown>) => {
-          const receipt: PreparationReceipt = { event, fields, expires: Date.now() + 4000 };
-          receipts.push(receipt);
-          return receipt;
-        };
-        const createdItem = (sourceUuid?: string) => {
-          const created = expect('SceneItemCreated', {
-            sceneUuid,
-            ...(sourceUuid ? { sourceUuid } : { sourceName: BP_COMPACT_INPUT }),
-          });
-          const disabled = expect('SceneItemEnableStateChanged', {
-            sceneUuid,
-            sceneItemId: null,
-            sceneItemEnabled: false,
-          });
-          created.onReceived = (event) => {
-            disabled.fields.sceneItemId = event.sceneItemId;
-            if (typeof event.sceneItemId === 'number' && typeof event.sourceUuid === 'string')
-              this.compactTransform = {
-                sceneUuid,
-                inputUuid: event.sourceUuid,
-                itemId: event.sceneItemId,
-                fields: { ...DEFAULT_COMPACT_TRANSFORM },
-              };
-          };
-        };
-        if (type === 'CreateInput') {
-          const settings = data.inputSettings as Record<string, unknown> | undefined;
-          if (
-            data.inputName !== BP_COMPACT_INPUT ||
-            data.inputKind !== 'browser_source' ||
-            data.sceneItemEnabled !== false ||
-            settings?.url !== new URL(BP_COMPACT_PATH, baseUrl).toString()
-          )
-            throw new Error('紧凑 BP 创建目标未确认。');
-          expect('InputCreated', {
-            inputName: BP_COMPACT_INPUT,
-            inputKind: 'browser_source',
-            inputSettings: data.inputSettings,
-          });
-          createdItem();
-        } else if (type === 'CreateSceneItem') {
-          const input = objects((await obs.call('GetInputList')).inputs).find(
-            (item) => item.inputName === BP_COMPACT_INPUT,
-          );
-          if (
-            data.sourceName !== BP_COMPACT_INPUT ||
-            typeof input?.inputUuid !== 'string' ||
-            data.sceneItemEnabled !== false
-          )
-            throw new Error('紧凑 BP 来源身份未确认。');
-          createdItem(input.inputUuid);
-        } else {
-          const item = items.find((item) => item.sceneItemId === data.sceneItemId);
-          if (
-            !item ||
-            (item.sourceName !== BP_COMPACT_INPUT &&
-              !(
-                type === 'SetSceneItemEnabled' &&
-                this.lease &&
-                this.lease.sceneUuid === sceneUuid &&
-                this.lease.itemId === item.sceneItemId &&
-                item.sourceName === obsBrowserInputName('gameplay')
-              ))
-          )
-            throw new Error('紧凑 BP 场景项身份未确认。');
-          const input = objects((await obs.call('GetInputList')).inputs).find(
-            (entry) => entry.inputName === item.sourceName,
-          );
-          if (
-            typeof input?.inputUuid !== 'string' ||
-            (item.sourceName === obsBrowserInputName('gameplay') &&
-              input.inputUuid !== this.lease?.inputUuid) ||
-            (item.sourceName === BP_COMPACT_INPUT &&
-              this.compact &&
-              (this.compact.sceneUuid !== sceneUuid ||
-                this.compact.itemId !== item.sceneItemId ||
-                this.compact.inputUuid !== input.inputUuid))
-          )
-            throw new Error('紧凑 BP 来源身份已变化。');
-          const identity = { sceneUuid, sceneItemId: item.sceneItemId };
-          // Do not leave an unobservable expectation for an idempotent OBS write.
-          if (type === 'SetSceneItemEnabled' && item.sceneItemEnabled === data.sceneItemEnabled)
-            return {};
-          if (type === 'SetSceneItemIndex' && item.sceneItemIndex === data.sceneItemIndex)
-            return {};
-          if (type === 'SetSceneItemTransform') {
-            const actual = configuredTransform(
-              (
-                await obs.call('GetSceneItemTransform', {
-                  sceneName,
-                  sceneItemId: item.sceneItemId,
-                })
-              ).sceneItemTransform,
-            );
-            if (!actual || typeof item.sceneItemId !== 'number')
-              throw new Error('紧凑 BP 变换未确认。');
-            const expected = { ...actual, ...(data.sceneItemTransform as Record<string, unknown>) };
-            this.compactTransform = {
-              sceneUuid,
-              inputUuid: input.inputUuid,
-              itemId: item.sceneItemId,
-              fields: actual,
-            };
-            if (sameTransform(expected, actual)) return {};
-            const receipt = expect('SceneItemTransformChanged', {
-              ...identity,
-              sceneItemTransform: expected,
-            });
-            receipt.onReceived = () => {
-              this.compactTransform = {
-                sceneUuid,
-                inputUuid: input.inputUuid as string,
-                itemId: item.sceneItemId as number,
-                fields: expected,
-              };
-            };
-          }
-          if (type === 'SetSceneItemEnabled')
-            expect('SceneItemEnableStateChanged', {
-              ...identity,
-              sceneItemEnabled: data.sceneItemEnabled,
-            });
-
-          if (type === 'SetSceneItemIndex') {
-            const ordered = [...items].sort(
-              (a, b) => Number(a.sceneItemIndex) - Number(b.sceneItemIndex),
-            );
-            ordered.splice(ordered.indexOf(item), 1);
-            ordered.splice(Number(data.sceneItemIndex), 0, item);
-            expect('SceneItemListReindexed', {
-              sceneUuid,
-              sceneItems: ordered.map((entry, index) => ({
-                sceneItemId: entry.sceneItemId,
-                sceneItemIndex: index,
-              })),
-            });
-          }
-        }
-        this.preparationReceipts.push(...receipts);
-        try {
-          const result = await obs.call(type, data, onDispatch);
-          if (type === 'CreateInput' || type === 'CreateSceneItem') {
-            if (
-              typeof result.sceneItemId !== 'number' ||
-              (type === 'CreateInput' && typeof result.inputUuid !== 'string')
-            )
-              throw new Error('紧凑 BP 创建回执未确认。');
-            for (const receipt of receipts) {
-              const identity =
-                receipt.event === 'InputCreated'
-                  ? { inputUuid: result.inputUuid }
-                  : receipt.event === 'SceneItemCreated'
-                    ? {
-                        sceneItemId: result.sceneItemId,
-                        ...(type === 'CreateInput' ? { sourceUuid: result.inputUuid } : {}),
-                      }
-                    : { sceneItemId: result.sceneItemId };
-              if (
-                receipt.received &&
-                !Object.entries(identity).every(([key, value]) => receipt.received![key] === value)
-              )
-                throw new Error('紧凑 BP 创建身份已变化。');
-              Object.assign(receipt.fields, identity);
-            }
-          }
-          // A late event on the persistent socket must be consumed before another
-          // write can reuse the same target/value. Missing receipts fail closed.
-          while (
-            receipts.some((receipt) => !receipt.received) &&
-            receipts.every((receipt) => receipt.expires > Date.now())
-          )
-            await new Promise<void>((resolve) => setTimeout(resolve, 10));
-          if (receipts.some((receipt) => !receipt.received))
-            throw new Error('紧凑 BP 配置变更回执未确认。');
-          if (type === 'SetSceneItemTransform' && this.compactTransform) {
-            const actual = (
-              await obs.call('GetSceneItemTransform', { sceneName, sceneItemId: data.sceneItemId })
-            ).sceneItemTransform;
-            if (!sameTransform(this.compactTransform.fields, actual))
-              throw new Error('紧凑 BP 变换回读不一致。');
-          }
-          return result;
-        } catch (error) {
-          this.preparationReceipts = this.preparationReceipts.filter(
-            (item) => !receipts.includes(item),
-          );
-          throw error;
-        }
-      },
-    };
-  }
-
-  private compact: { sceneUuid: string; inputUuid: string; itemId: number } | null = null;
-
-  private lease: {
-    sceneUuid: string;
-    inputUuid: string;
-    itemId: number;
-    original: boolean;
-    modified: boolean;
-    uncertain: boolean;
-    pending: boolean | null;
-  } | null = null;
-
-  observeItem(sceneUuid: string, itemId: number, enabled: boolean): boolean {
-    const lease = this.lease;
-    if (!lease || sceneUuid !== lease.sceneUuid || lease.itemId !== itemId) return false;
-    if (lease.pending === enabled) {
-      lease.pending = null;
-      return false;
-    }
-    lease.modified = true;
-    return true;
-  }
-  observeRemoval(sceneUuid: string, itemId: number): boolean {
-    if (sceneUuid !== this.lease?.sceneUuid || this.lease?.itemId !== itemId) return false;
-    this.invalidate();
-    return true;
-  }
-  observeSceneRemoval(sceneUuid: string): boolean {
-    if (sceneUuid !== this.lease?.sceneUuid || !this.lease) return false;
-    this.invalidate();
-    return true;
-  }
-  invalidate(): void {
-    this.preparationReceipts = [];
-    this.compactTransform = null;
-    if (this.lease) this.lease.uncertain = true;
-  }
-  async hiddenHud(
-    obs: ObsRpc,
-    baseUrl: string,
-  ): Promise<{ sceneUuid: string; inputUuid: string; itemId: number } | null> {
-    const lease = this.lease;
-    if (!lease || !this.compact || !lease.original || lease.modified || lease.uncertain)
+  async hiddenHud(obs: ObsRpc, baseUrl: string) {
+    const state = this.visibility;
+    const expectedCompact = state?.compact;
+    if (!state?.compactVisible || !expectedCompact || !state.hud.enabled || state.changed)
       return null;
-    const sceneName = obsSceneName('gameplay');
-    const scenes = objects((await obs.call('GetSceneList')).scenes);
-    const inputs = objects((await obs.call('GetInputList')).inputs);
-    const items = objects((await obs.call('GetSceneItemList', { sceneName })).sceneItems);
-    const hud = inputs.find((item) => item.inputUuid === lease.inputUuid);
-    const compact = inputs.find((item) => item.inputName === BP_COMPACT_INPUT);
-    const compactItems = items.filter((item) => item.sourceName === BP_COMPACT_INPUT);
-    const hudItems = items.filter((item) => item.sourceName === obsBrowserInputName('gameplay'));
-    if (
-      !scenes.some((item) => item.sceneName === sceneName && item.sceneUuid === lease.sceneUuid) ||
-      hud?.inputName !== obsBrowserInputName('gameplay') ||
-      hud.inputKind !== 'browser_source' ||
-      hudItems.length !== 1 ||
-      hudItems[0]?.sceneItemId !== lease.itemId ||
-      hudItems[0]?.sceneItemEnabled !== false ||
-      compact?.inputKind !== 'browser_source' ||
-      compact.inputUuid !== this.compact.inputUuid ||
-      this.compact.sceneUuid !== lease.sceneUuid ||
-      compactItems[0]?.sceneItemId !== this.compact.itemId ||
-      compactItems.length !== 1 ||
-      compactItems[0]?.sceneItemEnabled !== true
-    )
-      return null;
-    const settings = (await obs.call('GetInputSettings', { inputName: BP_COMPACT_INPUT }))
-      .inputSettings as Record<string, unknown> | undefined;
-    if (
-      settings?.url !== new URL(BP_COMPACT_PATH, baseUrl).toString() ||
-      settings.width !== OBS_WIDTH ||
-      settings.height !== OBS_HEIGHT
-    )
-      return null;
-    const transform = (
-      await obs.call('GetSceneItemTransform', { sceneName, sceneItemId: this.compact.itemId })
-    ).sceneItemTransform as Record<string, unknown> | undefined;
-    if (
-      !transform ||
-      !Object.entries({
-        positionX: 0,
-        positionY: 0,
-        rotation: 0,
-        scaleX: 1,
-        scaleY: 1,
-        boundsType: 'OBS_BOUNDS_NONE',
-        cropLeft: 0,
-        cropRight: 0,
-        cropTop: 0,
-        cropBottom: 0,
-      }).every(([key, value]) => transform[key] === value) ||
-      compactItems[0]?.sceneItemIndex !== items.length - 1
-    )
-      return null;
-    return this.lease === lease && !lease.modified && !lease.uncertain
-      ? { sceneUuid: lease.sceneUuid, inputUuid: lease.inputUuid, itemId: lease.itemId }
+    const [items, settings] = await Promise.all([
+      this.items(obs, state.sceneUuid),
+      obs.call('GetInputSettings', { inputUuid: expectedCompact.uuid }),
+    ]);
+    const hud = sceneItem(items, HUD);
+    const compact = sceneItem(items, COMPACT);
+    const source = settings.inputSettings as Record<string, unknown> | undefined;
+    return this.visibility === state &&
+      !state.changed &&
+      state.compactVisible &&
+      hud?.id === state.hud.id &&
+      hud.uuid === state.hud.uuid &&
+      !hud.enabled &&
+      compact?.id === expectedCompact.id &&
+      compact.uuid === expectedCompact.uuid &&
+      compact.enabled &&
+      compact.index === items.length - 1 &&
+      defaultTransform(compact.transform) &&
+      source?.url === new URL('/program/bp-compact', baseUrl).toString() &&
+      source.width === OBS_WIDTH &&
+      source.height === OBS_HEIGHT
+      ? { sceneUuid: state.sceneUuid, inputUuid: hud.uuid, itemId: hud.id }
       : null;
   }
 
-  async set(obs: ObsRpc, baseUrl: string, visible: boolean): Promise<void> {
-    const sceneName = obsSceneName('gameplay');
-    const hudName = obsBrowserInputName('gameplay');
-    const collection = await obs.call('GetSceneCollectionList');
-    if (collection.currentSceneCollectionName !== OBS_COLLECTION) {
-      this.invalidate();
+  private async items(obs: ObsRpc, sceneUuid: string) {
+    return objects((await obs.call('GetSceneItemList', { sceneUuid })).sceneItems);
+  }
+
+  private async verifyRole(obs: ObsRpc, name: string, uuid: string, kind: string) {
+    if (!obs.managedInputIdentity) return;
+    const role = await obs.managedInputIdentity(name);
+    if (role?.uuid !== uuid || role.kind !== kind) throw new Error('紧凑 BP 来源身份未确认。');
+  }
+
+  async set(
+    rpc: ObsRpc,
+    baseUrl: string,
+    intent: Intent,
+    valid: () => boolean = () => true,
+  ): Promise<void> {
+    const operation = new AbortController();
+    this.operation?.abort();
+    this.operation = operation;
+    const epoch = this.connection.epoch;
+    const current = () => !operation.signal.aborted && epoch === this.connection.epoch && valid();
+    const obs = guardedObs(rpc, current);
+    try {
+      await this.apply(obs, baseUrl, intent);
+      if (!current()) throw new Error('OBS 切场请求已失效。');
+      if (intent === 'normal') this.visibility = undefined;
+    } finally {
+      if (this.operation === operation) this.operation = undefined;
+    }
+  }
+
+  private async apply(obs: ObsRpc, baseUrl: string, intent: Intent) {
+    if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
       throw new Error('OBS 场景集合已改变，请核对比赛 HUD。');
-    }
-    const sceneList = await obs.call('GetSceneList');
-    const scene = objects(sceneList.scenes).find((item) => item.sceneName === sceneName);
-    if (typeof scene?.sceneUuid !== 'string') {
-      this.invalidate();
-      throw new Error('无法确认比赛场景身份。');
-    }
-    if (visible && sceneList.currentProgramSceneName !== sceneName)
+    const scenes = await obs.call('GetSceneList');
+    const sceneUuid = objects(scenes.scenes).find((item) => item.sceneName === SCENE)?.sceneUuid;
+    if (typeof sceneUuid !== 'string') throw new Error('无法确认比赛场景身份。');
+    await this.verifyRole(obs, SCENE, sceneUuid, 'scene');
+    if (intent === 'compactBp' && scenes.currentProgramSceneName !== SCENE)
       throw new Error('请先将比赛画面切到播出。');
-    let items = objects((await obs.call('GetSceneItemList', { sceneName })).sceneItems);
-    const hud = items.filter((item) => item.sourceName === hudName);
-    if (visible && this.lease === null) {
-      const input = objects((await obs.call('GetInputList')).inputs).find(
-        (item) => item.inputName === hudName,
+    const hudUrl = obsDesiredScenes(baseUrl).find((scene) => scene.id === 'gameplay')!.browserUrl;
+    const url = new URL('/program/bp-compact', baseUrl).toString();
+    const readItems = () => this.items(obs, sceneUuid);
+    const items = await readItems();
+    const hud = sceneItem(items, HUD);
+    let compact = sceneItem(items, COMPACT);
+    const setEnabled = (
+      item: Pick<Item, 'id'>,
+      enabled: boolean,
+      writer = obs,
+      onDispatch?: () => void,
+    ) =>
+      writer.call(
+        'SetSceneItemEnabled',
+        { sceneUuid, sceneItemId: item.id, sceneItemEnabled: enabled },
+        onDispatch,
       );
-      const settings = (await obs.call('GetInputSettings', { inputName: hudName }))
-        .inputSettings as Record<string, unknown> | undefined;
+    const inputs = objects((await obs.call('GetInputList')).inputs);
+    const browser = async (name: string, item: Item | undefined, expectedUrl?: string) => {
+      const input = inputs.find((row) => row.inputName === name);
+      if (!input && !item) return undefined;
+      const uuid = input?.inputUuid;
       if (
-        hud.length !== 1 ||
-        typeof hud[0]?.sceneItemId !== 'number' ||
-        typeof hud[0].sceneItemEnabled !== 'boolean' ||
+        typeof uuid !== 'string' ||
         input?.inputKind !== 'browser_source' ||
-        typeof input.inputUuid !== 'string' ||
-        settings?.url !== new URL('/program', baseUrl).toString()
+        (item && item.uuid !== uuid)
       )
-        throw new Error('无法确认比赛 HUD 身份。');
-      this.lease = {
-        sceneUuid: scene.sceneUuid,
-        inputUuid: input.inputUuid,
-        itemId: hud[0].sceneItemId,
-        original: hud[0].sceneItemEnabled,
-        modified: false,
-        uncertain: false,
-        pending: null,
-      };
-      if (this.lease.original) {
-        this.lease.pending = false;
-        try {
-          await obs.call('SetSceneItemEnabled', {
-            sceneName,
-            sceneItemId: this.lease.itemId,
-            sceneItemEnabled: false,
-          });
-        } catch (error) {
-          this.invalidate();
-          throw error;
-        }
-        items = objects((await obs.call('GetSceneItemList', { sceneName })).sceneItems);
-        if (
-          !items.some(
-            (item) =>
-              item.sceneItemId === this.lease?.itemId &&
-              item.sourceName === hudName &&
-              item.sceneItemEnabled === false,
-          )
-        ) {
-          this.invalidate();
-          throw new Error('比赛 HUD 隐藏未确认。');
-        }
-      }
-    }
-    if (visible && this.lease) {
+        throw new Error('紧凑 BP 浏览器来源身份未确认。');
+      await this.verifyRole(obs, name, uuid, 'browser_source');
+      if (expectedUrl === undefined) return uuid;
+      const settings = (await obs.call('GetInputSettings', { inputUuid: uuid })).inputSettings as
+        Record<string, unknown> | undefined;
       if (
-        this.lease.sceneUuid !== scene.sceneUuid ||
-        this.lease.modified ||
-        this.lease.uncertain ||
-        !items.some(
-          (item) =>
-            item.sceneItemId === this.lease?.itemId &&
-            item.sourceName === hudName &&
-            item.sceneItemEnabled === false,
-        )
-      ) {
-        this.invalidate();
-        throw new Error('比赛 HUD 已变化或状态待确认，请先关闭底栏。');
-      }
-    }
-    await setBpCompactVisible(obs, baseUrl, visible);
-    if (visible) {
-      const input = objects((await obs.call('GetInputList')).inputs).find(
-        (item) => item.inputName === BP_COMPACT_INPUT,
-      );
-      const matches = objects(
-        (await obs.call('GetSceneItemList', { sceneName })).sceneItems,
-      ).filter((item) => item.sourceName === BP_COMPACT_INPUT);
-      if (
-        typeof input?.inputUuid !== 'string' ||
-        matches.length !== 1 ||
-        typeof matches[0]?.sceneItemId !== 'number'
+        settings?.url !== expectedUrl ||
+        (name === COMPACT && (settings.width !== OBS_WIDTH || settings.height !== OBS_HEIGHT))
       )
-        throw new Error('紧凑 BP 来源身份未确认。');
-      this.compact = {
-        sceneUuid: scene.sceneUuid,
-        inputUuid: input.inputUuid,
-        itemId: matches[0].sceneItemId,
+        throw new Error('紧凑 BP 浏览器来源配置不匹配，请检查 OBS。');
+      return uuid;
+    };
+    const changeHud = (state: HudVisibility, enabled: boolean) => {
+      const writer = guardedObs(obs, () => this.visibility === state && !state.changed);
+      const dispatched = () => {
+        state.pendingHudVisibility = enabled;
       };
-      if (this.lease?.original && !(await this.hiddenHud(obs, baseUrl)))
-        throw new Error('紧凑 BP 最终状态未确认。');
-    }
-    const lease = this.lease;
-    if (!visible && lease) {
-      items = objects((await obs.call('GetSceneItemList', { sceneName })).sceneItems);
-      const current = items.find(
-        (item) => item.sceneItemId === lease.itemId && item.sourceName === hudName,
-      );
-      const input = objects((await obs.call('GetInputList')).inputs).find(
-        (item) => item.inputName === hudName,
-      );
-      const settings = input
-        ? ((await obs.call('GetInputSettings', { inputName: hudName })).inputSettings as
-            Record<string, unknown> | undefined)
-        : undefined;
+      if (!writer.reportsDispatch) dispatched();
+      return setEnabled(state.hud, enabled, writer, dispatched);
+    };
+
+    if (intent === 'normal') {
+      const state = this.visibility;
+      if (state) state.compactVisible = false;
+      if (compact?.enabled) {
+        await browser(COMPACT, compact);
+        await setEnabled(compact, false);
+      }
       if (
-        lease.sceneUuid !== scene.sceneUuid ||
-        lease.uncertain ||
-        !current ||
-        input?.inputUuid !== lease.inputUuid ||
-        input.inputKind !== 'browser_source' ||
-        settings?.url !== new URL('/program', baseUrl).toString()
+        state?.sceneUuid === sceneUuid &&
+        state.hud.enabled &&
+        !state.changed &&
+        hud?.id === state.hud.id &&
+        hud.uuid === state.hud.uuid &&
+        !hud.enabled
       ) {
-        this.lease = null;
-        throw new Error('比赛 HUD 状态待确认，请在 OBS 中核对。');
+        await browser(HUD, hud, hudUrl);
+        if (!state.changed) await changeHud(state, true);
       }
-      if (lease.original && !lease.modified && current.sceneItemEnabled === false) {
-        lease.pending = true;
-        try {
-          await obs.call('SetSceneItemEnabled', {
-            sceneName,
-            sceneItemId: lease.itemId,
-            sceneItemEnabled: true,
-          });
-        } catch (error) {
-          this.invalidate();
-          throw error;
-        }
-        const restored = objects(
-          (await obs.call('GetSceneItemList', { sceneName })).sceneItems,
-        ).find((item) => item.sceneItemId === lease.itemId && item.sourceName === hudName);
-        if (restored?.sceneItemEnabled !== true) {
-          this.invalidate();
-          throw new Error('比赛 HUD 恢复未确认，请在 OBS 中核对。');
-        }
-      }
-      this.lease = null;
+      return;
     }
-    if (!visible) this.compact = null;
+
+    if (!hud || !(await browser(HUD, hud, hudUrl))) throw new Error('无法确认比赛 HUD 身份。');
+    const compactUuid = await browser(COMPACT, compact, url);
+    const state = (this.visibility ??= {
+      sceneUuid,
+      hud: { id: hud.id, uuid: hud.uuid, enabled: hud.enabled },
+      compact: undefined,
+      compactVisible: false,
+      pendingHudVisibility: null,
+      changed: false,
+    });
+    const assertHud = () => {
+      if (
+        state.sceneUuid !== sceneUuid ||
+        state.hud.id !== hud.id ||
+        state.hud.uuid !== hud.uuid ||
+        state.changed
+      )
+        throw new Error('比赛 HUD 已变化，请先关闭底栏。');
+    };
+    assertHud();
+    state.compact = compact && { id: compact.id, uuid: compact.uuid };
+    if (hud.enabled) await changeHud(state, false);
+    if (!compact) {
+      if (compactUuid)
+        await obs.call('CreateSceneItem', {
+          sceneUuid,
+          sourceUuid: compactUuid,
+          sceneItemEnabled: false,
+        });
+      else
+        await obs.call('CreateInput', {
+          sceneUuid,
+          inputName: COMPACT,
+          inputKind: 'browser_source',
+          inputSettings: { url, width: OBS_WIDTH, height: OBS_HEIGHT },
+          sceneItemEnabled: false,
+        });
+    }
+    const currentItems = await readItems();
+    const currentHud = sceneItem(currentItems, HUD);
+    compact = sceneItem(currentItems, COMPACT);
+    assertHud();
+    if (currentHud?.id !== hud.id || currentHud.uuid !== hud.uuid || currentHud.enabled)
+      throw new Error('比赛 HUD 隐藏未确认。');
+    if (!compact || (compactUuid && compact.uuid !== compactUuid))
+      throw new Error('紧凑 BP 场景项未确认。');
+    await this.verifyRole(obs, COMPACT, compact.uuid, 'browser_source');
+    state.compact = { id: compact.id, uuid: compact.uuid };
+    const target = { sceneUuid, sceneItemId: compact.id };
+    if (!defaultTransform(compact.transform))
+      await obs.call('SetSceneItemTransform', { ...target, sceneItemTransform: DEFAULT_TRANSFORM });
+    if (compact.index !== currentItems.length - 1)
+      await obs.call('SetSceneItemIndex', { ...target, sceneItemIndex: currentItems.length - 1 });
+    assertHud();
+    state.compactVisible = true;
+    try {
+      if (!compact.enabled)
+        await setEnabled(
+          compact,
+          true,
+          guardedObs(obs, () => state.compactVisible && !state.changed),
+        );
+      assertHud();
+      if (!state.compactVisible) throw new Error('紧凑 BP 来源已关闭，请检查 OBS。');
+    } catch (error) {
+      state.compactVisible = false;
+      throw error;
+    }
   }
 }
