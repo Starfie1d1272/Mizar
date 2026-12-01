@@ -225,7 +225,25 @@ jobs:
           $packVer = if ('${{ inputs.resource_pack_version }}') { '${{ inputs.resource_pack_version }}' } else { $appVersion.Split('-')[0] }
           $verifiedJson = node scripts/qualification/release-assets.mjs verify-local "$root" "$env:RESOURCE_BUILD_ROOT" "$env:RELEASE_TAG" "$packVer"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $verifiedJson | Set-Content -LiteralPath "$root/verified-assets.json" -Encoding utf8
+          $verifiedList = @($verifiedJson | ConvertFrom-Json)
+
+          # 2.0 发布时删除：1.x 稳定版携带 v1.15.1 原始 machine-metadata.json 静态跳板，供 v1.15.0 自动升级至 v1.15.1 后再升新版
+          if ($isStable -and $appVersion.StartsWith('1.')) {
+            $bridgeSha = '34be456d1a74d1d1e7dcce2deec8ec492d0cd70f38eaac698994037a3a036b38'
+            $bridgePath = "$root/machine-metadata.json"
+            Invoke-WebRequest -Uri 'https://github.com/Starfie1d1272/Mizar/releases/download/v1.15.1/machine-metadata.json' -OutFile $bridgePath -UseBasicParsing
+            $actualBridgeSha = (Get-FileHash -LiteralPath $bridgePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualBridgeSha -ne $bridgeSha) {
+              throw "v1.15.1 machine-metadata.json SHA-256 mismatch: $actualBridgeSha !== $bridgeSha"
+            }
+            $verifiedList += [pscustomobject]@{
+              name = 'machine-metadata.json'
+              path = $bridgePath
+              size = (Get-Item -LiteralPath $bridgePath).Length
+              sha256 = $actualBridgeSha
+            }
+          }
+          $verifiedList | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$root/verified-assets.json" -Encoding utf8
 
           $notesPath = "$root/release-notes.md"
           node scripts/qualification/release-notes.mjs $appVersion $env:GITHUB_SHA $env:GITHUB_RUN_ID $notesPath
@@ -276,5 +294,5 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $summary = $summaryJson | ConvertFrom-Json
           if ($summary.immutable -ne $true) {
-            Write-Warning "Release published publicly, but GitHub Immutable Releases is not yet enabled at repository level (immutable=$($summary.immutable))."
+            throw "GitHub Immutable Releases must be enabled at repository level (immutable=$($summary.immutable))."
           }
