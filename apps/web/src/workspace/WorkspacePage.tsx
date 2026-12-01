@@ -562,13 +562,7 @@ function WorkspaceDockContent() {
     'OBS 场景尚未就绪';
   async function retryObsPreparation() {
     await action(async () => {
-      if (
-        preparation &&
-        !preparation.running &&
-        !preparation.cancelled &&
-        !preparation.entered &&
-        isDesktopHost()
-      ) {
+      if (preparation && !preparation.running && !preparation.cancelled && isDesktopHost()) {
         await retryPendingPreparation();
         return;
       }

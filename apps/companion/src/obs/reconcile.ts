@@ -33,8 +33,6 @@ export interface ObsVisualProtection {
   readonly sourceUuids?: readonly string[];
 }
 
-export type CollectionAdoptionMode = 'register';
-
 export interface CollectionAdoptionPreview {
   readonly collectionName: string;
   readonly canRegisterOnly: boolean;
@@ -65,7 +63,6 @@ export interface ObsRpc {
   prepareManagedCollection?(
     allowChange: boolean,
     writer: ObsRpc,
-    options?: { adopt?: CollectionAdoptionMode },
   ): Promise<{ registerOnly?: boolean } | void>;
   activateManagedCollection?(): Promise<void>;
   restoreManagedCollection?(): Promise<void>;
@@ -606,15 +603,12 @@ export async function repairObsConfiguration(
     targetScenes = desired.filter((scene) => (perSceneFindings.get(scene.id)?.length ?? 0) > 0);
     if (targetScenes.length === 0 && !drift) return checkObsConfiguration(obs, baseUrl);
     const allFindings = targetScenes.flatMap((scene) => perSceneFindings.get(scene.id) ?? []);
-    needsNormalize =
-      drift || allFindings.some((f) => ['source_identity_conflict', 'url_drift'].includes(f.code));
-    needsCaptureSettings = targetScenes.some(
-      (scene) =>
-        scene.composition === 'gameplay_overlay' &&
-        (perSceneFindings.get(scene.id) ?? []).some((f) =>
-          ['capture_drift', 'source_missing'].includes(f.code),
-        ),
+    needsNormalize = false;
+    const captureInputMissing = !objects(initialInputs.inputs).some(
+      (item) => item.inputName === OBS_CAPTURE_INPUT && item.inputKind === 'game_capture',
     );
+    needsCaptureSettings =
+      captureInputMissing || allFindings.some((f) => f.code === 'capture_drift');
     needsPrune = drift;
     const currentProgram = currentProgramRes.currentProgramSceneName;
     touchesCurrentProgram =
@@ -709,6 +703,11 @@ export async function repairObsConfiguration(
         });
     }
     if (!blocked.has(scene.browserInput)) {
+      const browserNeedsUpdate =
+        !live ||
+        (perSceneFindings.get(scene.id) ?? []).some((f) =>
+          ['url_drift', 'source_missing'].includes(f.code),
+        );
       if (!inputKinds.has(scene.browserInput)) {
         await obs.call('CreateInput', {
           sceneName: scene.sceneName,
@@ -718,7 +717,7 @@ export async function repairObsConfiguration(
           sceneItemEnabled: true,
         });
         inputKinds.set(scene.browserInput, 'browser_source');
-      } else {
+      } else if (browserNeedsUpdate) {
         await obs.call('SetInputSettings', {
           inputName: scene.browserInput,
           inputSettings: { url: scene.browserUrl, width: OBS_WIDTH, height: OBS_HEIGHT },

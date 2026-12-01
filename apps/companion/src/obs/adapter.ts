@@ -55,7 +55,6 @@ import {
   prepareCaptureWindow,
   refreshObsBrowserSources,
   switchObsScene,
-  type CollectionAdoptionMode,
   type ObsFinding,
   type ObsRpc,
   type ObsSceneSwitchOptions,
@@ -1212,7 +1211,7 @@ export class ObsAdapter {
     valid: () => boolean = () => false,
     entry?: { id: string; valid: () => boolean },
     prepareMusic?: (valid: () => boolean, guard: (obs: ObsRpc) => ObsRpc) => Promise<void>,
-    options?: { mode?: 'prepare' | 'repair'; adopt?: CollectionAdoptionMode },
+    options?: { mode?: 'prepare' | 'repair' },
   ): Promise<readonly ObsFinding[]> {
     const program = this.programContext.signal;
     const controller = new AbortController();
@@ -1303,11 +1302,7 @@ export class ObsAdapter {
           await requireSupportedObs(obs);
           // Select and prove the visual collection first. Unrelated old collections
           // keep their recovery evidence but do not own this graph.
-          const prepResult = await obs.prepareManagedCollection?.(
-            true,
-            writePolicy(obs),
-            options?.adopt ? { adopt: options.adopt } : undefined,
-          );
+          const prepResult = await obs.prepareManagedCollection?.(true, writePolicy(obs));
           if (prepResult && typeof prepResult === 'object' && prepResult.registerOnly) {
             return { registerOnly: true as const };
           }
@@ -1372,65 +1367,83 @@ export class ObsAdapter {
         },
         { timeoutMs: 30_000 },
       );
-      if (visualPreparation.registerOnly) {
-        this.entryPermit = undefined;
-        const findings = await this.withObs(
-          (obs, endpoint) => this.configurationFindings(obs, endpoint, true),
-          { timeoutMs: 12_000, observe: 'preparation' },
-        );
-        this.findings = findings;
-        this.configurationChanged();
-        return this.findings;
-      }
-      const prepared = { ...visualPreparation, audioReady: false };
-      const shouldRepairAudio = liveRepair
-        ? (await this.withReadObs((obs, endpoint) => this.audioFindings(obs, endpoint))).length > 0
-        : true;
-      if (prepared.ready && !visualPreparation.audioWarning && shouldRepairAudio) {
-        try {
-          await this.withObs(
-            async (connection) => {
-              const obs = preparationObs(connection);
-              await obs.reconcileManagedAudioResources?.(
-                writePolicy(obs),
-                prepared.visualProtection,
-              );
-            },
-            { timeoutMs: 30_000 },
-          );
-          prepared.audioReady = true;
-        } catch (error) {
-          prepared.findings.push(audioFailure(error, 'obs_audio_prepare'));
+      const prepared = visualPreparation.registerOnly
+        ? {
+            ready: true,
+            audioReady: false,
+            findings: [] as ObsFinding[],
+            audioWarning: undefined as ObsFinding | undefined,
+            visualProtection: {},
+          }
+        : { ...visualPreparation, audioReady: false };
+      if (!visualPreparation.registerOnly) {
+        const shouldRepairAudio = liveRepair
+          ? (await this.withReadObs((obs, endpoint) => this.audioFindings(obs, endpoint))).length >
+            0
+          : true;
+        if (prepared.ready && !visualPreparation.audioWarning && shouldRepairAudio) {
+          try {
+            await this.withObs(
+              async (connection) => {
+                const obs = preparationObs(connection);
+                await obs.reconcileManagedAudioResources?.(
+                  writePolicy(obs),
+                  prepared.visualProtection,
+                );
+              },
+              { timeoutMs: 30_000 },
+            );
+            prepared.audioReady = true;
+          } catch (error) {
+            prepared.findings.push(audioFailure(error, 'obs_audio_prepare'));
+          }
         }
-      }
-      if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
-      this.findings = prepared.findings;
-      if (shouldRepairAudio) {
-        await this.audio.prepareProgramAudio({
-          prepared,
-          current,
-          checkOutput,
-          preparationObs: (connection) => writePolicy(preparationObs(connection)),
-          audioFailure,
-          prepareMusic,
-        });
+        if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
         this.findings = prepared.findings;
-      }
-      if (prepared.ready) {
-        const currentProgramAfter = liveRepair
-          ? await this.withReadObs(
+        if (shouldRepairAudio) {
+          await this.audio.prepareProgramAudio({
+            prepared,
+            current,
+            checkOutput,
+            preparationObs: (connection) => writePolicy(preparationObs(connection)),
+            audioFailure,
+            prepareMusic,
+          });
+          this.findings = prepared.findings;
+        }
+        if (prepared.ready) {
+          if (!liveRepair) {
+            await this.withObs((obs) =>
+              alignPreparationScene(
+                writePolicy(preparationObs(obs)),
+                activeScene,
+                this.browserBaseUrl,
+                current,
+              ),
+            );
+          } else if (typeof initialProgramScene === 'string') {
+            const currentProgramAfter = await this.withReadObs(
               async (obs) => (await obs.call('GetCurrentProgramScene')).currentProgramSceneName,
-            ).catch(() => undefined)
-          : undefined;
-        if (!liveRepair || (initialProgramScene && currentProgramAfter !== initialProgramScene)) {
-          await this.withObs((obs) =>
-            alignPreparationScene(
-              writePolicy(preparationObs(obs)),
-              activeScene,
-              this.browserBaseUrl,
-              current,
-            ),
-          );
+            ).catch(() => undefined);
+            if (currentProgramAfter !== initialProgramScene) {
+              const target = obsDesiredScenes(this.browserBaseUrl).find(
+                (scene) => scene.sceneName === initialProgramScene,
+              );
+              await this.withObs(async (obs) => {
+                const guarded = writePolicy(preparationObs(obs));
+                if (target) {
+                  await switchObsScene(guarded, target.id, this.browserBaseUrl, {
+                    transition: { kind: 'cut', durationMs: 0 },
+                    valid: current,
+                  });
+                } else {
+                  await guarded.call('SetCurrentProgramScene', {
+                    sceneName: initialProgramScene,
+                  });
+                }
+              });
+            }
+          }
         }
       }
       // Observe audio on its own deadline before the final visual snapshot.

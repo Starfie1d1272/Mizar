@@ -13,7 +13,7 @@ import { OBS_COLLECTION, obsDesiredScenes } from '../src/obs/desired-state.js';
 import { ProgramSceneController } from '../src/program-scenes/controller.js';
 import { ProgramDirector } from '../src/program-scenes/director.js';
 import { createProduction, type ProductionDependencies } from '../src/program-scenes/production.js';
-import type { ObsRpc } from '../src/obs/reconcile.js';
+import { repairObsConfiguration, type ObsRpc } from '../src/obs/reconcile.js';
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -946,4 +946,149 @@ it('refuses switching collection while streaming or recording is active, but all
   await expect(managed.pruneManagedResources!(managed)).resolves.toBeUndefined();
   expect(f.state.output).toBe(true);
   expect(f.writes.some((type) => type.startsWith('Stop'))).toBe(false);
+});
+
+it('does not touch shared game_capture or switch away from healthy program when only a backup scene is missing a browser source', async () => {
+  const desired = obsDesiredScenes('http://127.0.0.1:17777');
+  const calls: { type: string; data?: Record<string, unknown> | undefined }[] = [];
+  const inputs: Record<string, unknown>[] = [
+    { inputUuid: 'cap-u', inputName: '游戏画面', inputKind: 'game_capture' },
+    ...desired
+      .filter((s) => s.id !== 'matchup')
+      .map((s, i) => ({
+        inputUuid: `b-${i}`,
+        inputName: s.browserInput,
+        inputKind: 'browser_source',
+      })),
+  ];
+  const sceneItems = new Map<string, Record<string, unknown>[]>(
+    desired.map((s) => [
+      s.sceneName,
+      s.id === 'matchup'
+        ? [
+            {
+              sourceName: '游戏画面',
+              sourceUuid: 'cap-u',
+              sceneItemId: 1,
+              sceneItemEnabled: true,
+              sceneItemIndex: 0,
+            },
+          ]
+        : s.sources.map((src, idx) => ({
+            sourceName: src,
+            sourceUuid: inputs.find((i) => i.inputName === src)?.inputUuid ?? src,
+            sceneItemId: idx + 1,
+            sceneItemEnabled: true,
+            sceneItemIndex: idx,
+          })),
+    ]),
+  );
+  const obs: ObsRpc = {
+    managedResourceConflicts: async () => [],
+    managedResourcesDrift: async () => false,
+    call: async (type, data) => {
+      calls.push({ type, data });
+      if (type === 'GetSceneCollectionList') return { currentSceneCollectionName: OBS_COLLECTION };
+      if (type === 'GetCurrentProgramScene') return { currentProgramSceneName: '比赛中' };
+      if (type === 'GetSceneList')
+        return { scenes: desired.map((s) => ({ sceneUuid: s.sceneName, sceneName: s.sceneName })) };
+      if (type === 'GetInputList') return { inputs };
+      if (type === 'GetSceneItemList')
+        return { sceneItems: sceneItems.get(String(data?.sceneName)) ?? [] };
+      if (type === 'GetInputSettings') {
+        if (data?.inputName === '游戏画面')
+          return {
+            inputSettings: {
+              capture_mode: 'window',
+              window: 'Counter-Strike 2:SDL_app:cs2.exe',
+              priority: 2,
+            },
+          };
+        const matched = desired.find((s) => s.browserInput === data?.inputName);
+        return { inputSettings: { url: matched?.browserUrl, width: 1920, height: 1080 } };
+      }
+      if (type === 'GetInputPropertiesListPropertyItems')
+        return {
+          propertyItems: [{ itemEnabled: true, itemValue: 'Counter-Strike 2:SDL_app:cs2.exe' }],
+        };
+      if (type === 'GetSceneItemTransform') {
+        const isCapture = data?.sceneItemId === 1;
+        return {
+          sceneItemTransform: isCapture
+            ? {
+                positionX: 0,
+                positionY: 0,
+                rotation: 0,
+                boundsType: 'OBS_BOUNDS_STRETCH',
+                boundsWidth: 1920,
+                boundsHeight: 1080,
+                cropLeft: 0,
+                cropRight: 0,
+                cropTop: 0,
+                cropBottom: 0,
+              }
+            : {
+                positionX: 0,
+                positionY: 0,
+                rotation: 0,
+                scaleX: 1,
+                scaleY: 1,
+                boundsType: 'OBS_BOUNDS_NONE',
+                cropLeft: 0,
+                cropRight: 0,
+                cropTop: 0,
+                cropBottom: 0,
+              },
+        };
+      }
+      if (type === 'GetSceneTransitionList')
+        return {
+          transitions: [
+            { transitionKind: 'fade_transition' },
+            { transitionKind: 'cut_transition' },
+          ],
+        };
+      if (type === 'GetVideoSettings')
+        return {
+          baseWidth: 1920,
+          baseHeight: 1080,
+          outputWidth: 1920,
+          outputHeight: 1080,
+          fpsNumerator: 60,
+          fpsDenominator: 1,
+        };
+      if (type === 'CreateInput') {
+        const created = {
+          inputUuid: 'b-new',
+          inputName: data?.inputName,
+          inputKind: data?.inputKind,
+        };
+        inputs.push(created);
+        return { inputUuid: 'b-new' };
+      }
+      if (type === 'CreateSceneItem') {
+        const list = sceneItems.get(String(data?.sceneName)) ?? [];
+        list.push({
+          sourceName: data?.sourceName,
+          sourceUuid: 'b-new',
+          sceneItemId: 99,
+          sceneItemEnabled: true,
+          sceneItemIndex: list.length,
+        });
+        sceneItems.set(String(data?.sceneName), list);
+        return { sceneItemId: 99 };
+      }
+      return {};
+    },
+  };
+
+  await repairObsConfiguration(obs, 'http://127.0.0.1:17777', {}, { switchToWaiting: true });
+
+  expect(calls.some((c) => c.type === 'SetCurrentProgramScene')).toBe(false);
+  expect(calls.some((c) => c.type === 'SetInputSettings' && c.data?.inputName === '游戏画面')).toBe(
+    false,
+  );
+  expect(calls.some((c) => c.type === 'CreateInput' && c.data?.inputName === '对阵画面')).toBe(
+    true,
+  );
 });

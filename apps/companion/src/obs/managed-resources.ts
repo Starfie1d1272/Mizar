@@ -11,12 +11,7 @@ import {
   OBS_WIDTH,
   obsDesiredScenes,
 } from './desired-state.js';
-import type {
-  CollectionAdoptionMode,
-  CollectionAdoptionPreview,
-  ObsRpc,
-  ObsVisualProtection,
-} from './reconcile.js';
+import type { CollectionAdoptionPreview, ObsRpc, ObsVisualProtection } from './reconcile.js';
 import { assertNoVideoOutput, ObsVideoError } from './video-transaction.js';
 
 type Row = Record<string, unknown>;
@@ -181,13 +176,11 @@ export class ManagedObsResources {
       allowChange: boolean,
       writer: ObsRpc,
       dispatch: ObsRpc['call'],
-      options?: { adopt?: CollectionAdoptionMode },
     ): Promise<{ registerOnly?: boolean }> => {
       const endpointEntries = (await this.load()).filter(
         (item) => item.endpoint === identityEndpoint,
       );
       proof = undefined;
-      const adopt = options?.adopt;
       const originalGeneration = collectionGeneration();
       const collection = await raw.call('GetSceneCollectionList');
       if (
@@ -425,7 +418,7 @@ export class ManagedObsResources {
         );
         registry = updated;
         confirm(updated, generation);
-        return { registerOnly: registerOnly || (!verified && adopt === 'register') };
+        return { registerOnly };
       } catch (cause) {
         proof = undefined;
         if (switched || savedReturn) {
@@ -732,10 +725,8 @@ export class ManagedObsResources {
             guard();
           }, dispatch ?? exclusive),
         observeManagedResources: observe,
-        prepareManagedCollection: (allowChange, writer, options) => {
-          const task = this.initialization.then(() =>
-            prepare(allowChange, writer, dispatch, options),
-          );
+        prepareManagedCollection: (allowChange, writer) => {
+          const task = this.initialization.then(() => prepare(allowChange, writer, dispatch));
           this.initialization = task.catch(() => undefined);
           return task;
         },

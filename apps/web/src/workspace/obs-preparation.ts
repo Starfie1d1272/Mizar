@@ -33,7 +33,7 @@ export function prepareObs(
   expectedRevision?: string,
   signal?: AbortSignal,
   preparationId?: string,
-  options?: { action?: 'ensure' | 'repair'; adopt?: 'register' },
+  options?: { action?: 'ensure' | 'repair' },
 ): Promise<ObsPreparationOutcome> {
   if (pending) return pending;
   const abort = new AbortController();
@@ -57,7 +57,6 @@ export function prepareObs(
       {
         expectedRevision: revision,
         ...(preparationId ? { preparationId } : {}),
-        ...(options?.adopt ? { adopt: options.adopt } : {}),
       },
       current,
     )) as ObsPreparationResponse;
@@ -88,6 +87,6 @@ export function prepareObs(
   return pending;
 }
 
-export function repairObs(options?: { adopt?: 'register' }): Promise<ObsPreparationOutcome> {
-  return prepareObs(undefined, undefined, undefined, { action: 'repair', ...options });
+export function repairObs(): Promise<ObsPreparationOutcome> {
+  return prepareObs(undefined, undefined, undefined, { action: 'repair' });
 }
