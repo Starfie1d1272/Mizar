@@ -110,6 +110,7 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
     if (options.readResource) {
       const disconnected = new AbortController();
       const cancelRead = () => disconnected.abort();
+      let streaming = false;
       reply.raw.once('close', cancelRead);
       try {
         const resource = await options.readResource(
@@ -118,6 +119,8 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
           disconnected.signal,
         );
         if (resource) {
+          streaming = true;
+          resource.stream.once('close', () => reply.raw.off('close', cancelRead));
           reply
             .header('content-type', resource.contentType)
             .header('content-length', resource.contentLength)
@@ -145,7 +148,7 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
           )
           .send({ error: code });
       } finally {
-        reply.raw.off('close', cancelRead);
+        if (!streaming) reply.raw.off('close', cancelRead);
       }
     }
     if (extname(filename) === '' && request.headers.accept?.includes('text/html')) {

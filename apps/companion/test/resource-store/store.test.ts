@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import http from 'node:http';
 import {
   mkdtemp,
   mkdir,
@@ -354,5 +355,63 @@ describe('Resource Store (single-pointer atomic layout)', () => {
     await expect(store.assertFile(PACK_ID, 'replay/missing.json')).rejects.toThrow(
       'resource_file_unknown',
     );
+  });
+
+  it('closes FileHandle promptly when a real HTTP Range client disconnects mid-stream', async () => {
+    const webRoot = await mkdtemp(join(await realpath(tmpdir()), 'mizar-http-web-'));
+    roots.push(webRoot);
+    await writeFile(join(webRoot, 'index.html'), '<html></html>');
+
+    const { root, store } = await setup();
+    const payload = Buffer.alloc(2 * 1024 * 1024, 0x61);
+    await store.repair(PACK_ID, async ({ directory }) => {
+      await mkdir(join(directory, 'fixtures/epl-inferno-video/replay'), { recursive: true });
+      await writeFile(join(directory, 'fixtures/epl-inferno-video/replay/background.mp4'), payload);
+      return {
+        version: '1.0.0',
+        sha256: hash(payload),
+        manifestDigest: hash('manifest-http-disconnect'),
+      };
+    });
+
+    const app = Fastify();
+    registerCompanionStaticWeb(app, webRoot, () => store);
+    const address = await app.listen({ port: 0, host: '127.0.0.1' });
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const req = http.get(
+          `${address}/fixtures/epl-inferno-video/replay/background.mp4`,
+          { headers: { Range: `bytes=0-${payload.length - 1}` } },
+          (res) => {
+            try {
+              expect(res.statusCode).toBe(206);
+            } catch (err) {
+              req.destroy();
+              reject(err);
+              return;
+            }
+            res.once('data', () => {
+              req.destroy();
+              resolve();
+            });
+            res.once('error', () => resolve());
+          },
+        );
+        req.once('error', (err) => {
+          if ((err as NodeJS.ErrnoException).code !== 'ECONNRESET') reject(err);
+          else resolve();
+        });
+      });
+
+      // Allow close events to propagate, then verify directory pruning & re-read succeed cleanly.
+      await new Promise((r) => setTimeout(r, 50));
+      await store.repair(PACK_ID, prepare('1.1.0', 'next-payload'));
+      expect(await readdir(join(root, 'epl-default'))).not.toContain('1.0.0');
+      const next = await store.read(PACK_ID, 'replay/video.mp4');
+      expect((await readStream(next.stream)).toString('utf8')).toBe('next-payload');
+    } finally {
+      await app.close();
+    }
   });
 });

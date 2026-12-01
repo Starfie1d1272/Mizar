@@ -228,6 +228,15 @@ jobs:
           node scripts/qualification/release-notes.mjs $appVersion $env:GITHUB_SHA $env:GITHUB_RUN_ID $notesPath
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Upload verified dry-run update-envelope.json artifact
+        if: ${{ inputs.dry_run && !contains(inputs.tag, '-') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: update-envelope
+          path: ${{ github.workspace }}/.agent-tmp/release-build/update-envelope.json
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Publish Draft GitHub Release and verify public/immutable state
         if: ${{ !inputs.dry_run }}
         shell: pwsh
