@@ -33,6 +33,19 @@ export interface ObsVisualProtection {
   readonly sourceUuids?: readonly string[];
 }
 
+export type CollectionAdoptionMode = 'register' | 'takeover';
+
+export interface CollectionAdoptionPreview {
+  readonly collectionName: string;
+  readonly canInspectWithoutSwitch: boolean;
+  readonly canRegisterOnly: boolean;
+  readonly matchedRoles: readonly string[];
+  readonly missingRoles: readonly string[];
+  readonly conflicts: readonly string[];
+  readonly scenesToRemove: readonly string[];
+  readonly inputsToRemove: readonly string[];
+}
+
 export interface ObsRpc {
   /** The call forwards onDispatch to the transport after all asynchronous guards. */
   readonly reportsDispatch?: true;
@@ -53,7 +66,11 @@ export interface ObsRpc {
   };
   managedInputIdentity?(name: string): Promise<{ uuid: string; kind: string } | null>;
   observeManagedResources?(): Promise<boolean>;
-  prepareManagedCollection?(allowChange: boolean, writer: ObsRpc): Promise<void>;
+  prepareManagedCollection?(
+    allowChange: boolean,
+    writer: ObsRpc,
+    options?: { allowVideoOutput?: boolean; adopt?: CollectionAdoptionMode },
+  ): Promise<{ registerOnly?: boolean } | void>;
   activateManagedCollection?(): Promise<void>;
   restoreManagedCollection?(): Promise<void>;
   managedResourcesDrift?(): Promise<boolean>;
@@ -61,10 +78,19 @@ export interface ObsRpc {
   normalizeManagedResources?(
     writer: ObsRpc,
     protection?: ObsVisualProtection,
+    options?: { allowVideoOutput?: boolean },
   ): Promise<readonly string[] | void>;
-  pruneManagedResources?(writer: ObsRpc, protection?: ObsVisualProtection): Promise<void>;
+  pruneManagedResources?(
+    writer: ObsRpc,
+    protection?: ObsVisualProtection,
+    options?: { allowVideoOutput?: boolean },
+  ): Promise<void>;
   /** Prepare the dedicated collection while preserving selected audio source identities. */
-  reconcileManagedAudioResources?(writer: ObsRpc, protection?: ObsVisualProtection): Promise<void>;
+  reconcileManagedAudioResources?(
+    writer: ObsRpc,
+    protection?: ObsVisualProtection,
+    options?: { allowVideoOutput?: boolean },
+  ): Promise<void>;
   call(
     type: string,
     data?: Record<string, unknown>,
@@ -560,13 +586,22 @@ export async function repairObsConfiguration(
   obs: ObsRpc,
   baseUrl: string,
   protection: ObsVisualProtection = {},
+  options: { allowVideoOutput?: boolean; skipPrune?: boolean } = {},
 ): Promise<ObsFinding[]> {
   const desired = obsDesiredScenes(baseUrl);
-  await assertNoVideoOutput(obs);
-  obs = guardedPreparationWrites(obs);
+  if (!options.allowVideoOutput) {
+    await assertNoVideoOutput(obs);
+    obs = guardedPreparationWrites(obs);
+  }
   if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
     throw new Error('OBS 场景集合已改变，请在 OBS 中选择「Mizar 制播」后重新检查。');
-  const blocked = new Set((await obs.normalizeManagedResources?.(obs, protection)) ?? []);
+  const blocked = new Set(
+    (await obs.normalizeManagedResources?.(
+      obs,
+      protection,
+      options.allowVideoOutput ? { allowVideoOutput: true } : undefined,
+    )) ?? [],
+  );
   const scenes = await obs.call('GetSceneList');
   const sceneNames = new Set(names(scenes.scenes, 'sceneName'));
   const inputs = await obs.call('GetInputList');
@@ -595,6 +630,24 @@ export async function repairObsConfiguration(
       overlay: true,
     });
   }
+  const waitingScene = desired[0]!;
+  let switchedToWaiting = false;
+  const trySwitchToWaiting = async () => {
+    if (!options.allowVideoOutput || switchedToWaiting) return;
+    const currentProgram = (await obs.call('GetCurrentProgramScene')).currentProgramSceneName;
+    if (currentProgram === waitingScene.sceneName) {
+      switchedToWaiting = true;
+      return;
+    }
+    const latestScenes = await obs.call('GetSceneList');
+    const latestInputs = await obs.call('GetInputList');
+    const waitingFindings = await checkSceneVisual(obs, waitingScene, latestScenes, latestInputs);
+    if (waitingFindings.length === 0) {
+      await obs.call('SetCurrentProgramScene', { sceneName: waitingScene.sceneName });
+      switchedToWaiting = true;
+    }
+  };
+  await trySwitchToWaiting();
   for (const scene of desired) {
     if (blocked.has(scene.sceneName)) continue;
     if (!sceneNames.has(scene.sceneName)) {
@@ -693,8 +746,14 @@ export async function repairObsConfiguration(
           sceneItemIndex: items.length - 1,
         });
     }
+    if (scene.sceneName === waitingScene.sceneName) await trySwitchToWaiting();
   }
-  await obs.pruneManagedResources?.(obs, protection);
+  if (!options.skipPrune)
+    await obs.pruneManagedResources?.(
+      obs,
+      protection,
+      options.allowVideoOutput ? { allowVideoOutput: true } : undefined,
+    );
   return checkObsConfiguration(obs, baseUrl);
 }
 
@@ -798,13 +857,14 @@ export async function alignPreparationScene(
   activeScene: () => ProgramSceneId,
   baseUrl: string,
   valid: () => boolean,
+  options: { allowVideoOutput?: boolean } = {},
 ): Promise<void> {
   const target = activeScene();
   const initial = (await obs.call('GetCurrentProgramScene')).currentProgramSceneName;
   if (typeof initial !== 'string') throw new Error('OBS 当前场景状态未确认。');
   if (!valid() || activeScene() !== target) throw new Error('OBS 准备请求已失效，请重试。');
   if (initial === obsSceneName(target)) return;
-  const stable: ObsRpc = guardedPreparationWrites({
+  const checked: ObsRpc = {
     ...obs,
     call: async (type, data, onDispatch) => {
       if (type === 'SetCurrentProgramScene') {
@@ -814,7 +874,8 @@ export async function alignPreparationScene(
       if (!valid() || activeScene() !== target) throw new Error('OBS 准备请求已失效，请重试。');
       return obs.call(type, data, onDispatch);
     },
-  });
+  };
+  const stable: ObsRpc = options.allowVideoOutput ? checked : guardedPreparationWrites(checked);
   await switchObsScene(stable, target, baseUrl, {
     transition: { kind: 'cut', durationMs: 0 },
     valid,

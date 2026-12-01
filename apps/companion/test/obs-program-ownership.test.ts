@@ -5,7 +5,7 @@ import websocket from '@fastify/websocket';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ManagedObsResources } from '../src/obs/managed-resources.js';
+import { ManagedObsResources, ObsOwnershipError } from '../src/obs/managed-resources.js';
 import { ObsConfigStore } from '../src/obs/config.js';
 import { ObsAdapter } from '../src/obs/adapter.js';
 import { ObsVideoTransaction } from '../src/obs/video-transaction.js';
@@ -13,7 +13,7 @@ import { OBS_COLLECTION, obsDesiredScenes } from '../src/obs/desired-state.js';
 import { ProgramSceneController } from '../src/program-scenes/controller.js';
 import { ProgramDirector } from '../src/program-scenes/director.js';
 import { createProduction, type ProductionDependencies } from '../src/program-scenes/production.js';
-import type { ObsRpc } from '../src/obs/reconcile.js';
+import { repairObsConfiguration, type ObsRpc } from '../src/obs/reconcile.js';
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -134,6 +134,15 @@ async function rig() {
       if (type === 'SetCurrentProgramScene') {
         state.scene = String(data!.sceneUuid);
         notify('CurrentProgramSceneChanged', { sceneUuid: state.scene, sceneName: state.scene });
+      }
+      if (type === 'GetSpecialInputs') return {};
+      if (type === 'GetSourceFilterList') return { filters: [] };
+      if (type === 'RemoveScene') {
+        const list = scenes.get(state.collection) ?? [];
+        scenes.set(
+          state.collection,
+          list.filter((uuid) => uuid !== data?.sceneUuid),
+        );
       }
       if (type === 'GetInputSettings') {
         return {
@@ -420,7 +429,10 @@ it('reuses the ownership proof across writes and drops it when the collection ch
   f.writes.length = 0;
   await expect(setScene()).rejects.toThrow('无法确认');
   expect(f.writes).toEqual([]);
-  await expect(managed.prepareManagedCollection!(true, managed)).resolves.toBeUndefined();
+  await expect(managed.prepareManagedCollection!(true, managed)).rejects.toThrow(ObsOwnershipError);
+  await expect(
+    managed.prepareManagedCollection!(true, managed, { adopt: 'takeover' }),
+  ).resolves.toEqual({ registerOnly: false });
 });
 
 it('does not read back or persist source settings after writes', async () => {
@@ -823,43 +835,103 @@ it.each([
   { label: 'empty local registry', marker: undefined },
   { label: 'mismatched instance marker', marker: '00000000-0000-4000-8000-000000000099' },
 ])(
-  'auto-adopts existing dedicated collection and rebinds roles when $label',
+  'refuses automatic takeover of unverified existing dedicated collection when $label',
   async ({ marker }) => {
     const f = await rig();
-    f.scenes.set(OBS_COLLECTION, ['赛前等待']);
-    f.state.inputs = [
-      { inputUuid: 'mic-existing-uuid', inputName: '麦克风', inputKind: 'wasapi_input_capture' },
-    ];
+    f.scenes.set(OBS_COLLECTION, ['个人自建场景']);
+    f.state.collection = OBS_COLLECTION;
+    f.state.scene = '个人自建场景';
     f.state.marker = marker;
 
     const managed = await f.bind();
-    await managed.prepareManagedCollection!(true, managed);
-
-    expect(f.state.collection).toBe(OBS_COLLECTION);
-    expect(await f.store.managedResources.hasPendingReturn()).toBe(true);
-    const [entry] = JSON.parse(await readFile(f.path + '.collection.json', 'utf8'));
-    expect(entry.returnTo).toEqual({ collection: '个人', sceneUuid: 'personal-program' });
-    expect(entry.roles['赛前等待']).toEqual({ uuid: '赛前等待', kind: 'scene' });
-    expect(entry.roles['麦克风']).toEqual({
-      uuid: 'mic-existing-uuid',
-      kind: 'wasapi_input_capture',
-    });
-    expect(f.state.marker).toBe(entry.instance);
-
-    await managed.restoreManagedCollection!();
-    expect(f.state.collection).toBe('个人');
-    expect(f.state.scene).toBe('personal-program');
-    expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
+    await expect(managed.prepareManagedCollection!(true, managed)).rejects.toThrow(
+      ObsOwnershipError,
+    );
+    expect(f.scenes.get(OBS_COLLECTION)).toEqual(['个人自建场景']);
+    expect(f.writes).toEqual([]);
   },
 );
 
-it('refuses switching collection or rebuilding while streaming or recording is active', async () => {
+it('supports register-only recovery without pruning extra scenes, and explicit takeover with prune', async () => {
+  const f = await rig();
+  const desired = obsDesiredScenes('http://127.0.0.1:17777');
+  f.scenes.set(OBS_COLLECTION, [...desired.map((s) => s.sceneName), '个人保留场景']);
+  f.state.collection = OBS_COLLECTION;
+  f.state.scene = desired[0]!.sceneName;
+  f.state.inputs = [
+    { inputUuid: 'cap-uuid', inputName: '游戏画面', inputKind: 'game_capture' },
+    ...desired.map((s, i) => ({
+      inputUuid: `b-${i}`,
+      inputName: s.browserInput,
+      inputKind: 'browser_source',
+    })),
+  ];
+
+  const managed = await f.bind();
+  await expect(managed.prepareManagedCollection!(true, managed)).rejects.toMatchObject({
+    code: 'collection_ownership_unconfirmed',
+    preview: {
+      canRegisterOnly: true,
+      scenesToRemove: ['个人保留场景'],
+    },
+  });
+
+  const regResult = await managed.prepareManagedCollection!(true, managed, { adopt: 'register' });
+  expect(regResult).toEqual({ registerOnly: true });
+  expect(f.scenes.get(OBS_COLLECTION)).toContain('个人保留场景');
+
+  await managed.prepareManagedCollection!(true, managed, { adopt: 'takeover' });
+  await managed.reconcileManagedAudioResources!(managed);
+  expect(f.scenes.get(OBS_COLLECTION)).not.toContain('个人保留场景');
+});
+
+it('verifies instance marker before switching collection during restoreManagedCollection', async () => {
+  const f = await rig();
+  const managed = await f.bind();
+  await managed.prepareManagedCollection!(true, managed);
+  expect(await f.store.managedResources.hasPendingReturn()).toBe(true);
+
+  f.state.marker = '00000000-0000-4000-8000-000000000099';
+  f.writes.length = 0;
+
+  await expect((await f.bind()).restoreManagedCollection!()).rejects.toThrow('实例与恢复记录不匹配');
+  expect(f.state.collection).toBe(OBS_COLLECTION);
+  expect(f.writes).toEqual([]);
+  expect(await f.store.managedResources.hasPendingReturn()).toBe(true);
+});
+
+it('refuses switching collection while streaming or recording is active, but allows live repair inside verified collection', async () => {
   const f = await rig();
   f.scenes.set(OBS_COLLECTION, ['赛前等待']);
   f.state.output = true;
   const managed = await f.bind();
-  await expect(managed.prepareManagedCollection!(true, managed)).rejects.toThrow();
+  await expect(
+    managed.prepareManagedCollection!(true, managed, { allowVideoOutput: true, adopt: 'takeover' }),
+  ).rejects.toThrow('正在运行');
   expect(f.state.collection).toBe('个人');
   expect(f.writes).toEqual([]);
-  expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
+
+  f.state.output = false;
+  f.scenes.set(OBS_COLLECTION, ['赛前等待', '比赛中']);
+  f.state.inputs = [
+    { inputUuid: 'cap-uuid', inputName: '游戏画面', inputKind: 'game_capture' },
+    { inputUuid: 'w-uuid', inputName: '赛前等待画面', inputKind: 'browser_source' },
+    { inputUuid: 'g-uuid', inputName: '比赛中画面', inputKind: 'browser_source' },
+  ];
+  await managed.prepareManagedCollection!(true, managed, { adopt: 'takeover' });
+
+  f.state.output = true;
+  f.state.scene = '比赛中';
+  f.writes.length = 0;
+  await managed.prepareManagedCollection!(true, managed, { allowVideoOutput: true });
+  await expect(
+    managed.normalizeManagedResources!(managed, {}, { allowVideoOutput: true }),
+  ).resolves.toEqual([]);
+  await expect(
+    managed.pruneManagedResources!(managed, {}, { allowVideoOutput: true }),
+  ).resolves.toBeUndefined();
+  await managed.call('SetCurrentProgramScene', { sceneName: '赛前等待' });
+  expect(f.state.scene).toBe('赛前等待');
+  expect(f.state.output).toBe(true);
+  expect(f.writes.some((type) => type.startsWith('Stop'))).toBe(false);
 });

@@ -11,7 +11,12 @@ import {
   OBS_WIDTH,
   obsDesiredScenes,
 } from './desired-state.js';
-import type { ObsRpc, ObsVisualProtection } from './reconcile.js';
+import type {
+  CollectionAdoptionMode,
+  CollectionAdoptionPreview,
+  ObsRpc,
+  ObsVisualProtection,
+} from './reconcile.js';
 import { assertNoVideoOutput, ObsVideoError } from './video-transaction.js';
 
 type Row = Record<string, unknown>;
@@ -32,6 +37,16 @@ const rows = (value: unknown): Row[] => {
   return value as Row[];
 };
 const unconfirmed = (message = '无法确认 OBS 专用集合状态，请重试。') => new Error(message);
+
+export class ObsOwnershipError extends ObsVideoError {
+  constructor(
+    message: string,
+    readonly preview: CollectionAdoptionPreview,
+  ) {
+    super('collection_ownership_unconfirmed', message);
+    this.name = 'ObsOwnershipError';
+  }
+}
 const markerArgs = {
   realm: 'OBS_WEBSOCKET_DATA_REALM_GLOBAL',
   slotName: 'mizar.dedicated-collection.v1',
@@ -156,10 +171,16 @@ export class ManagedObsResources {
     const verify = async () => {
       if (!(await observe())) throw unconfirmed();
     };
-    const prepare = async (allowChange: boolean, writer: ObsRpc, dispatch: ObsRpc['call']) => {
+    const prepare = async (
+      allowChange: boolean,
+      writer: ObsRpc,
+      dispatch: ObsRpc['call'],
+      options?: { allowVideoOutput?: boolean; adopt?: CollectionAdoptionMode },
+    ): Promise<{ registerOnly?: boolean }> => {
       registry = (await this.load()).find((item) => item.endpoint === identityEndpoint);
       proof = undefined;
-      await assertNoVideoOutput(raw);
+      const allowVideoOutput = options?.allowVideoOutput === true;
+      const adopt = options?.adopt;
       const originalGeneration = collectionGeneration();
       const collection = await raw.call('GetSceneCollectionList');
       if (
@@ -171,6 +192,7 @@ export class ManagedObsResources {
       const original = collection.currentSceneCollectionName;
       const exists = collection.sceneCollections.includes(OBS_COLLECTION);
       if (!allowChange && (!exists || original !== OBS_COLLECTION)) throw unconfirmed();
+      if (!allowVideoOutput || !exists || original !== OBS_COLLECTION) await assertNoVideoOutput(raw);
       const marker = (await raw.call('GetPersistentData', markerArgs)).slotValue;
       const validMarker =
         typeof marker === 'string' && z.string().uuid().safeParse(marker).success
@@ -234,18 +256,44 @@ export class ManagedObsResources {
           await this.save(registered, 'preserve');
           registry = registered;
           confirm(registered, generation);
-          return;
+          return {};
         }
         const previous = registry;
+        if (original !== OBS_COLLECTION && (!previous || previous.instance !== validMarker) && !adopt) {
+          throw new ObsOwnershipError(
+            'OBS 中已存在「Mizar 制播」场景集合，但无法核验归属（可能为个人集合或本地记录缺失）。请先确认接管范围后再继续。',
+            {
+              collectionName: OBS_COLLECTION,
+              canInspectWithoutSwitch: false,
+              canRegisterOnly: false,
+              matchedRoles: [],
+              missingRoles: [],
+              conflicts: [],
+              scenesToRemove: [],
+              inputsToRemove: [],
+            },
+          );
+        }
+        const targetInstance = previous?.instance ?? validMarker ?? randomUUID();
         const baseRegistry: Registry = previous ?? {
           endpoint: identityEndpoint,
-          instance: validMarker ?? randomUUID(),
+          instance: targetInstance,
           collectionIdentity: randomUUID(),
           roles: {},
         };
         if (original !== OBS_COLLECTION) {
+          if (marker !== targetInstance) {
+            await assertNoVideoOutput(writer);
+            await dispatch(
+              'SetPersistentData',
+              { ...markerArgs, slotValue: targetInstance },
+              () => {
+                if (originalGeneration !== collectionGeneration()) throw unconfirmed();
+              },
+            );
+          }
           if (saveReturn) {
-            const withReturn: Registry = { ...baseRegistry, returnTo };
+            const withReturn: Registry = { ...baseRegistry, instance: targetInstance, returnTo };
             await this.save(withReturn, 'replace', previous?.collectionIdentity);
             registry = withReturn;
             savedReturn = withReturn;
@@ -260,8 +308,90 @@ export class ManagedObsResources {
         const generation = collectionGeneration();
         if (!(await active())) throw unconfirmed();
         const { inputs, scenes } = await inventory();
+        const verified = Boolean(
+          previous &&
+          previous.instance === validMarker &&
+          hasRegisteredIdentity(previous, inputs, scenes),
+        );
+        const buildAdoptionPreview = (globals: Row[]): CollectionAdoptionPreview => {
+          const matchedRoles: string[] = [];
+          const conflicts: string[] = [];
+          for (const [name, kind] of specs) {
+            if (kind === 'scene') {
+              if (scenes.some((row) => row.sceneName === name && typeof row.sceneUuid === 'string' && row.sceneUuid))
+                matchedRoles.push(name);
+              else if (inputs.some((row) => row.inputName === name)) conflicts.push(name);
+            } else {
+              const matched = inputs.some(
+                (row) =>
+                  row.inputName === name &&
+                  typeof row.inputUuid === 'string' &&
+                  row.inputUuid &&
+                  (row.inputKind === kind ||
+                    (audio.has(name) &&
+                      typeof row.inputKind === 'string' &&
+                      AUDIO_KINDS.has(row.inputKind))),
+              );
+              if (matched) matchedRoles.push(name);
+              else if (
+                inputs.some((row) => row.inputName === name) ||
+                scenes.some((row) => row.sceneName === name)
+              )
+                conflicts.push(name);
+            }
+          }
+          const requiredVisuals = new Set<string>([
+            ...desired.flatMap((scene) => [scene.sceneName, scene.browserInput]),
+            OBS_CAPTURE_INPUT,
+          ]);
+          const missingRoles = [...requiredVisuals].filter(
+            (name) => !matchedRoles.includes(name) && !conflicts.includes(name),
+          );
+          const desiredSceneNames = new Set(desired.map((scene) => scene.sceneName));
+          const scenesToRemove = scenes
+            .map((row) => String(row.sceneName ?? ''))
+            .filter((name) => name && !desiredSceneNames.has(name));
+          const inputsToRemove = inputs
+            .filter(
+              (row) =>
+                !globals.some((global) => global.inputUuid === row.inputUuid) &&
+                !specs.has(String(row.inputName ?? '')),
+            )
+            .map((row) => String(row.inputName ?? ''))
+            .filter(Boolean);
+          return {
+            collectionName: OBS_COLLECTION,
+            canInspectWithoutSwitch: true,
+            canRegisterOnly: missingRoles.length === 0 && conflicts.length === 0,
+            matchedRoles,
+            missingRoles,
+            conflicts,
+            scenesToRemove,
+            inputsToRemove,
+          };
+        };
+        if (!verified && !adopt) {
+          const globals = await globalInputs().catch(() => []);
+          const preview = buildAdoptionPreview(globals);
+          throw new ObsOwnershipError(
+            preview.canRegisterOnly
+              ? '检测到「Mizar 制播」场景配置完整但缺少本地登记，请确认恢复登记或接管清理范围。'
+              : 'OBS 中已存在同名「Mizar 制播」场景集合且无法核验归属，请先确认接管与清理范围，避免误删个人场景。',
+            preview,
+          );
+        }
+        if (!verified && adopt === 'register') {
+          const globals = await globalInputs().catch(() => []);
+          const preview = buildAdoptionPreview(globals);
+          if (!preview.canRegisterOnly) {
+            throw new ObsOwnershipError(
+              '当前「Mizar 制播」缺少部分制播场景或来源，无法仅恢复登记，请确认接管并补齐或检查个人场景。',
+              preview,
+            );
+          }
+        }
         const nextRoles: Registry['roles'] = {};
-        if (previous) {
+        if (verified && previous) {
           for (const [name, role] of Object.entries(previous.roles)) {
             const alive =
               role.kind === 'scene'
@@ -297,25 +427,20 @@ export class ManagedObsResources {
             }
           }
         }
-        if (!matchedAny && Object.keys(nextRoles).length === 0) {
+        if (!verified && adopt === 'takeover' && !matchedAny && Object.keys(nextRoles).length === 0) {
           for (const [index, scene] of scenes.entries()) {
             if (typeof scene.sceneUuid !== 'string' || !scene.sceneUuid) throw unconfirmed();
             nextRoles[`bootstrap:${index}`] = { uuid: scene.sceneUuid, kind: 'scene' };
           }
         }
-        const targetInstance = baseRegistry.instance;
-        const currentMarker =
-          original === OBS_COLLECTION
-            ? marker
-            : (await raw.call('GetPersistentData', markerArgs)).slotValue;
-        if (currentMarker !== targetInstance) {
-          await assertNoVideoOutput(writer);
+        if (original === OBS_COLLECTION && marker !== targetInstance) {
           await dispatch('SetPersistentData', { ...markerArgs, slotValue: targetInstance }, () => {
             if (generation !== collectionGeneration()) throw unconfirmed();
           });
         }
         const updated: Registry = {
           ...baseRegistry,
+          instance: targetInstance,
           roles: nextRoles,
           returnTo: returnTo ?? previous?.returnTo,
         };
@@ -326,6 +451,7 @@ export class ManagedObsResources {
         );
         registry = updated;
         confirm(updated, generation);
+        return { registerOnly: !verified && adopt === 'register' };
       } catch (cause) {
         proof = undefined;
         if (switched || savedReturn) {
@@ -418,8 +544,9 @@ export class ManagedObsResources {
       writer: ObsRpc,
       visualsOnly = false,
       protection: ObsVisualProtection = {},
+      options: { allowVideoOutput?: boolean } = {},
     ) => {
-      await assertNoVideoOutput(raw);
+      if (!options.allowVideoOutput) await assertNoVideoOutput(raw);
       await verify();
       const protectedSources = new Set(protection.sourceUuids);
       const globals = visualsOnly ? [] : await globalInputs();
@@ -532,8 +659,9 @@ export class ManagedObsResources {
       writer: ObsRpc,
       visualsOnly = false,
       protection: ObsVisualProtection = {},
+      options: { allowVideoOutput?: boolean } = {},
     ) => {
-      await assertNoVideoOutput(raw);
+      if (!options.allowVideoOutput) await assertNoVideoOutput(raw);
       await verify();
       const protectedSources = new Set(protection.sourceUuids);
       const globals = visualsOnly ? [] : await globalInputs();
@@ -669,8 +797,10 @@ export class ManagedObsResources {
             guard();
           }, dispatch ?? exclusive),
         observeManagedResources: observe,
-        prepareManagedCollection: (allowChange, writer) => {
-          const task = this.initialization.then(() => prepare(allowChange, writer, dispatch));
+        prepareManagedCollection: (allowChange, writer, options) => {
+          const task = this.initialization.then(() =>
+            prepare(allowChange, writer, dispatch, options),
+          );
           this.initialization = task.catch(() => undefined);
           return task;
         },
@@ -690,6 +820,9 @@ export class ManagedObsResources {
           registry = (await this.load()).find((item) => item.endpoint === identityEndpoint);
           const target = registry?.returnTo;
           if (!registry || !target) return;
+          const marker = (await raw.call('GetPersistentData', markerArgs)).slotValue;
+          if (!marker || marker !== registry.instance)
+            throw new Error('当前连接的 OBS 实例与恢复记录不匹配，恢复记录已保留，未切换场景集合。');
           const collection = await raw.call('GetSceneCollectionList');
           if (
             !Array.isArray(collection.sceneCollections) ||
@@ -736,15 +869,17 @@ export class ManagedObsResources {
             })
             .map(([name]) => name);
         },
-        normalizeManagedResources: (writer, protection) => normalize(writer, true, protection),
-        pruneManagedResources: (writer, protection) => prune(writer, true, protection),
-        reconcileManagedAudioResources: async (writer, protection) => {
-          if ((await normalize(writer, false, protection)).length)
+        normalizeManagedResources: (writer, protection, options) =>
+          normalize(writer, true, protection, options),
+        pruneManagedResources: (writer, protection, options) =>
+          prune(writer, true, protection, options),
+        reconcileManagedAudioResources: async (writer, protection, options) => {
+          if ((await normalize(writer, false, protection, options)).length)
             throw new ObsVideoError(
               'audio_resource_conflict',
               '音频恢复仍持有同名来源，请先核对并恢复该音频来源。',
             );
-          await prune(writer, false, protection);
+          await prune(writer, false, protection, options);
         },
         managedInputIdentity: async (name) => {
           await verify();

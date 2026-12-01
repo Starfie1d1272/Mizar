@@ -90,7 +90,7 @@ describe('Workbench mixer, mic alerts, and in-place OBS repair', () => {
   }
 
   it('renders compact Mixer in desktop mix (3 channels) and independent (4 channels) modes with mic mute highlight', () => {
-    const update = vi.fn(async () => {});
+    const update = vi.fn(async () => ({ ok: true as const }));
     const desktopMixer: MixerState = {
       state: makeMixerStatus({
         microphone: { control: 'available', name: '麦克风', volume: 0.85, muted: true },
@@ -154,7 +154,7 @@ describe('Workbench mixer, mic alerts, and in-place OBS repair', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const onUnmute = vi.fn(async () => {});
+    const onUnmute = vi.fn(async () => ({ ok: true as const }));
     const el = render(
       <ObsOutputControls
         onError={() => {}}
@@ -293,7 +293,7 @@ describe('Workbench mixer, mic alerts, and in-place OBS repair', () => {
     expect(mixerPollCount).toBe(1);
     expect(el.querySelector('section[aria-label="现场控制"]')).toBeTruthy();
     expect(el.textContent).toContain('麦克风已静音');
-    expect(el.textContent).toContain('OBS 场景尚未就绪');
+    expect(el.textContent).toContain('赛前等待 场景缺失。');
 
     const micBtn = el.querySelector('.workspace-mic-muted') as HTMLButtonElement;
     await act(async () => {
@@ -312,5 +312,181 @@ describe('Workbench mixer, mic alerts, and in-place OBS repair', () => {
     });
     expect(ensureCalls).toHaveLength(1);
     expect(el.textContent).toContain('OBS 场景已就绪，可以开始制作');
+  });
+
+  it('blocks streaming when unmute fails and supports retry', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/local/v1/obs/outputs') {
+        return new Response(
+          JSON.stringify({
+            preparation: null,
+            stream: { active: false, phase: 'idle', pending: null, revision: 's1' },
+            record: { active: false, phase: 'idle', pending: null, revision: 'r1' },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/operator/obs/output') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            outputs: {
+              preparation: null,
+              stream: { active: true, phase: 'active', pending: null, revision: 's2' },
+              record: { active: false, phase: 'idle', pending: null, revision: 'r1' },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const onUnmute = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, message: '已有音频操作正在进行，请稍候重试。' })
+      .mockResolvedValueOnce({ ok: true });
+
+    const el = render(
+      <ObsOutputControls
+        onError={() => {}}
+        connected
+        startWarning={null}
+        audioRepair={null}
+        microphone={{ control: 'available', name: '麦克风', volume: 0.8, muted: true }}
+        onUnmuteMicrophone={onUnmute}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const streamBtn = el.querySelector('button[aria-label="开始直播"]') as HTMLButtonElement;
+    await act(async () => {
+      streamBtn.click();
+    });
+
+    const unmuteAndGo = [...el.querySelectorAll('button')].find(
+      (b) => b.textContent === '解除静音并开播',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      unmuteAndGo.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(onUnmute).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.some(([u]) => u === '/operator/obs/output')).toBe(false);
+    expect(el.textContent).toContain('已有音频操作正在进行，请稍候重试。');
+    expect(el.textContent).toContain('保持静音继续开播');
+
+    const retryBtn = [...el.querySelectorAll('button')].find(
+      (b) => b.textContent === '重试',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      retryBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(onUnmute).toHaveBeenCalledTimes(2);
+    const outputCalls = fetchMock.mock.calls.filter(([u]) => u === '/operator/obs/output');
+    expect(outputCalls).toHaveLength(1);
+  });
+
+  it('shows blocking findings on HTTP 200 and supports live repair confirmation', async () => {
+    const ensureCalls: unknown[] = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/local/v1/mixer') {
+        return new Response(JSON.stringify(makeMixerStatus()), { status: 200 });
+      }
+      if (url === '/local/v1/obs') {
+        return new Response(
+          JSON.stringify({
+            connection: 'connected',
+            currentScene: '游戏画面',
+            expectedScene: '游戏画面',
+            port: 4455,
+            sceneAligned: true,
+            streaming: true,
+            recording: false,
+            passwordConfigured: false,
+            video: null,
+            findings: [{ code: 'video_settings', message: 'OBS 分辨率与 1920×1080 不一致。' }],
+            readiness: {
+              ready: false,
+              reason: 'OBS 分辨率与 1920×1080 不一致。',
+              blockingFindings: [
+                { code: 'video_settings', message: 'OBS 分辨率与 1920×1080 不一致。' },
+              ],
+              warnings: [],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/local/v1/orchestration') {
+        return new Response(JSON.stringify({ status: { connected: false } }), { status: 200 });
+      }
+      if (url === '/local/v1/production') {
+        return new Response(JSON.stringify({ mode: 'live', revision: 'prod-1' }), { status: 200 });
+      }
+      if (url === '/operator/obs/ensure') {
+        ensureCalls.push(JSON.parse(String(init?.body)));
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            findings: [{ code: 'video_settings', message: 'OBS 分辨率与 1920×1080 不一致。' }],
+            blockingFindings: [
+              { code: 'video_settings', message: 'OBS 分辨率与 1920×1080 不一致。' },
+            ],
+            warnings: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/local/v1/obs/outputs') {
+        return new Response(
+          JSON.stringify({
+            preparation: null,
+            stream: { active: true, phase: 'active', pending: null, revision: 's1' },
+            record: { active: false, phase: 'idle', pending: null, revision: 'r1' },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const el = render(<WorkspaceDock />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    const repairBtn = [...el.querySelectorAll('.workspace-obs-repair button')].find(
+      (b) => b.textContent === '一键修复',
+    ) as HTMLButtonElement;
+    expect(repairBtn.disabled).toBe(false);
+
+    await act(async () => {
+      repairBtn.click();
+    });
+    expect(el.textContent).toContain('确认播中修复 OBS 场景？');
+    expect(ensureCalls).toHaveLength(0);
+
+    const confirmBtn = [...el.querySelectorAll('button')].find(
+      (b) => b.textContent === '确认播中修复',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      confirmBtn.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(ensureCalls).toHaveLength(1);
+    expect(el.textContent).not.toContain('OBS 场景已就绪');
+    expect(el.textContent).toContain('OBS 分辨率与 1920×1080 不一致。');
   });
 });

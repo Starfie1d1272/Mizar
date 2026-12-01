@@ -28,6 +28,7 @@ import {
 } from './adapter.js';
 import { ObsConfigStore, validateObsConfig } from './config.js';
 import { ObsVideoError } from './video-transaction.js';
+import { ObsOwnershipError } from './managed-resources.js';
 import type { ObsRpc } from './reconcile.js';
 import { ObsCaptureWarmupError } from './capture-warmup.js';
 import { obsSceneName } from './desired-state.js';
@@ -693,6 +694,7 @@ export function registerObsRoutes(
           const body = request.body as {
             expectedRevision?: unknown;
             preparationId?: unknown;
+            adopt?: unknown;
           } | null;
           const entryId =
             body?.preparationId === undefined
@@ -700,6 +702,12 @@ export function registerObsRoutes(
               : z.string().uuid().safeParse(body.preparationId);
           if (entryId && !entryId.success)
             return reply.code(400).send({ error: 'preparation_invalid' });
+          const adopt =
+            body?.adopt === undefined
+              ? undefined
+              : z.enum(['register', 'takeover']).safeParse(body.adopt);
+          if (adopt && !adopt.success)
+            return reply.code(400).send({ error: 'obs_adopt_invalid' });
           const productionValid = options.preparationValid(body?.expectedRevision);
           const valid = () =>
             productionValid() && !(entryId?.success && preparationCancelled(entryId.data));
@@ -717,6 +725,7 @@ export function registerObsRoutes(
                   () => valid() && connected(),
                   entryId?.success ? { id: entryId.data, valid } : undefined,
                   prepareMusic,
+                  adopt?.success ? { adopt: adopt.data } : undefined,
                 )
               : action === 'repair'
                 ? await options.adapter.ensure(
@@ -724,6 +733,7 @@ export function registerObsRoutes(
                     () => valid() && connected(),
                     undefined,
                     prepareMusic,
+                    adopt?.success ? { adopt: adopt.data } : undefined,
                   )
                 : action === 'capture-recover'
                   ? await options.adapter.recoverCaptureWarmup(() => valid() && connected())
@@ -771,6 +781,10 @@ export function registerObsRoutes(
         }
       } catch (error: unknown) {
         if (error instanceof ObsOutputError) return reply.code(409).send(outputFailure(error));
+        if (error instanceof ObsOwnershipError)
+          return reply
+            .code(409)
+            .send({ error: error.code, message: error.message, adoption: error.preview });
         if (error instanceof ObsVideoError || error instanceof ObsCaptureWarmupError)
           return reply.code(409).send({ error: error.code, message: error.message });
         if (error instanceof ObsActionError)

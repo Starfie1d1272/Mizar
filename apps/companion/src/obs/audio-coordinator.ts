@@ -402,19 +402,30 @@ export class ObsAudioCoordinator {
     checkOutput: () => void;
     preparationObs: (connection: ObsRpc) => ObsRpc;
     audioFailure: (error: unknown, stage: string) => ObsFinding;
+    allowVideoOutput?: boolean;
     prepareMusic?:
       ((valid: () => boolean, guard: (obs: ObsRpc) => ObsRpc) => Promise<void>) | undefined;
   }): Promise<void> {
-    const { prepared, current, checkOutput, preparationObs, audioFailure, prepareMusic } = options;
+    const {
+      prepared,
+      current,
+      checkOutput,
+      preparationObs,
+      audioFailure,
+      allowVideoOutput,
+      prepareMusic,
+    } = options;
     if (prepared.ready && prepared.audioReady && this.host.audioRouting) {
       try {
         const findings = await this.host.withObs(
-          async (connection, endpoint) =>
-            this.converge(
-              guardedPreparationWrites(preparationObs(connection)),
+          async (connection, endpoint) => {
+            const obs = preparationObs(connection);
+            return this.converge(
+              allowVideoOutput ? obs : guardedPreparationWrites(obs),
               endpoint,
               await this.routing.preferences(),
-            ),
+            );
+          },
           { timeoutMs: 45_000, observe: 'collection' },
         );
         prepared.findings.push(...findings);

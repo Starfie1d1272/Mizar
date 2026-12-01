@@ -10,6 +10,36 @@ import type {
 } from '@mizar/protocol/obs';
 import { desktopInvoke } from './client';
 
+export interface CollectionAdoptionPreview {
+  readonly collectionName: string;
+  readonly canInspectWithoutSwitch: boolean;
+  readonly canRegisterOnly: boolean;
+  readonly matchedRoles: readonly string[];
+  readonly missingRoles: readonly string[];
+  readonly conflicts: readonly string[];
+  readonly scenesToRemove: readonly string[];
+  readonly inputsToRemove: readonly string[];
+}
+
+export class ObsAdoptionRequiredError extends Error {
+  constructor(
+    message: string,
+    readonly adoption: CollectionAdoptionPreview,
+  ) {
+    super(message);
+    this.name = 'ObsAdoptionRequiredError';
+  }
+}
+
+export interface ObsPreparationResponse {
+  readonly ok?: boolean;
+  readonly findings?: ObsStatus['findings'];
+  readonly blockingFindings?: readonly { readonly code: string; readonly message: string }[];
+  readonly warnings?: readonly { readonly code: string; readonly message: string }[];
+  readonly captureDiagnostic?: ObsCaptureDiagnostic;
+  readonly outputs?: ObsOutputsStatus;
+}
+
 export interface ObsStatus {
   readonly facts?: ObsConnectionFacts;
   readonly readiness?: {
@@ -78,19 +108,38 @@ export function useObsStatus(): ObsStatus | null {
     };
     window.addEventListener('mizar:obs-capture-checked', checked);
     const configured = (event: Event) => {
-      const findings = (event as CustomEvent<ObsStatus['findings']>).detail;
-      revision++;
-      setValue((current) =>
-        current
-          ? {
-              ...current,
-              findings,
-              ...(findings.length === 0 && current.readiness
-                ? { readiness: { ...current.readiness, ready: true, blockingFindings: [] } }
-                : {}),
+      const detail = (
+        event as CustomEvent<
+          | ObsStatus['findings']
+          | {
+              findings: ObsStatus['findings'];
+              blockingFindings?: readonly { readonly code: string; readonly message: string }[];
+              warnings?: readonly { readonly code: string; readonly message: string }[];
             }
-          : current,
-      );
+        >
+      ).detail;
+      const payload = 'findings' in detail ? detail : { findings: detail };
+      const { findings, blockingFindings, warnings } = payload;
+      revision++;
+      setValue((current) => {
+        if (!current) return current;
+        const nextReadiness =
+          blockingFindings !== undefined
+            ? {
+                ready: blockingFindings.length === 0,
+                reason: blockingFindings[0]?.message ?? warnings?.[0]?.message ?? '',
+                blockingFindings,
+                warnings: warnings ?? [],
+              }
+            : findings.length === 0 && current.readiness
+              ? { ...current.readiness, ready: true, blockingFindings: [] }
+              : current.readiness;
+        return {
+          ...current,
+          findings,
+          ...(nextReadiness ? { readiness: nextReadiness } : {}),
+        };
+      });
     };
     window.addEventListener('mizar:obs-configured', configured);
     let timer: ReturnType<typeof setTimeout>;
@@ -159,16 +208,30 @@ async function performObsCommand(
       ),
     ]),
   });
-  const value = (await response.json().catch(() => null)) as {
+  const value = (await response.json().catch(() => null)) as (ObsPreparationResponse & {
+    error?: string;
     message?: string;
     executablePath?: string;
-    captureDiagnostic?: ObsCaptureDiagnostic;
-    findings?: ObsStatus['findings'];
-    outputs?: ObsOutputsStatus;
-  } | null;
-  if (!response.ok) throw new Error(value?.message ?? 'OBS 操作未完成，请检查连接与配置。');
+    adoption?: CollectionAdoptionPreview;
+  }) | null;
+  if (!response.ok) {
+    if (value?.error === 'collection_ownership_unconfirmed' && value.adoption)
+      throw new ObsAdoptionRequiredError(
+        value.message ?? 'OBS 中已存在同名「Mizar 制播」场景集合，请先确认接管范围。',
+        value.adoption,
+      );
+    throw new Error(value?.message ?? 'OBS 操作未完成，请检查连接与配置。');
+  }
   if (value?.findings)
-    window.dispatchEvent(new CustomEvent('mizar:obs-configured', { detail: value.findings }));
+    window.dispatchEvent(
+      new CustomEvent('mizar:obs-configured', {
+        detail: {
+          findings: value.findings,
+          blockingFindings: value.blockingFindings,
+          warnings: value.warnings,
+        },
+      }),
+    );
   if (value?.captureDiagnostic)
     window.dispatchEvent(
       new CustomEvent('mizar:obs-capture-checked', { detail: value.captureDiagnostic }),

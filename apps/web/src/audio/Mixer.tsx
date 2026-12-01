@@ -24,6 +24,8 @@ const compactLabels: Record<Channel, string> = {
 const channels: Channel[] = ['game', 'remoteCommentary', 'microphone', 'music'];
 const compactChannels: Channel[] = ['microphone', 'game', 'remoteCommentary', 'music'];
 
+export type MixerUpdateResult = { readonly ok: true } | { readonly ok: false; readonly message: string };
+
 export interface MixerState {
   readonly state: MixerStatus | null;
   readonly busy: boolean;
@@ -31,7 +33,7 @@ export interface MixerState {
   readonly update: (
     channel: Channel,
     change: { volume?: number; muted?: boolean },
-  ) => Promise<void>;
+  ) => Promise<MixerUpdateResult>;
 }
 
 export function useMixerState(enabled = true): MixerState {
@@ -40,8 +42,12 @@ export function useMixerState(enabled = true): MixerState {
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState('');
-  async function update(channel: Channel, change: { volume?: number; muted?: boolean }) {
-    if (!state || inFlight.current) return;
+  async function update(
+    channel: Channel,
+    change: { volume?: number; muted?: boolean },
+  ): Promise<MixerUpdateResult> {
+    if (!state) return { ok: false, message: '混音状态尚未就绪，请稍后重试。' };
+    if (inFlight.current) return { ok: false, message: '已有音频操作正在进行，请稍候重试。' };
     inFlight.current = true;
     setBusy(true);
     setError('');
@@ -53,13 +59,18 @@ export function useMixerState(enabled = true): MixerState {
         signal: AbortSignal.timeout(15000),
       });
       const result = (await response.json()) as MixerCommandResult;
-      if (!response.ok || result.status !== 'confirmed')
-        setError(
+      if (!response.ok || result.status !== 'confirmed') {
+        const message =
           result.message ??
-            (result.status === 'unknown' ? '结果未确认，请核对 OBS。' : '操作未完成，请核对状态。'),
-        );
+          (result.status === 'unknown' ? '结果未确认，请核对 OBS。' : '操作未完成，请核对状态。');
+        setError(message);
+        return { ok: false, message };
+      }
+      return { ok: true };
     } catch {
-      setError('操作结果未确认，请核对 OBS。');
+      const message = '操作结果未确认，请核对 OBS。';
+      setError(message);
+      return { ok: false, message };
     } finally {
       setRefresh((value) => value + 1);
       inFlight.current = false;

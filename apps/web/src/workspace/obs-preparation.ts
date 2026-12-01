@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react';
-import { obsCommand } from './obs-client';
+import { obsCommand, type ObsPreparationResponse } from './obs-client';
 
 type Preparation = { phase: 'idle' | 'running' | 'completed' | 'failed'; message: string };
 let state: Preparation = { phase: 'idle', message: '' };
-let pending: Promise<void> | null = null;
+let pending: Promise<ObsPreparationResponse> | null = null;
 const listeners = new Set<() => void>();
 function publish(next: Preparation) {
   state = next;
@@ -26,7 +26,8 @@ export function prepareObs(
   expectedRevision?: string,
   signal?: AbortSignal,
   preparationId?: string,
-) {
+  options?: { adopt?: 'register' | 'takeover' },
+): Promise<ObsPreparationResponse> {
   if (pending) return pending;
   const abort = new AbortController();
   const cancel = () => abort.abort();
@@ -44,14 +45,24 @@ export function prepareObs(
         if (!response.ok) throw new Error('制作状态未确认，请重试。');
         return ((await response.json()) as { revision: string }).revision;
       }));
-    return obsCommand(
+    return (await obsCommand(
       'ensure',
-      { expectedRevision: revision, ...(preparationId ? { preparationId } : {}) },
+      {
+        expectedRevision: revision,
+        ...(preparationId ? { preparationId } : {}),
+        ...(options?.adopt ? { adopt: options.adopt } : {}),
+      },
       current,
-    );
+    )) as ObsPreparationResponse;
   })()
-    .then(() => {
-      publish({ phase: 'completed', message: '' });
+    .then((result) => {
+      const blocking = result?.blockingFindings ?? [];
+      if (blocking.length > 0) {
+        publish({ phase: 'failed', message: blocking[0]!.message });
+      } else {
+        publish({ phase: 'completed', message: '' });
+      }
+      return result;
     })
     .catch((error: unknown) => {
       publish({
