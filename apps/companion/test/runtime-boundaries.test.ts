@@ -1,3 +1,7 @@
+import { MatchContextController } from '../src/match-context/controller.js';
+import { MatchManifestLkgStore } from '../src/match-context/lkg-store.js';
+import { MatchSelectionStore } from '../src/match-context/selection-store.js';
+import { LocalTournamentStore } from '../src/match-context/local-tournament-store.js';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -1163,4 +1167,57 @@ test('migrates the old trash without losing map documents and keeps the selected
     matchId: b,
   });
   await assert.rejects(readFile(options.matchManifestPath), { code: 'ENOENT' });
+});
+
+test('website refresh preserves the authored BP across restart until the online plan is confirmed', async (t) => {
+  const { directory } = await fixture(t);
+  const manifest = JSON.parse(
+    await readFile(
+      new URL(
+        '../../../packages/rivalhub/test/fixtures/broadcast-manifest-v1.valid.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  );
+  const matchId = manifest.match.matchId;
+  const open = async () => {
+    const lkg = new MatchManifestLkgStore({ filePath: join(directory, 'lkg.json') });
+    const controller = new MatchContextController({
+      lkgStore: lkg,
+      selectionStore: new MatchSelectionStore(join(directory, 'selection.json')),
+    });
+    const tournament = new LocalTournamentStore(join(directory, 'tournament.json'));
+    await tournament.load();
+    controller.attachLocalStore(tournament);
+    return { controller, lkg };
+  };
+  const source = (value: unknown) => ({ kind: 'online' as const, load: async () => value });
+  const { controller, lkg } = await open();
+  assert.equal((await controller.selectMatch(matchId, source(manifest))).ok, true);
+  const local = structuredClone(controller.getActiveBinding()!.manifest);
+  const unplayed = local.maps[2]!;
+  const edited = {
+    ...local,
+    maps: [...local.maps.slice(0, 2), { ...unplayed, teamAStartSide: 'ct' }],
+  };
+  const saved = await controller.selectLocalMatch(edited, controller.getActiveRevision());
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+
+  const refreshed = await controller.refreshOnlineMatch(
+    source({ ...manifest, revision: 'remote-refresh' }),
+    () => true,
+  );
+  assert.equal(refreshed.ok, true);
+  assert.equal(controller.getActiveBinding()?.manifest.maps[2]?.teamAStartSide, 'ct');
+  assert.equal(
+    controller.getPendingOnlineCandidate()?.binding.manifest.maps[2]?.teamAStartSide,
+    null,
+  );
+  const remoteCache = await lkg.read(matchId);
+  assert.ok(remoteCache.ok);
+  assert.equal(remoteCache.value.manifest.maps[2]?.teamAStartSide, null);
+
+  const restarted = (await open()).controller;
+  assert.equal((await restarted.restoreLatest())?.manifest.maps[2]?.teamAStartSide, 'ct');
 });
