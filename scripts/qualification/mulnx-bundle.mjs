@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Buffer } from 'node:buffer';
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL, URL } from 'node:url';
 
@@ -17,11 +17,7 @@ export async function buildMetadata(url, run = execute) {
     target.password ||
     target.port ||
     target.hash ||
-    !(
-      /^\/repos\/Co1Swet\/MulNX_CS2\/(?:releases|contents\/(?:LICENSE\.txt|COPYRIGHT\.md|SECURITY\.md))$/.test(
-        target.pathname,
-      ) || target.pathname === '/repos/ip7z/7zip/contents/DOC/License.txt'
-    )
+    target.pathname !== '/repos/ip7z/7zip/contents/DOC/License.txt'
   )
     throw new Error('mulnx_build_metadata_target');
   let stdout;
@@ -49,44 +45,21 @@ export async function buildMetadata(url, run = execute) {
   return JSON.parse(stdout);
 }
 
-/** Resolve upstream once per candidate; the product digest freezes these exact bytes. */
+/** Stage 7zr.exe and license notices; MulNX.7z itself is downloaded on demand from upstream Releases. */
 export async function stageMulnxBundle(root, destination) {
-  const [
-    { latestMulnxRelease, extractMulnx, upstreamNotice, MULNX_MAX_ARCHIVE, SEVEN_ZIP },
-    { downloadVerifiedAsset },
-  ] = await Promise.all([
+  const [{ MULNX_MAX_ARCHIVE, SEVEN_ZIP }, { downloadVerifiedAsset }] = await Promise.all([
     import(pathToFileURL(join(root, 'apps/companion/dist/orchestration/tool-release.js')).href),
     import(pathToFileURL(join(root, 'apps/companion/dist/distribution/transfer.js')).href),
   ]);
-  const release = await latestMulnxRelease(buildMetadata);
   await mkdir(destination, { recursive: true });
-  const downloads = await Promise.allSettled([
-    downloadVerifiedAsset({
-      origin: release.url,
-      target: join(destination, 'MulNX.7z'),
-      bytes: release.size,
-      maxBytes: MULNX_MAX_ARCHIVE,
-      sha256: release.sha256,
-      integrityError: 'mulnx_download_integrity',
-      signal: new globalThis.AbortController().signal,
-    }),
-    downloadVerifiedAsset({
-      origin: SEVEN_ZIP.url,
-      target: join(destination, '7zr.exe'),
-      maxBytes: MULNX_MAX_ARCHIVE,
-      sha256: SEVEN_ZIP.sha256,
-      integrityError: 'mulnx_download_integrity',
-      signal: new globalThis.AbortController().signal,
-    }),
-    ...['LICENSE.txt', 'COPYRIGHT.md', 'SECURITY.md'].map(async (name) => {
-      await writeFile(
-        join(destination, `MulNX-${name}`),
-        await upstreamNotice(name, release.tag, buildMetadata),
-      );
-    }),
-  ]);
-  const failure = downloads.find((item) => item.status === 'rejected');
-  if (failure) throw failure.reason;
+  await downloadVerifiedAsset({
+    origin: SEVEN_ZIP.url,
+    target: join(destination, '7zr.exe'),
+    maxBytes: MULNX_MAX_ARCHIVE,
+    sha256: SEVEN_ZIP.sha256,
+    integrityError: 'mulnx_download_integrity',
+    signal: new globalThis.AbortController().signal,
+  });
   const license = await buildMetadata(
     'https://api.github.com/repos/ip7z/7zip/contents/DOC/License.txt?ref=26.04',
   );
@@ -96,39 +69,10 @@ export async function stageMulnxBundle(root, destination) {
   await writeFile(
     join(destination, 'SOURCES.txt'),
     [
-      `MulNX ${release.tag}: https://github.com/Co1Swet/MulNX_CS2/tree/${release.tag}`,
-      `MulNX source: https://github.com/Co1Swet/MulNX_CS2/archive/refs/tags/${release.tag}.zip`,
-      'MulNX is distributed as a separate upstream program; its original third-party notices remain in the archive.',
+      'MulNX is downloaded on demand from upstream GitHub Releases (Co1Swet/MulNX_CS2).',
       '7-Zip 26.04 source: https://github.com/ip7z/7zip/tree/26.04',
       '7-Zip source archive: https://github.com/ip7z/7zip/archive/refs/tags/26.04.zip',
       '',
     ].join('\n'),
   );
-  const scratch = join(destination, '.verify');
-  try {
-    const unpacked = await extractMulnx(
-      join(destination, '7zr.exe'),
-      join(destination, 'MulNX.7z'),
-      scratch,
-    );
-    const notice = await readFile(join(unpacked.root, 'CS2OBTool/CameraSystem/CamPacks/readme.md'));
-    await writeFile(join(destination, 'CameraPack-NOTICE.md'), notice);
-    await writeFile(
-      join(destination, 'release.json'),
-      JSON.stringify(
-        {
-          schema: 1,
-          release,
-          extractor: SEVEN_ZIP,
-          files: unpacked.files,
-          expandedBytes: unpacked.bytes,
-        },
-        null,
-        2,
-      ) + '\n',
-    );
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
-  }
-  return release;
 }

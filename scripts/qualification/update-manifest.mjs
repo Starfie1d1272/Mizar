@@ -14,7 +14,8 @@ const compare = (a, b) => {
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
   return 0;
 };
-export function makeUpdateManifest(release, distribution, policy, notes) {
+
+export function makeUpdateManifest(release, distribution, policy, notes, options = {}) {
   if (!stableVersion(release.appVersion)) return null;
   if (
     policy.version !== release.appVersion ||
@@ -39,13 +40,40 @@ export function makeUpdateManifest(release, distribution, policy, notes) {
     !notes.trim() ||
     notes.length > 48_000
   )
-    throw new Error('更新发布配置与资格构建身份不一致');
+    throw new Error('更新发布配置与构建身份不一致');
+  let coreInstaller;
+  if (options.coreRelease && options.coreDistribution) {
+    const cr = options.coreRelease;
+    const cd = options.coreDistribution;
+    if (
+      cr.resourceMode !== 'core' ||
+      cr.appVersion !== release.appVersion ||
+      cr.gitSha !== release.gitSha ||
+      cd.appVersion !== release.appVersion ||
+      cd.gitSha !== release.gitSha ||
+      cd.originalArchiveSha256 !== cr.archiveSha256 ||
+      cd.contentDigest !== cr.contentDigest ||
+      cd.format !== 'nsis-setup' ||
+      cd.archive !== `Mizar-v${release.appVersion}-Windows-x64-Core-Setup.exe`
+    )
+      throw new Error('Core 更新发布配置与构建身份不一致');
+    coreInstaller = {
+      platform: 'win32-x64',
+      format: 'nsis-setup',
+      name: cd.archive,
+      bytes: cd.archiveBytes,
+      sha256: cd.archiveSha256,
+      contentDigest: cd.contentDigest,
+      archiveSha256: cr.archiveSha256,
+    };
+  }
   return {
     schemaVersion: 'mizar.update.v1',
     repository: 'Starfie1d1272/Mizar',
     channel: 'stable',
     version: release.appVersion,
     gitSha: release.gitSha,
+    ...(options.officialResource ? { officialResource: options.officialResource } : {}),
     notes: notes.trim(),
     compatibility: {
       minimumVersion: policy.minimumVersion,
@@ -59,9 +87,11 @@ export function makeUpdateManifest(release, distribution, policy, notes) {
       sha256: distribution.archiveSha256,
       contentDigest: distribution.contentDigest,
     },
+    ...(coreInstaller ? { coreInstaller } : {}),
   };
 }
-export async function qualifiedUpdateManifest(product) {
+
+export async function buildUpdateManifest(product, resourceReportPath) {
   const release = JSON.parse(await readFile(join(product, 'release-manifest.json'), 'utf8'));
   if (!/^\d+\.\d+\.\d+$/.test(release.appVersion)) return null;
   const policy = JSON.parse(
@@ -70,16 +100,42 @@ export async function qualifiedUpdateManifest(product) {
   const distribution = JSON.parse(
     await readFile(join(product, 'distribution-manifest.json'), 'utf8'),
   );
+  let coreRelease;
+  let coreDistribution;
+  try {
+    coreRelease = JSON.parse(await readFile(join(product, 'core-release-manifest.json'), 'utf8'));
+    coreDistribution = JSON.parse(
+      await readFile(join(product, 'core-distribution-manifest.json'), 'utf8'),
+    );
+  } catch {
+    // optional
+  }
+  let officialResource;
+  if (resourceReportPath) {
+    const report = JSON.parse(await readFile(resourceReportPath, 'utf8'));
+    officialResource = {
+      packId: 'official:epl-default',
+      version: report.packVersion,
+      url: `https://github.com/Starfie1d1272/Mizar/releases/download/v${release.appVersion}/${report.archive.name}`,
+      sha256: report.archive.sha256,
+      bytes: report.archive.bytes,
+    };
+  }
   return makeUpdateManifest(
     release,
     distribution,
     policy,
     (await readReleaseNotes(release.appVersion)).text,
+    { coreRelease, coreDistribution, officialResource },
   );
 }
+export const qualifiedUpdateManifest = buildUpdateManifest;
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const product = process.argv[2];
-  const manifest = await qualifiedUpdateManifest(product);
+  const resourceReport =
+    process.argv[3] && process.argv[3] !== '--check' ? process.argv[3] : undefined;
+  const manifest = await buildUpdateManifest(product, resourceReport);
   if (manifest) {
     const bytes = `${JSON.stringify(manifest, null, 2)}\n`;
     if (Buffer.byteLength(bytes, 'utf8') > 64 * 1024) throw new Error('更新清单超出客户端字节上限');

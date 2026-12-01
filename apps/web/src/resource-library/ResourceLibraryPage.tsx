@@ -13,8 +13,7 @@ type ResourceStatus = {
   phase: 'missing' | 'downloading' | 'verifying' | 'ready' | 'failed' | 'incompatible';
   downloadedBytes: number;
   activeVersion: string | null;
-  preparedVersion: string | null;
-  rollbackVersion: string | null;
+  activeSha256?: string | null;
   failure: string | null;
 };
 type LibraryView = {
@@ -46,17 +45,12 @@ export function ResourceLibraryPage() {
   const view = useLocalRead<LibraryView>('/local/v1/resource-library', 2000);
   const [resourceBusy, setResourceBusy] = useState(false);
   const [resourceResult, setResourceResult] = useState('');
-  const recoverResource = async (action: 'repair' | 'activate') => {
+  const recoverResource = async (action: 'repair') => {
     setResourceBusy(true);
     setResourceResult('');
     try {
-      const result = (await command(
-        `/local/v1/resources/official:epl-default/${action}`,
-        {},
-        undefined,
-        610000,
-      )) as ResourceStatus;
-      setResourceResult(result.preparedVersion ? '素材已准备；结束制作后可启用。' : '素材已启用。');
+      await command(`/local/v1/resources/official:epl-default/${action}`, {}, undefined, 610000);
+      setResourceResult('素材已启用。');
     } catch (error) {
       setResourceResult(error instanceof Error ? error.message : '操作未完成，请重试。');
     } finally {
@@ -211,18 +205,6 @@ export function ResourceLibraryPage() {
                           : '示例素材缺失'}
                     </dd>
                   </div>
-                  {resource.preparedVersion ? (
-                    <div>
-                      <dt>已准备版本</dt>
-                      <dd>{resource.preparedVersion}</dd>
-                    </div>
-                  ) : null}
-                  {resource.rollbackVersion ? (
-                    <div>
-                      <dt>上一版本</dt>
-                      <dd>{resource.rollbackVersion}</dd>
-                    </div>
-                  ) : null}
                 </dl>
                 {!resource.activeVersion ? (
                   <p>
@@ -269,14 +251,6 @@ export function ResourceLibraryPage() {
                                 ? '重新准备素材'
                                 : '准备当前素材'}
                           </Button>
-                          {resource.preparedVersion ? (
-                            <Button
-                              disabled={resourceBusy}
-                              onClick={() => void recoverResource('activate')}
-                            >
-                              启用已准备素材
-                            </Button>
-                          ) : null}
                         </>
                       ) : (
                         <p>当前运行环境不提供素材恢复，请使用完整发行包。</p>

@@ -1,19 +1,20 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { ResourceCatalogCorePin } from '@mizar/resource-pack-contract/runtime';
-import { fetchPublishedResource } from '../distribution/resources.js';
-import { ResourceStoreError, type PreparePack } from './contract.js';
+import { REPLAY_IDS, type OfficialResourceManifest } from '@mizar/resource-pack-contract';
+import { fetchOfficialResource } from '../distribution/resources.js';
+import { ResourceStoreError, type PrepareOfficialResource } from './contract.js';
 
-/** Current Core identity comes from the authenticated product runtime, never the browser. */
-export function prepareCurrentResource(core: ResourceCatalogCorePin, root: string): PreparePack {
+export function prepareCurrentResource(
+  manifest: OfficialResourceManifest,
+): PrepareOfficialResource {
   return async ({ directory, signal: operationSignal, onProgress }) => {
-    const signal = AbortSignal.any([operationSignal, AbortSignal.timeout(600000)]);
+    const signal = AbortSignal.any([operationSignal, AbortSignal.timeout(600_000)]);
     let verified;
     try {
-      verified = await fetchPublishedResource({
-        core,
-        tufCachePath: join(root, 'tuf'),
+      verified = await fetchOfficialResource({
+        manifest,
         signal,
+        stagingParent: dirname(directory),
         onProgress,
       });
     } catch (error) {
@@ -26,6 +27,17 @@ export function prepareCurrentResource(core: ResourceCatalogCorePin, root: strin
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       await writeFile(path, verified.entries.get(file.path)!, { flag: 'wx', mode: 0o600 });
     }
-    return verified.receipt;
+    return {
+      version: manifest.version,
+      sha256: manifest.sha256,
+      manifestDigest: verified.manifestSha256,
+    };
   };
+}
+
+export function isOfficialWebResource(path: string): boolean {
+  return (
+    REPLAY_IDS.some((id) => path.startsWith(`fixtures/${id}/`)) ||
+    path.startsWith('fixture-media/epl-s24/')
+  );
 }

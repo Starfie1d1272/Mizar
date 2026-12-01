@@ -4,15 +4,9 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RESOURCE_ASSET_NAMES } from '@mizar/resource-pack-contract/runtime';
-import { makeMachineMetadata } from '@mizar/resource-pack-contract/transport';
 import { boundedBytes, fetchHttps } from '../src/distribution/http.js';
 import { getDistributionConfig, sourceOrder } from '../src/distribution/sources.js';
 import { downloadVerifiedAsset, fetchVerifiedMetadata } from '../src/distribution/transfer.js';
-import {
-  extractMachineFile,
-  fetchVerifiedResourceCarrier,
-} from '../src/distribution/resource-transport.js';
 import { diagnosticValue } from '../src/support/diagnostic-value.js';
 
 test('sourceOrder supports >3 sources, filters text/html, and falls back on corrupt winner', async () => {
@@ -111,26 +105,26 @@ test('sourceOrder accepts more than 3 candidates, uses 256 KiB sample, and retur
 
 test('fetchHttps follows valid HTTPS 302 redirects and strips Authorization cross-origin', async () => {
   const signal = new AbortController().signal;
-  const boxApi = 'https://box.nju.edu.cn/api/v2.1/via-repo-token/download-link/';
+  const apiOrigin = 'https://api.example.com/v1/download-link/';
   const externalTarget = 'https://cdn.example.com/files/opaque';
   const authSeen: { url: string; hasAuth: boolean }[] = [];
   const fetcher: typeof fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : input.toString();
     const headers = new Headers(init?.headers);
     authSeen.push({ url, hasAuth: headers.has('authorization') });
-    if (url === boxApi) {
+    if (url === apiOrigin) {
       return new Response(null, { status: 302, headers: { location: externalTarget } });
     }
     return new Response('good', { status: 200 });
   };
-  const response = await fetchHttps(boxApi, {
+  const response = await fetchHttps(apiOrigin, {
     signal,
     fetcher,
     headers: { Authorization: 'Token secret-value' },
   });
   assert.equal((await boundedBytes(response, 1024)).toString('utf8'), 'good');
   assert.deepEqual(authSeen, [
-    { url: boxApi, hasAuth: true },
+    { url: apiOrigin, hasAuth: true },
     { url: externalTarget, hasAuth: false },
   ]);
 });
@@ -246,52 +240,6 @@ test('fetchVerifiedMetadata decouples 8s transport timeout from verify(bytes, si
   }
 });
 
-test('fetchVerifiedResourceCarrier falls back when second-half publication verification fails', async () => {
-  const signal = new AbortController().signal;
-  const config = getDistributionConfig();
-  const makeCarrier = (catalogSig: string, publicationDigest: string) =>
-    makeMachineMetadata([
-      [RESOURCE_ASSET_NAMES.catalog, Buffer.from(JSON.stringify({ sig: catalogSig }))],
-      [RESOURCE_ASSET_NAMES.publication, Buffer.from(publicationDigest)],
-    ]);
-
-  const badProxyHost = config.githubReleaseProxies[0]
-    ? new URL(config.githubReleaseProxies[0]).hostname
-    : '';
-  const expectedPub = Buffer.from('valid-publication');
-  const expectedSha = createHash('sha256').update(expectedPub).digest('hex');
-
-  const fetcher: typeof fetch = async (input) => {
-    const url = input instanceof Request ? input.url : input.toString();
-    if (url.startsWith('https://github.com/')) return new Response('timeout', { status: 504 });
-    if (badProxyHost && url.includes(badProxyHost)) {
-      // First-half catalog passes, second-half publication digest mismatches
-      return new Response(makeCarrier('valid-catalog', 'tampered-publication'), { status: 200 });
-    }
-    return new Response(makeCarrier('valid-catalog', expectedPub.toString('utf8')), {
-      status: 200,
-    });
-  };
-
-  const verified = await fetchVerifiedResourceCarrier({
-    version: '1.13.3',
-    signal,
-    fetcher,
-    verify: (carrier) => {
-      const catalog = JSON.parse(
-        extractMachineFile(carrier, RESOURCE_ASSET_NAMES.catalog, 65536).toString('utf8'),
-      ) as { sig: string };
-      if (catalog.sig !== 'valid-catalog') throw new Error('catalog_invalid');
-      const pubBytes = extractMachineFile(carrier, RESOURCE_ASSET_NAMES.publication, 65536);
-      if (createHash('sha256').update(pubBytes).digest('hex') !== expectedSha) {
-        throw new Error('Authenticated resource asset bytes changed');
-      }
-      return 'verified-ok';
-    },
-  });
-  assert.equal(verified, 'verified-ok');
-});
-
 test('downloadVerifiedAsset supports assets without preset bytes (e.g. 7zr.exe)', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mizar-nobytes-'));
   const bytes = Buffer.from('7zr-binary-fixture');
@@ -313,8 +261,8 @@ test('downloadVerifiedAsset supports assets without preset bytes (e.g. 7zr.exe)'
   }
 });
 
-test('diagnosticValue redacts explicit Box token secrets', () => {
-  const secret = 'b88f62e59ca365d27ccb48f55dfef3a78965341f';
+test('diagnosticValue redacts explicit token secrets', () => {
+  const secret = 'example-secret-token-value-1234567890';
   const redacted = diagnosticValue(new Error(`failed with ${secret}`), '', new Set(), [secret]) as {
     message: string;
   };
