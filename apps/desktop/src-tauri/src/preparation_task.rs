@@ -591,12 +591,14 @@ async fn prepare_obs(
                     .unwrap_or("OBS 当前配置尚未确认，请在 OBS 核对。")
                     .to_string());
             }
-            let obs = http(&app, "GET", "/local/v1/obs", json!({})).await?;
-            if obs["connection"] != "connected" || obs["readiness"]["ready"] != true {
-                return Err(obs["readiness"]["reason"]
-                    .as_str()
-                    .unwrap_or("OBS 准备状态未确认。")
-                    .to_string());
+            if !observing {
+                let obs = http(&app, "GET", "/local/v1/obs", json!({})).await?;
+                if obs["connection"] != "connected" || obs["readiness"]["ready"] != true {
+                    return Err(obs["readiness"]["reason"]
+                        .as_str()
+                        .unwrap_or("OBS 准备状态未确认。")
+                        .to_string());
+                }
             }
             update(&id, |t| t.obs_owned = true);
             check(&app, &id)

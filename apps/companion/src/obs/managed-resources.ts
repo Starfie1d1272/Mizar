@@ -25,14 +25,6 @@ const rows = (value: unknown): Row[] => {
 };
 const unconfirmed = (message = '无法确认 OBS 专用集合状态，请重试。') => new Error(message);
 const audioNames = new Set(['桌面声音', '麦克风', '游戏声音', '其他解说', '音乐', '音效']);
-const globalSlotNames: Record<string, string> = {
-  desktop1: '全局桌面主路（已停用）',
-  desktop2: '全局桌面辅路（已停用）',
-  mic1: '全局麦克风主路（已停用）',
-  mic2: '全局麦克风辅路（已停用）',
-  mic3: '全局麦克风备用（已停用）',
-  mic4: '全局麦克风扩展（已停用）',
-};
 
 /** Single-record per-endpoint ownership for the dedicated Mizar OBS collection. */
 export class ManagedObsResources {
@@ -234,24 +226,10 @@ export class ManagedObsResources {
         });
     };
 
-    const normalize = async (writer: ObsRpc, protection: ObsVisualProtection = {}) => {
+    const normalize = async (writer: ObsRpc) => {
       await verify();
-      const protectedSources = new Set(protection.sourceUuids);
       const globals = await globalInputs();
       for (const input of globals) {
-        const name = globalSlotNames[input.slot];
-        if (!name) throw new Error('OBS 全局音频通道未确认。');
-        const collision = rows((await raw.call('GetInputList')).inputs).find(
-          (row) => row.inputName === name && row.inputUuid !== input.inputUuid,
-        );
-        if (collision && protectedSources.has(String(collision.inputUuid)))
-          throw new ObsVideoError(
-            'audio_resource_conflict',
-            '音频恢复仍持有同名来源，请先核对并恢复该音频来源。',
-          );
-        if (collision) await writer.call('RemoveInput', { inputUuid: collision.inputUuid });
-        if (input.inputName !== name)
-          await writer.call('SetInputName', { inputUuid: input.inputUuid, newInputName: name });
         await writer.call('SetInputMute', { inputUuid: input.inputUuid, inputMuted: true });
         await writer.call('SetInputAudioMonitorType', {
           inputUuid: input.inputUuid,
@@ -485,7 +463,7 @@ export class ManagedObsResources {
         },
         pruneManagedResources: (writer, protection) => prune(writer, true, protection),
         reconcileManagedAudioResources: async (writer, protection) => {
-          if ((await normalize(writer, protection)).length)
+          if ((await normalize(writer)).length)
             throw new ObsVideoError(
               'audio_resource_conflict',
               '音频恢复仍持有同名来源，请先核对并恢复该音频来源。',
