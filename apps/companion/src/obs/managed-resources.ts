@@ -4,13 +4,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { renameObsJournal } from './atomic-rename.js';
 import { AUDIO_KINDS } from './audio.js';
-import {
-  OBS_CAPTURE_INPUT,
-  OBS_COLLECTION,
-  OBS_HEIGHT,
-  OBS_WIDTH,
-  obsDesiredScenes,
-} from './desired-state.js';
+import { OBS_CAPTURE_INPUT, OBS_COLLECTION, obsDesiredScenes } from './desired-state.js';
 import type { ObsRpc, ObsVisualProtection } from './reconcile.js';
 import { assertNoVideoOutput, ObsVideoError } from './video-transaction.js';
 
@@ -240,14 +234,10 @@ export class ManagedObsResources {
         });
     };
 
-    const normalize = async (
-      writer: ObsRpc,
-      visualsOnly = false,
-      protection: ObsVisualProtection = {},
-    ) => {
+    const normalize = async (writer: ObsRpc, protection: ObsVisualProtection = {}) => {
       await verify();
       const protectedSources = new Set(protection.sourceUuids);
-      const globals = visualsOnly ? [] : await globalInputs();
+      const globals = await globalInputs();
       for (const input of globals) {
         const name = globalSlotNames[input.slot];
         if (!name) throw new Error('OBS 全局音频通道未确认。');
@@ -269,74 +259,15 @@ export class ManagedObsResources {
         });
       }
       const blocked: string[] = [];
-      let listed = await inventory();
-      for (const [name, kind] of specs) {
-        if (visualsOnly && audioNames.has(name)) continue;
+      const listed = await inventory();
+      for (const [name] of specs) {
         const role = registry?.roles[name];
-        const candidates = kind === 'scene' ? listed.scenes : listed.inputs;
-        const found =
-          role &&
-          candidates.find(
-            (row) => (kind === 'scene' ? row.sceneUuid : row.inputUuid) === role.uuid,
-          );
         const collision = [...listed.inputs, ...listed.scenes].find(
           (row) =>
             (row.inputName ?? row.sceneName) === name &&
             (row.inputUuid ?? row.sceneUuid) !== role?.uuid,
         );
-        if (
-          collision &&
-          (protectedSources.has(String(collision.inputUuid ?? collision.sceneUuid)) ||
-            (visualsOnly &&
-              (collision.sceneUuid ||
-                !['browser_source', 'game_capture'].includes(String(collision.inputKind)))) ||
-            (collision.sceneUuid &&
-              protectedSources.size > 0 &&
-              rows(
-                (await raw.call('GetSceneItemList', { sceneUuid: collision.sceneUuid })).sceneItems,
-              ).some((item) => retainsProtectedInput(item, protectedSources))))
-        ) {
-          blocked.push(name);
-          continue;
-        }
-        const removeCollision =
-          collision && !globals.some((input) => input.inputUuid === collision.inputUuid);
-        if (removeCollision)
-          await writer.call(
-            collision.sceneUuid ? 'RemoveScene' : 'RemoveInput',
-            collision.sceneUuid
-              ? { sceneUuid: collision.sceneUuid }
-              : { inputUuid: collision.inputUuid },
-          );
-        const renameRole = found && found[kind === 'scene' ? 'sceneName' : 'inputName'] !== name;
-        if (renameRole)
-          await writer.call(
-            kind === 'scene' ? 'SetSceneName' : 'SetInputName',
-            kind === 'scene'
-              ? { sceneUuid: role!.uuid, newSceneName: name }
-              : { inputUuid: role!.uuid, newInputName: name },
-          );
-        if (found && name === '禁选紧凑底栏')
-          await writer.call('SetInputSettings', {
-            inputUuid: role!.uuid,
-            inputSettings: {
-              url: new URL('/program/bp-compact', baseUrl).toString(),
-              width: OBS_WIDTH,
-              height: OBS_HEIGHT,
-            },
-            overlay: false,
-          });
-        if (found && (kind === 'browser_source' || (!visualsOnly && kind === 'game_capture'))) {
-          const filters = rows(
-            (await raw.call('GetSourceFilterList', { sourceUuid: role!.uuid })).filters,
-          );
-          for (const filter of filters)
-            await writer.call('RemoveSourceFilter', {
-              sourceUuid: role!.uuid,
-              filterName: filter.filterName,
-            });
-        }
-        if (removeCollision || renameRole) listed = await inventory();
+        if (collision) blocked.push(name);
       }
       return blocked;
     };
@@ -345,7 +276,6 @@ export class ManagedObsResources {
       writer: ObsRpc,
       visualsOnly = false,
       protection: ObsVisualProtection = {},
-      sceneNameFilter?: string,
     ) => {
       await verify();
       const protectedSources = new Set(protection.sourceUuids);
@@ -372,7 +302,6 @@ export class ManagedObsResources {
             });
       }
       for (const scene of scenes) {
-        if (sceneNameFilter && scene.sceneName !== sceneNameFilter) continue;
         const wanted = desired.find(
           (value) =>
             roles[value.sceneName]?.uuid === scene.sceneUuid || value.sceneName === scene.sceneName,
@@ -554,11 +483,9 @@ export class ManagedObsResources {
             })
             .map(([name]) => name);
         },
-        normalizeManagedResources: (writer, protection) => normalize(writer, true, protection),
-        pruneManagedResources: (writer, protection, sceneName) =>
-          prune(writer, true, protection, sceneName),
+        pruneManagedResources: (writer, protection) => prune(writer, true, protection),
         reconcileManagedAudioResources: async (writer, protection) => {
-          if ((await normalize(writer, false, protection)).length)
+          if ((await normalize(writer, protection)).length)
             throw new ObsVideoError(
               'audio_resource_conflict',
               '音频恢复仍持有同名来源，请先核对并恢复该音频来源。',

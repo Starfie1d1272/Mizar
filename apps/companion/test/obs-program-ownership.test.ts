@@ -831,7 +831,7 @@ it('returns structured preview reasons, deduplicates preview diagnostics, and wa
   expect(diagnostics.filter((s) => s === 'obs_confidence_preview')).toHaveLength(1);
 });
 
-it('adopts existing dedicated collection, preserves extra scenes and duplicate custom sources on prune', async () => {
+it('adopts existing dedicated collection, preserves extra scenes, conflicting custom sources, and filters', async () => {
   const f = await rig();
   const desired = obsDesiredScenes('http://127.0.0.1:17777');
   const gameplay = desired.find((s) => s.id === 'gameplay')!;
@@ -841,11 +841,14 @@ it('adopts existing dedicated collection, preserves extra scenes and duplicate c
   f.state.inputs = [
     { inputUuid: 'cap-uuid', inputName: '游戏画面', inputKind: 'game_capture' },
     { inputUuid: 'custom-uuid', inputName: '个人水印', inputKind: 'image_source' },
-    ...desired.map((s, i) => ({
-      inputUuid: 'b-' + i,
-      inputName: s.browserInput,
-      inputKind: 'browser_source',
-    })),
+    { inputUuid: 'conflict-uuid', inputName: '赛后画面', inputKind: 'image_source' },
+    ...desired
+      .filter((s) => s.id !== 'match_result')
+      .map((s, i) => ({
+        inputUuid: 'b-' + i,
+        inputName: s.browserInput,
+        inputKind: 'browser_source',
+      })),
   ];
   f.state.sceneItems.set(gameplay.sceneName, [
     { sceneItemId: 10, sourceUuid: 'custom-uuid', sourceName: '个人水印', sceneItemEnabled: true },
@@ -865,6 +868,9 @@ it('adopts existing dedicated collection, preserves extra scenes and duplicate c
   expect(removedIds).not.toContain(10);
   expect(removedIds).not.toContain(11);
   expect(removedIds).toEqual([13]);
+  expect(f.writes).not.toContain('RemoveInput');
+  expect(f.writes).not.toContain('RemoveScene');
+  expect(f.writes).not.toContain('RemoveSourceFilter');
 });
 
 it('refuses switching collection while streaming or recording is active, but allows live repair inside verified collection', async () => {
@@ -883,21 +889,27 @@ it('refuses switching collection while streaming or recording is active, but all
   f.state.output = true;
   f.writes.length = 0;
   await managed.prepareManagedCollection!(true, managed);
-  await expect(managed.normalizeManagedResources!(managed)).resolves.toEqual([]);
   await expect(managed.pruneManagedResources!(managed)).resolves.toBeUndefined();
   expect(f.state.output).toBe(true);
   expect(f.writes.some((type) => type.startsWith('Stop'))).toBe(false);
 });
 
-it('does not touch shared game_capture or switch away from healthy program when only a backup scene is missing a browser source', async () => {
+function createLiveRepairRig(options: {
+  missingBrowserId?: string;
+  staleBrowserInput?: string;
+  gameplayItems?: Record<string, unknown>[];
+  customInputs?: Record<string, unknown>[];
+  pruneManaged?: (removedIds: number[], sceneItems: Map<string, Record<string, unknown>[]>) => void;
+}) {
   const desired = obsDesiredScenes('http://127.0.0.1:17777');
   const calls: { type: string; data?: Record<string, unknown> | undefined }[] = [];
   const inputs: Record<string, unknown>[] = [
     { inputUuid: 'cap-u', inputName: '游戏画面', inputKind: 'game_capture' },
+    ...(options.customInputs ?? []),
     ...desired
-      .filter((s) => s.id !== 'matchup')
+      .filter((s) => s.id !== options.missingBrowserId)
       .map((s, i) => ({
-        inputUuid: `b-${i}`,
+        inputUuid: 'b-' + i,
         inputName: s.browserInput,
         inputKind: 'browser_source',
       })),
@@ -905,32 +917,40 @@ it('does not touch shared game_capture or switch away from healthy program when 
   const sceneItems = new Map<string, Record<string, unknown>[]>(
     desired.map((s) => [
       s.sceneName,
-      s.id === 'matchup'
-        ? [
-            {
-              sourceName: '游戏画面',
-              sourceUuid: 'cap-u',
-              sceneItemId: 1,
+      s.id === 'gameplay' && options.gameplayItems
+        ? options.gameplayItems
+        : s.id === options.missingBrowserId
+          ? [
+              {
+                sourceName: '游戏画面',
+                sourceUuid: 'cap-u',
+                sceneItemId: 1,
+                sceneItemEnabled: true,
+                sceneItemIndex: 0,
+              },
+            ]
+          : s.sources.map((src, idx) => ({
+              sourceName: src,
+              sourceUuid: inputs.find((i) => i.inputName === src)?.inputUuid ?? src,
+              sceneItemId: idx + 1,
               sceneItemEnabled: true,
-              sceneItemIndex: 0,
-            },
-          ]
-        : s.sources.map((src, idx) => ({
-            sourceName: src,
-            sourceUuid: inputs.find((i) => i.inputName === src)?.inputUuid ?? src,
-            sceneItemId: idx + 1,
-            sceneItemEnabled: true,
-            sceneItemIndex: idx,
-          })),
+              sceneItemIndex: idx,
+            })),
     ]),
   );
+  const removedIds: number[] = [];
+  let fixedStale = false;
   const obs: ObsRpc = {
     managedResourceConflicts: async () => [],
     managedResourcesDrift: async () => false,
+    pruneManagedResources: async () => {
+      options.pruneManaged?.(removedIds, sceneItems);
+    },
     call: async (type, data) => {
       calls.push({ type, data });
       if (type === 'GetSceneCollectionList') return { currentSceneCollectionName: OBS_COLLECTION };
-      if (type === 'GetCurrentProgramScene') return { currentProgramSceneName: '比赛中' };
+      if (type === 'GetCurrentProgramScene')
+        return { currentProgramSceneName: '比赛中', currentProgramSceneUuid: '比赛中' };
       if (type === 'GetSceneList')
         return { scenes: desired.map((s) => ({ sceneUuid: s.sceneName, sceneName: s.sceneName })) };
       if (type === 'GetInputList') return { inputs };
@@ -945,8 +965,22 @@ it('does not touch shared game_capture or switch away from healthy program when 
               priority: 2,
             },
           };
+        if (options.staleBrowserInput && data?.inputName === options.staleBrowserInput) {
+          const matched = desired.find((s) => s.browserInput === data?.inputName);
+          return {
+            inputSettings: {
+              url: fixedStale ? matched?.browserUrl : 'http://127.0.0.1:17777/stale',
+              width: 1920,
+              height: 1080,
+            },
+          };
+        }
         const matched = desired.find((s) => s.browserInput === data?.inputName);
         return { inputSettings: { url: matched?.browserUrl, width: 1920, height: 1080 } };
+      }
+      if (type === 'SetInputSettings' && data?.inputName === options.staleBrowserInput) {
+        fixedStale = true;
+        return {};
       }
       if (type === 'GetInputPropertiesListPropertyItems')
         return {
@@ -1024,8 +1058,13 @@ it('does not touch shared game_capture or switch away from healthy program when 
       return {};
     },
   };
+  return { desired, calls, inputs, sceneItems, removedIds, obs };
+}
 
-  await repairObsConfiguration(obs, 'http://127.0.0.1:17777', {}, { switchToWaiting: true });
+it('does not touch shared game_capture or switch program when only a backup scene is missing a browser source', async () => {
+  const { obs, calls } = createLiveRepairRig({ missingBrowserId: 'matchup' });
+
+  await repairObsConfiguration(obs, 'http://127.0.0.1:17777');
 
   expect(calls.some((c) => c.type === 'SetCurrentProgramScene')).toBe(false);
   expect(calls.some((c) => c.type === 'SetInputSettings' && c.data?.inputName === '游戏画面')).toBe(
@@ -1036,153 +1075,42 @@ it('does not touch shared game_capture or switch away from healthy program when 
   );
 });
 
-it('returns to original program immediately after repairing it, even if a later backup scene fails, and preserves hiddenHud', async () => {
+it('repairs current gameplay scene in-place without switching scenes and preserves hiddenHud + layer order', async () => {
   const desired = obsDesiredScenes('http://127.0.0.1:17777');
-  let currentProgram = '比赛中';
-  const calls: { type: string; data?: Record<string, unknown> | undefined }[] = [];
-  const inputs: Record<string, unknown>[] = [
-    { inputUuid: 'cap-u', inputName: '游戏画面', inputKind: 'game_capture' },
-    ...desired
-      .filter((s) => s.id !== 'match_result')
-      .map((s, i) => ({
-        inputUuid: `b-${i}`,
-        inputName: s.browserInput,
-        inputKind: 'browser_source',
-      })),
-  ];
-  const sceneItems = new Map<string, Record<string, unknown>[]>(
-    desired.map((s) => [
-      s.sceneName,
-      s.id === 'gameplay'
-        ? [
-            {
-              sourceName: '游戏画面',
-              sourceUuid: 'cap-u',
-              sceneItemId: 1,
-              sceneItemEnabled: true,
-              sceneItemIndex: 0,
-            },
-            {
-              sourceName: s.browserInput,
-              sourceUuid: inputs.find((i) => i.inputName === s.browserInput)?.inputUuid,
-              sceneItemId: 2,
-              sceneItemEnabled: false,
-              sceneItemIndex: 1,
-            },
-          ]
-        : s.sources.map((src, idx) => ({
-            sourceName: src,
-            sourceUuid: inputs.find((i) => i.inputName === src)?.inputUuid ?? src,
-            sceneItemId: idx + 1,
-            sceneItemEnabled: true,
-            sceneItemIndex: idx,
-          })),
-    ]),
-  );
-  const hudUuid = String(inputs.find((i) => i.inputName === '比赛中画面')?.inputUuid);
+  const gameplay = desired.find((s) => s.id === 'gameplay')!;
+  const hudUuid = 'b-' + desired.findIndex((s) => s.id === 'gameplay');
   const hiddenHud = { sceneUuid: '比赛中', inputUuid: hudUuid, itemId: 2 };
-  const postmatchInput = desired.find((s) => s.id === 'match_result')!.browserInput;
-  let gameplayFixed = false;
-  const obs: ObsRpc = {
-    managedResourceConflicts: async () => [],
-    managedResourcesDrift: async () => false,
-    call: async (type, data) => {
-      calls.push({ type, data });
-      if (type === 'GetSceneCollectionList') return { currentSceneCollectionName: OBS_COLLECTION };
-      if (type === 'GetCurrentProgramScene')
-        return { currentProgramSceneName: currentProgram, currentProgramSceneUuid: currentProgram };
-      if (type === 'SetCurrentProgramScene') {
-        currentProgram = String(data?.sceneUuid ?? data?.sceneName);
-        return {};
-      }
-      if (type === 'GetSceneList')
-        return { scenes: desired.map((s) => ({ sceneUuid: s.sceneName, sceneName: s.sceneName })) };
-      if (type === 'GetInputList') return { inputs };
-      if (type === 'GetSceneItemList')
-        return { sceneItems: sceneItems.get(String(data?.sceneName)) ?? [] };
-      if (type === 'GetInputSettings') {
-        if (data?.inputName === '游戏画面')
-          return {
-            inputSettings: {
-              capture_mode: 'window',
-              window: 'Counter-Strike 2:SDL_app:cs2.exe',
-              priority: 2,
-            },
-          };
-        if (data?.inputName === '比赛中画面')
-          return {
-            inputSettings: {
-              url: gameplayFixed
-                ? desired.find((s) => s.id === 'gameplay')!.browserUrl
-                : 'http://127.0.0.1:17777/stale',
-              width: 1920,
-              height: 1080,
-            },
-          };
-        const matched = desired.find((s) => s.browserInput === data?.inputName);
-        return { inputSettings: { url: matched?.browserUrl, width: 1920, height: 1080 } };
-      }
-      if (type === 'SetInputSettings' && data?.inputName === '比赛中画面') {
-        gameplayFixed = true;
-        return {};
-      }
-      if (type === 'GetInputPropertiesListPropertyItems')
-        return {
-          propertyItems: [{ itemEnabled: true, itemValue: 'Counter-Strike 2:SDL_app:cs2.exe' }],
-        };
-      if (type === 'GetSceneItemTransform') {
-        const items = sceneItems.get(String(data?.sceneName)) ?? [];
-        const matchedItem = items.find((i) => i.sceneItemId === data?.sceneItemId);
-        const isCapture = matchedItem?.sourceName === '游戏画面';
-        return {
-          sceneItemTransform: isCapture
-            ? {
-                positionX: 0,
-                positionY: 0,
-                rotation: 0,
-                boundsType: 'OBS_BOUNDS_STRETCH',
-                boundsWidth: 1920,
-                boundsHeight: 1080,
-                cropLeft: 0,
-                cropRight: 0,
-                cropTop: 0,
-                cropBottom: 0,
-              }
-            : {
-                positionX: 0,
-                positionY: 0,
-                rotation: 0,
-                scaleX: 1,
-                scaleY: 1,
-                boundsType: 'OBS_BOUNDS_NONE',
-                cropLeft: 0,
-                cropRight: 0,
-                cropTop: 0,
-                cropBottom: 0,
-              },
-        };
-      }
-      if (type === 'CreateInput' && data?.inputName === postmatchInput) {
-        throw new Error('backup scene rpc failed');
-      }
-      return {};
-    },
-  };
+  const { obs, calls } = createLiveRepairRig({
+    staleBrowserInput: gameplay.browserInput,
+    gameplayItems: [
+      {
+        sourceName: '游戏画面',
+        sourceUuid: 'cap-u',
+        sceneItemId: 1,
+        sceneItemEnabled: true,
+        sceneItemIndex: 0,
+      },
+      {
+        sourceName: gameplay.browserInput,
+        sourceUuid: hudUuid,
+        sceneItemId: 2,
+        sceneItemEnabled: false,
+        sceneItemIndex: 1,
+      },
+    ],
+  });
 
-  await expect(
-    repairObsConfiguration(
-      obs,
-      'http://127.0.0.1:17777',
-      { items: [{ sceneName: '比赛中', sceneItemId: 2, sourceUuid: hudUuid }] },
-      { switchToWaiting: true, hiddenHud },
-    ),
-  ).rejects.toThrow('backup scene rpc failed');
+  await repairObsConfiguration(
+    obs,
+    'http://127.0.0.1:17777',
+    { items: [{ sceneName: '比赛中', sceneItemId: 2, sourceUuid: hudUuid }] },
+    { hiddenHud },
+  );
 
-  const programSwitches = calls
-    .filter((c) => c.type === 'SetCurrentProgramScene')
-    .map((c) => c.data?.sceneUuid ?? c.data?.sceneName);
-  expect(programSwitches).toEqual(['赛前等待', '比赛中']);
-  expect(currentProgram).toBe('比赛中');
+  expect(calls.some((c) => c.type === 'SetCurrentProgramScene')).toBe(false);
+  expect(
+    calls.some((c) => c.type === 'SetInputSettings' && c.data?.inputName === '比赛中画面'),
+  ).toBe(true);
   expect(calls.some((c) => c.type === 'SetSceneItemEnabled' && c.data?.sceneItemId === 2)).toBe(
     false,
   );
@@ -1191,108 +1119,57 @@ it('returns to original program immediately after repairing it, even if a later 
   );
 });
 
-it('prunes duplicate managed sources in current program before returning from borrowed waiting scene', async () => {
+it('repairs and prunes duplicate managed sources in-place without switching scenes while keeping custom duplicates', async () => {
   const desired = obsDesiredScenes('http://127.0.0.1:17777');
-  let currentProgram = '比赛中';
-  const order: string[] = [];
-  const inputs: Record<string, unknown>[] = [
-    { inputUuid: 'cap-u', inputName: '游戏画面', inputKind: 'game_capture' },
-    ...desired.map((s, i) => ({
-      inputUuid: 'b-' + i,
-      inputName: s.browserInput,
-      inputKind: 'browser_source',
-    })),
-  ];
-  const sceneItems = new Map<string, Record<string, unknown>[]>(
-    desired.map((s) => [
-      s.sceneName,
-      s.sources.map((src, idx) => ({
-        sourceName: src,
-        sourceUuid: inputs.find((i) => i.inputName === src)?.inputUuid ?? src,
-        sceneItemId: idx + 1,
+  const gameplay = desired.find((s) => s.id === 'gameplay')!;
+  const hudUuid = 'b-' + desired.findIndex((s) => s.id === 'gameplay');
+  const { obs, calls, removedIds } = createLiveRepairRig({
+    customInputs: [{ inputUuid: 'custom-u', inputName: '个人水印', inputKind: 'image_source' }],
+    gameplayItems: [
+      {
+        sourceName: '个人水印',
+        sourceUuid: 'custom-u',
+        sceneItemId: 10,
         sceneItemEnabled: true,
-        sceneItemIndex: idx,
-      })),
-    ]),
-  );
-  const obs: ObsRpc = {
-    managedResourceConflicts: async () => [],
-    managedResourcesDrift: async () => true,
-    pruneManagedResources: async (_writer, _protection, sceneName) => {
-      order.push('prune:' + (sceneName ?? 'all') + '@program:' + currentProgram);
+        sceneItemIndex: 0,
+      },
+      {
+        sourceName: '个人水印',
+        sourceUuid: 'custom-u',
+        sceneItemId: 11,
+        sceneItemEnabled: true,
+        sceneItemIndex: 1,
+      },
+      {
+        sourceName: '游戏画面',
+        sourceUuid: 'cap-u',
+        sceneItemId: 1,
+        sceneItemEnabled: true,
+        sceneItemIndex: 2,
+      },
+      {
+        sourceName: '游戏画面',
+        sourceUuid: 'cap-u',
+        sceneItemId: 13,
+        sceneItemEnabled: true,
+        sceneItemIndex: 3,
+      },
+      {
+        sourceName: gameplay.browserInput,
+        sourceUuid: hudUuid,
+        sceneItemId: 2,
+        sceneItemEnabled: true,
+        sceneItemIndex: 4,
+      },
+    ],
+    pruneManaged: (removed) => {
+      removed.push(13);
     },
-    call: async (type, data) => {
-      if (type === 'GetSceneCollectionList') return { currentSceneCollectionName: OBS_COLLECTION };
-      if (type === 'GetCurrentProgramScene')
-        return { currentProgramSceneName: currentProgram, currentProgramSceneUuid: currentProgram };
-      if (type === 'SetCurrentProgramScene') {
-        currentProgram = String(data?.sceneUuid ?? data?.sceneName);
-        order.push('switch:' + currentProgram);
-        return {};
-      }
-      if (type === 'GetSceneList')
-        return { scenes: desired.map((s) => ({ sceneUuid: s.sceneName, sceneName: s.sceneName })) };
-      if (type === 'GetInputList') return { inputs };
-      if (type === 'GetSceneItemList')
-        return { sceneItems: sceneItems.get(String(data?.sceneName)) ?? [] };
-      if (type === 'GetInputSettings') {
-        if (data?.inputName === '游戏画面')
-          return {
-            inputSettings: {
-              capture_mode: 'window',
-              window: 'Counter-Strike 2:SDL_app:cs2.exe',
-              priority: 2,
-            },
-          };
-        const matched = desired.find((s) => s.browserInput === data?.inputName);
-        return { inputSettings: { url: matched?.browserUrl, width: 1920, height: 1080 } };
-      }
-      if (type === 'GetInputPropertiesListPropertyItems')
-        return {
-          propertyItems: [{ itemEnabled: true, itemValue: 'Counter-Strike 2:SDL_app:cs2.exe' }],
-        };
-      if (type === 'GetSceneItemTransform') {
-        const items = sceneItems.get(String(data?.sceneName)) ?? [];
-        const matchedItem = items.find((i) => i.sceneItemId === data?.sceneItemId);
-        const isCapture = matchedItem?.sourceName === '游戏画面';
-        return {
-          sceneItemTransform: isCapture
-            ? {
-                positionX: 0,
-                positionY: 0,
-                rotation: 0,
-                boundsType: 'OBS_BOUNDS_STRETCH',
-                boundsWidth: 1920,
-                boundsHeight: 1080,
-                cropLeft: 0,
-                cropRight: 0,
-                cropTop: 0,
-                cropBottom: 0,
-              }
-            : {
-                positionX: 0,
-                positionY: 0,
-                rotation: 0,
-                scaleX: 1,
-                scaleY: 1,
-                boundsType: 'OBS_BOUNDS_NONE',
-                cropLeft: 0,
-                cropRight: 0,
-                cropTop: 0,
-                cropBottom: 0,
-              },
-        };
-      }
-      return {};
-    },
-  };
+  });
 
-  await repairObsConfiguration(obs, 'http://127.0.0.1:17777', {}, { switchToWaiting: true });
+  await repairObsConfiguration(obs, 'http://127.0.0.1:17777');
 
-  expect(order).toEqual([
-    'switch:赛前等待',
-    'prune:比赛中@program:赛前等待',
-    'switch:比赛中',
-    'prune:all@program:比赛中',
-  ]);
+  expect(calls.some((c) => c.type === 'SetCurrentProgramScene')).toBe(false);
+  expect(calls.some((c) => c.type === 'RemoveSourceFilter')).toBe(false);
+  expect(removedIds).toEqual([13]);
 });

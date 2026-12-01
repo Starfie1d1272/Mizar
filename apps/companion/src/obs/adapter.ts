@@ -1322,7 +1322,7 @@ export class ObsAdapter {
             writePolicy(obs),
             this.browserBaseUrl,
             visualProtection,
-            { switchToWaiting: liveRepair, hiddenHud, valid: current },
+            { hiddenHud, valid: current },
           );
           if (
             visual.some((item) =>

@@ -554,15 +554,35 @@ async fn prepare_obs(
                     Some("starting" | "stopping" | "reconnecting" | "paused")
                 )
         });
-        if observing {
-            let repaired = controlled_post(
+        if !observing {
+            http(
+                &app,
+                "POST",
+                "/operator/obs/video-preflight",
+                json!({"expectedRevision":revision}),
+            )
+            .await?;
+            let video = http(
+                &app,
+                "POST",
+                "/operator/obs/video-prepare",
+                json!({"expectedRevision":revision}),
+            )
+            .await?;
+            if let Some(transaction) = video["transactionId"].as_str() {
+                update(&id, |t| t.video_transaction = Some(transaction.to_owned()));
+            }
+        }
+        let prepared = async {
+            check(&app, &id)?;
+            let ensured = controlled_post(
                 &app,
                 &id,
                 "/operator/obs/ensure",
-                json!({"expectedRevision": revision, "preparationId": id}),
+                json!({"expectedRevision":revision,"preparationId":id}),
             )
             .await?;
-            if let Some(finding) = repaired["blockingFindings"]
+            if let Some(finding) = ensured["blockingFindings"]
                 .as_array()
                 .and_then(|items| items.first())
             {
@@ -571,35 +591,6 @@ async fn prepare_obs(
                     .unwrap_or("OBS 当前配置尚未确认，请在 OBS 核对。")
                     .to_string());
             }
-            update(&id, |t| t.obs_owned = true);
-            return check(&app, &id);
-        }
-        http(
-            &app,
-            "POST",
-            "/operator/obs/video-preflight",
-            json!({"expectedRevision":revision}),
-        )
-        .await?;
-        let video = http(
-            &app,
-            "POST",
-            "/operator/obs/video-prepare",
-            json!({"expectedRevision":revision}),
-        )
-        .await?;
-        if let Some(transaction) = video["transactionId"].as_str() {
-            update(&id, |t| t.video_transaction = Some(transaction.to_owned()));
-        }
-        let prepared = async {
-            check(&app, &id)?;
-            controlled_post(
-                &app,
-                &id,
-                "/operator/obs/ensure",
-                json!({"expectedRevision":revision,"preparationId":id}),
-            )
-            .await?;
             let obs = http(&app, "GET", "/local/v1/obs", json!({})).await?;
             if obs["connection"] != "connected" || obs["readiness"]["ready"] != true {
                 return Err(obs["readiness"]["reason"]
@@ -611,7 +602,7 @@ async fn prepare_obs(
             check(&app, &id)
         }
         .await;
-        if prepared.is_err() && !task.entered() {
+        if !observing && prepared.is_err() && !task.entered() {
             restore_video(&app, &id, false).await?;
         }
         prepared

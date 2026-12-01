@@ -57,7 +57,6 @@ export function registerObsRoutes(
     readonly activeScene: () => ProgramSceneId;
     readonly preparationValid: (revision: unknown) => () => boolean;
     readonly outputStartValidity?: () => () => boolean;
-    readonly runtimeControlToken?: string;
     readonly gameAudio?: GameAudioController;
     readonly prepareMusic?: (valid: () => boolean, guard: (obs: ObsRpc) => ObsRpc) => Promise<void>;
     readonly readCaptureEvidence?: () => Promise<ObsNativeEvidence>;

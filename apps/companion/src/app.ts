@@ -587,7 +587,6 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     production,
     originPolicy,
     readObsCaptureEvidence: options.readObsCaptureEvidence,
-    runtimeControlToken: controlToken,
     sessionJournal,
   });
 

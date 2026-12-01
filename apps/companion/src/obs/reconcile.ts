@@ -58,15 +58,7 @@ export interface ObsRpc {
   restoreManagedCollection?(): Promise<void>;
   managedResourcesDrift?(): Promise<boolean>;
   managedResourceConflicts?(): Promise<readonly string[]>;
-  normalizeManagedResources?(
-    writer: ObsRpc,
-    protection?: ObsVisualProtection,
-  ): Promise<readonly string[] | void>;
-  pruneManagedResources?(
-    writer: ObsRpc,
-    protection?: ObsVisualProtection,
-    sceneName?: string,
-  ): Promise<void>;
+  pruneManagedResources?(writer: ObsRpc, protection?: ObsVisualProtection): Promise<void>;
   /** Prepare the dedicated collection while preserving selected audio source identities. */
   reconcileManagedAudioResources?(writer: ObsRpc, protection?: ObsVisualProtection): Promise<void>;
   call(
@@ -565,7 +557,6 @@ export async function repairObsConfiguration(
   baseUrl: string,
   protection: ObsVisualProtection = {},
   options: {
-    switchToWaiting?: boolean;
     hiddenHud?: { sceneUuid: string; inputUuid: string; itemId: number } | null;
     valid?: () => boolean;
   } = {},
@@ -574,39 +565,14 @@ export async function repairObsConfiguration(
   if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
     throw new Error('OBS 场景集合已改变，请在 OBS 中选择「Mizar 制播」后重新检查。');
 
-  const live = options.switchToWaiting === true;
   const hiddenHud = options.hiddenHud ?? null;
-  const waitingScene = desired[0]!;
-  const [initialScenes, initialInputs, currentProgramRes, conflictsList, drift] = await Promise.all(
-    [
-      obs.call('GetSceneList'),
-      obs.call('GetInputList'),
-      obs.call('GetCurrentProgramScene'),
-      obs.managedResourceConflicts?.() ?? Promise.resolve([]),
-      live ? (obs.managedResourcesDrift?.() ?? Promise.resolve(false)) : Promise.resolve(false),
-    ],
-  );
-  const conflicts = new Set(conflictsList);
-  const perSceneFindings = new Map<string, ObsFinding[]>();
-  if (live) {
-    for (const scene of desired) {
-      perSceneFindings.set(
-        scene.id,
-        await checkSceneVisual(obs, scene, initialScenes, initialInputs, conflicts, hiddenHud),
-      );
-    }
-    const targetCount = desired.filter(
-      (scene) => (perSceneFindings.get(scene.id)?.length ?? 0) > 0,
-    ).length;
-    if (targetCount === 0 && !drift) return checkObsConfiguration(obs, baseUrl, hiddenHud);
-  }
-
-  const blocked = new Set(
-    live ? [] : ((await obs.normalizeManagedResources?.(obs, protection)) ?? []),
-  );
-  const scenes = live ? initialScenes : await obs.call('GetSceneList');
+  const [scenes, inputs, conflictsList] = await Promise.all([
+    obs.call('GetSceneList'),
+    obs.call('GetInputList'),
+    obs.managedResourceConflicts?.() ?? Promise.resolve([]),
+  ]);
+  const blocked = new Set<string>(conflictsList);
   const sceneNames = new Set(names(scenes.scenes, 'sceneName'));
-  const inputs = live ? initialInputs : await obs.call('GetInputList');
   const inputKinds = new Map(
     objects(inputs.inputs).map((item) => [String(item.inputName), String(item.inputKind)]),
   );
@@ -620,15 +586,9 @@ export async function repairObsConfiguration(
       blocked.add(scene.browserInput);
   }
 
-  let captureSynced = false;
   const syncCaptureSettings = async () => {
-    if (
-      captureSynced ||
-      blocked.has(OBS_CAPTURE_INPUT) ||
-      inputKinds.get(OBS_CAPTURE_INPUT) !== 'game_capture'
-    )
+    if (blocked.has(OBS_CAPTURE_INPUT) || inputKinds.get(OBS_CAPTURE_INPUT) !== 'game_capture')
       return;
-    captureSynced = true;
     const [capture, target] = await Promise.all([
       obs.call('GetInputSettings', { inputName: OBS_CAPTURE_INPUT }),
       cs2CaptureWindow(obs),
@@ -770,67 +730,9 @@ export async function repairObsConfiguration(
     }
   };
 
-  if (live) {
-    const targetScenes = desired.filter(
-      (scene) => (perSceneFindings.get(scene.id)?.length ?? 0) > 0,
-    );
-    const allFindings = targetScenes.flatMap((scene) => perSceneFindings.get(scene.id) ?? []);
-    const captureInputMissing = !inputKinds.has(OBS_CAPTURE_INPUT);
-    const needsCaptureSettings =
-      captureInputMissing || allFindings.some((f) => f.code === 'capture_drift');
-    const currentProgramName =
-      typeof currentProgramRes.currentProgramSceneName === 'string'
-        ? currentProgramRes.currentProgramSceneName
-        : undefined;
-    const currentProgramUuid =
-      typeof currentProgramRes.currentProgramSceneUuid === 'string'
-        ? currentProgramRes.currentProgramSceneUuid
-        : undefined;
-    const currentDesired = currentProgramName
-      ? desired.find((scene) => scene.sceneName === currentProgramName)
-      : undefined;
-    const currentNeedsRepair =
-      currentDesired !== undefined && targetScenes.some((scene) => scene.id === currentDesired.id);
-    const currentTouchesCapture =
-      needsCaptureSettings && currentDesired?.composition === 'gameplay_overlay';
-    const borrowWaiting =
-      currentDesired !== undefined &&
-      currentDesired.sceneName !== waitingScene.sceneName &&
-      (currentNeedsRepair || drift || currentTouchesCapture) &&
-      (perSceneFindings.get(waitingScene.id)?.length ?? 0) === 0;
-
-    if (borrowWaiting) {
-      await obs.call('SetCurrentProgramScene', { sceneName: waitingScene.sceneName });
-      try {
-        if (needsCaptureSettings) await syncCaptureSettings();
-        if (currentNeedsRepair || currentTouchesCapture) await repairSingleScene(currentDesired);
-        if (drift) await obs.pruneManagedResources?.(obs, protection, currentDesired.sceneName);
-      } finally {
-        if (options.valid?.() !== false) {
-          const nowProgram = (await obs.call('GetCurrentProgramScene')).currentProgramSceneName;
-          if (nowProgram === waitingScene.sceneName) {
-            await obs.call(
-              'SetCurrentProgramScene',
-              currentProgramUuid
-                ? { sceneUuid: currentProgramUuid }
-                : { sceneName: currentProgramName! },
-            );
-          }
-        }
-      }
-    }
-
-    if (needsCaptureSettings) await syncCaptureSettings();
-    for (const scene of targetScenes) {
-      if (borrowWaiting && scene.id === currentDesired?.id) continue;
-      await repairSingleScene(scene);
-    }
-    if (drift) await obs.pruneManagedResources?.(obs, protection);
-  } else {
-    await syncCaptureSettings();
-    for (const scene of desired) await repairSingleScene(scene);
-    await obs.pruneManagedResources?.(obs, protection);
-  }
+  await syncCaptureSettings();
+  for (const scene of desired) await repairSingleScene(scene);
+  await obs.pruneManagedResources?.(obs, protection);
 
   return checkObsConfiguration(obs, baseUrl, hiddenHud);
 }
