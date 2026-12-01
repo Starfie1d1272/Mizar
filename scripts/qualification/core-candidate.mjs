@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { contentDigest, writeShaSums, createArchive, sha256File } from './build.mjs';
 import { verifyPayload } from './product-runtime.mjs';
 import { verifyWebResources } from './verify-web-resources.mjs';
-import { assertReleaseIdentity } from './release-identity.mjs';
+import { assertQualificationIdentity } from './release-identity.mjs';
 import { windowsBundleName } from './app-version.mjs';
 
 async function treeBytes(root) {
@@ -26,7 +26,7 @@ export async function prepareCoreCandidate(
   timed = async (_phase, operation) => operation(),
 ) {
   const full = JSON.parse(await readFile(join(product, 'release-manifest.json'), 'utf8'));
-  assertReleaseIdentity(context, checkedOutSha, requestedSha, full.gitSha);
+  assertQualificationIdentity(context, checkedOutSha, requestedSha, full.gitSha);
   if (
     process.platform !== 'win32' ||
     full.resourceMode !== 'full' ||
@@ -63,10 +63,6 @@ export async function prepareCoreCandidate(
       JSON.stringify({ schemaVersion: 1, resourceMode: 'core' }) + '\n',
     );
     await verifyWebResources(web, 'core');
-    if (process.env.MIZAR_OFFICIAL_RESOURCE_MANIFEST) {
-      const manifestBody = await readFile(process.env.MIZAR_OFFICIAL_RESOURCE_MANIFEST, 'utf8');
-      await writeFile(join(core, 'official-resource-manifest.json'), manifestBody);
-    }
     const digest = await contentDigest(core);
     const derivedFrom = {
       archive: full.archive,
@@ -126,7 +122,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         resolve(process.argv[2]),
         context,
         checkedOutSha,
-        process.env.RELEASE_SOURCE_INPUT ?? process.env.QUALIFICATION_SOURCE_INPUT,
+        process.env.QUALIFICATION_SOURCE_INPUT,
       ),
     ),
   );

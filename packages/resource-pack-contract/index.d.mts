@@ -39,15 +39,7 @@ export function isVersion(value: unknown): boolean;
 export function compareVersions(a: string, b: string): number;
 export function assertResourcePath(path: unknown): string;
 export function assertCompatibility(compatibility: unknown, coreVersion?: string): void;
-export interface OfficialResourceManifest {
-  packId: 'official:epl-default';
-  version: string;
-  url: string;
-  sha256: string;
-  bytes: number;
-}
 export function parsePackManifest(
   value: unknown,
   options?: { coreVersion?: string },
 ): ResourcePackManifest;
-export function parseOfficialResourceManifest(value: unknown): OfficialResourceManifest;

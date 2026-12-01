@@ -3,7 +3,10 @@ import type { CompanionAppOptions } from './app-options.js';
 import { registerBpPresentationRuntime } from './bp/presentation-settings.js';
 import { registerBpRuntime } from './bp/runtime.js';
 import { registerBpWorkspaceRoutes } from './bp/workspace-controller.js';
-import { registerBroadcastOwners } from './broadcast-config/live-owners.js';
+import {
+  broadcastResourceReferences,
+  registerBroadcastOwners,
+} from './broadcast-config/live-owners.js';
 import {
   DemoTestController,
   demoTelemetryReady,
@@ -347,6 +350,11 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
         product: options.productRuntime,
         originPolicy: () => originPolicy,
         activateWhenSafe: production.withResourceActivation,
+        ...(options.obsConfigPath
+          ? {
+              references: broadcastResourceReferences(() => media, options.broadcastConfig),
+            }
+          : {}),
       })
     : () => undefined;
   const updateExit =
@@ -551,7 +559,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
       latestInput,
       projectionCoordinator,
       readOutboxTiming: () => null,
-      readResourceTiming: () => null,
+      readResourceTiming: () => readResources()?.takeRangeTiming() ?? null,
       readHosts: () => localWebTransport.getHostDiagnostics(),
     },
     businessJournal,

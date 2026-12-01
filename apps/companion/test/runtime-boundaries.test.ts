@@ -83,7 +83,7 @@ test('install authenticates local staged metadata offline, cleans legacy cache, 
   });
   const metadataBytes = Buffer.from(JSON.stringify(manifest));
   const installer = join(updates, directory, manifest.installer.name);
-  const metadataPath = join(updates, directory, 'update-metadata.json');
+  const metadataPath = join(updates, directory, 'machine-metadata.json');
   await mkdir(join(updates, directory), { recursive: true });
   await writeFile(installer, bytes);
   await writeFile(join(updates, 'ready.json'), JSON.stringify({ directory, manifest }));
@@ -172,7 +172,7 @@ test('install priority cancels background check and allows staged version even w
   await mkdir(join(updates, directory), { recursive: true });
   await writeFile(join(updates, directory, stagedManifest.installer.name), bytes);
   await writeFile(
-    join(updates, directory, 'update-metadata.json'),
+    join(updates, directory, 'machine-metadata.json'),
     Buffer.from(JSON.stringify(stagedManifest)),
   );
   await writeFile(
@@ -256,7 +256,7 @@ test('prepare preserves staged on trust metadata refresh failure and discards on
   await mkdir(join(updates, directory), { recursive: true });
   await writeFile(installer, bytes);
   await writeFile(
-    join(updates, directory, 'update-metadata.json'),
+    join(updates, directory, 'machine-metadata.json'),
     Buffer.from(JSON.stringify(manifest)),
   );
   await writeFile(join(updates, 'ready.json'), JSON.stringify({ directory, manifest }));

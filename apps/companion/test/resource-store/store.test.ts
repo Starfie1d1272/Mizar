@@ -1,417 +1,279 @@
 import { createHash } from 'node:crypto';
-import http from 'node:http';
-import {
-  mkdtemp,
-  mkdir,
-  readdir,
-  readFile,
-  realpath,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Readable } from 'node:stream';
-import Fastify from 'fastify';
-import { afterEach, describe, expect, it } from 'vitest';
-import { PACK_ID } from '@mizar/resource-pack-contract';
-import { encodeArchive, jsonBytes, verifyPackBytes } from '@mizar/resource-pack-contract/content';
-import {
-  ResourceStoreError,
-  type PrepareOfficialResource,
-} from '../../src/resource-store/contract.js';
-import { registerCompanionStaticWeb } from '../../src/resource-store/runtime.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PreparePack, StoreOptions, TrustedPack } from '../../src/resource-store/contract.js';
+import { checkDescriptor, verifyInstalledFile } from '../../src/resource-store/files.js';
 import { ResourceStore } from '../../src/resource-store/store.js';
+import { BroadcastReferenceQueue } from '../../src/broadcast-config/reference-queue.js';
 
+const packId = 'official:epl-default';
 const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
+const fixture = (version: string, data = '0123456789'): TrustedPack => ({
+  packId,
+  packVersion: version,
+  manifestSha256: hash(`manifest-${version}`),
+  compatible: true,
+  files: [{ path: 'replay/video.mp4', bytes: Buffer.byteLength(data), sha256: hash(data) }],
+});
 const roots: string[] = [];
 const stores: ResourceStore[] = [];
-
-async function readStream(stream: Readable): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-  return Buffer.concat(chunks);
-}
-
 afterEach(async () => {
   for (const store of stores.splice(0)) await store.close();
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
-
-async function setup(activateWhenSafe?: (commit: () => Promise<void>) => Promise<boolean>) {
+async function setup(overrides: Partial<StoreOptions> = {}) {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'mizar-resources-'));
   roots.push(root);
-  const store = await ResourceStore.open({
+  // Deliberately fake authorization boundary: only these independent known fixtures are trusted.
+  const approved = new Map([
+    ['v1', fixture('1')],
+    ['v2', fixture('2', 'abcdefghij')],
+  ]);
+  const verifier = vi.fn(({ receipt }: { receipt: unknown }) => {
+    const descriptor = approved.get(receipt as string);
+    if (!descriptor) throw new Error('untrusted receipt');
+    return Promise.resolve(structuredClone(descriptor));
+  });
+  const options: StoreOptions = {
     root,
-    ...(activateWhenSafe ? { activateWhenSafe } : {}),
-  });
-  stores.push(store);
-  return { root, store };
-}
-
-const prepare =
-  (version: string, data = '0123456789'): PrepareOfficialResource =>
-  async ({ directory, onProgress }) => {
-    await mkdir(join(directory, 'replay'), { recursive: true });
-    await writeFile(join(directory, 'replay/video.mp4'), data);
-    onProgress(Buffer.byteLength(data));
-    return {
-      version,
-      sha256: hash(data),
-      manifestDigest: hash(`manifest-${version}-${data}`),
-    };
-  };
-
-describe('Resource Store (single-pointer atomic layout)', () => {
-  it('installs under epl-default/<version>, switches current.json atomically, and prunes old versions', async () => {
-    const { root, store } = await setup();
-    const packRoot = join(root, 'epl-default');
-    expect(store.getStatus(PACK_ID).phase).toBe('missing');
-
-    await store.repair(PACK_ID, prepare('1.0.0', 'first-payload'));
-    expect(store.getStatus(PACK_ID)).toMatchObject({
-      packId: PACK_ID,
-      phase: 'ready',
-      activeVersion: '1.0.0',
-      activeSha256: hash('first-payload'),
-    });
-    const pointer1 = JSON.parse(await readFile(join(packRoot, 'current.json'), 'utf8'));
-    expect(pointer1).toMatchObject({
-      version: '1.0.0',
-      sha256: hash('first-payload'),
-      directory: '1.0.0',
-    });
-
-    await store.repair(PACK_ID, prepare('1.1.0', 'second-payload'));
-    expect(store.getStatus(PACK_ID).activeVersion).toBe('1.1.0');
-    const entries = await readdir(packRoot);
-    expect(entries).toContain('1.1.0');
-    expect(entries).toContain('current.json');
-    expect(entries).toContain('staging');
-    expect(entries).not.toContain('1.0.0');
-
-    await store.close();
-    const reopened = await ResourceStore.open({ root });
-    stores.push(reopened);
-    expect(reopened.getStatus(PACK_ID).phase).toBe('ready');
-    expect(reopened.getStatus(PACK_ID).activeVersion).toBe('1.1.0');
-    const read = await reopened.read(PACK_ID, 'replay/video.mp4');
-    expect((await readStream(read.stream)).toString('utf8')).toBe('second-payload');
-  });
-
-  it('creates an isolated directory on same-version repair and switches atomically', async () => {
-    const { root, store } = await setup();
-    await store.repair(PACK_ID, prepare('1.0.0', 'v1-old'));
-    await store.repair(PACK_ID, prepare('1.0.0', 'v1-repaired'));
-    const pointer = JSON.parse(await readFile(join(root, 'epl-default/current.json'), 'utf8'));
-    expect(pointer.version).toBe('1.0.0');
-    expect(pointer.directory).toMatch(/^1\.0\.0-[a-f0-9]{8}$/);
-    const read = await store.read(PACK_ID, 'replay/video.mp4');
-    expect((await readStream(read.stream)).toString('utf8')).toBe('v1-repaired');
-  });
-
-  it('defers activation and preserves active version when activateWhenSafe returns false', async () => {
-    let allow = true;
-    const { root, store } = await setup(async (commit) => {
-      if (!allow) return false;
+    verifyTrustedPack: verifier,
+    activateWhenSafe: async (commit) => {
       await commit();
       return true;
-    });
-    await store.repair(PACK_ID, prepare('1.0.0', 'stable-bytes'));
+    },
+    ...overrides,
+  };
+  const store = await ResourceStore.open(options);
+  stores.push(store);
+  return { root, store, options, verifier };
+}
+const prepare =
+  (receipt = 'v1', data = '0123456789'): PreparePack =>
+  async ({ directory, onProgress }) => {
+    await mkdir(join(directory, 'replay'));
+    await writeFile(join(directory, 'replay/video.mp4'), data);
+    onProgress(Buffer.byteLength(data));
+    return receipt;
+  };
 
-    allow = false;
-    await expect(store.repair(PACK_ID, prepare('1.1.0', 'new-bytes'))).rejects.toThrow(
-      'resource_activation_deferred',
-    );
-    expect(store.getStatus(PACK_ID)).toMatchObject({
-      phase: 'ready',
-      activeVersion: '1.0.0',
-      activeSha256: hash('stable-bytes'),
-      failure: 'resource_activation_deferred',
-    });
-    expect(await readdir(join(root, 'epl-default/staging'))).toEqual([]);
-    const read = await store.read(PACK_ID, 'replay/video.mp4');
-    expect((await readStream(read.stream)).toString('utf8')).toBe('stable-bytes');
-  });
-
-  it('preserves active version and cleans staging when repair fails (e.g. SHA-256 mismatch)', async () => {
-    const { root, store } = await setup();
-    await store.repair(PACK_ID, prepare('1.0.0', 'stable-bytes'));
-
-    await expect(
-      store.repair(PACK_ID, async ({ directory }) => {
-        await writeFile(join(directory, 'partial.tmp'), 'bad');
-        throw new ResourceStoreError('resource_archive_integrity');
-      }),
-    ).rejects.toThrow('resource_archive_integrity');
-
-    expect(store.getStatus(PACK_ID)).toMatchObject({
-      phase: 'ready',
-      activeVersion: '1.0.0',
-      failure: 'resource_archive_integrity',
-    });
-    expect(await readdir(join(root, 'epl-default/staging'))).toEqual([]);
-  });
-
-  it('streams HTTP Range requests and rejects invalid ranges, path traversal, and symlink escapes', async () => {
-    const { root, store } = await setup();
-    await store.repair(PACK_ID, prepare('1.0.0', '0123456789'));
-
-    const partial = await store.read(PACK_ID, 'replay/video.mp4', 'bytes=2-5');
-    expect(partial.partial).toBe(true);
-    expect(partial.start).toBe(2);
-    expect(partial.end).toBe(5);
-    expect(partial.contentLength).toBe(4);
-    expect(partial.totalBytes).toBe(10);
-    expect((await readStream(partial.stream)).toString('utf8')).toBe('2345');
-
-    const suffix = await store.read(PACK_ID, 'replay/video.mp4', 'bytes=-3');
-    expect(suffix.start).toBe(7);
-    expect((await readStream(suffix.stream)).toString('utf8')).toBe('789');
-
-    await expect(store.read(PACK_ID, 'replay/video.mp4', 'bytes=99-100')).rejects.toThrow(
-      'resource_range_invalid',
-    );
-    await expect(store.read(PACK_ID, '../current.json')).rejects.toThrow(
-      /resource_path_(?:invalid|unsafe)/,
-    );
-
-    await symlink('/etc/passwd', join(root, 'epl-default/1.0.0/replay/escape.txt')).catch(() => {});
-    await expect(store.read(PACK_ID, 'replay/escape.txt')).rejects.toThrow();
-
+describe('Resource Store', () => {
+  it('prunes unreferenced old versions after activation and restart', async () => {
+    const { root, store, options } = await setup();
+    const versions = join(root, hash(packId), 'versions');
+    await store.installVerified(packId, prepare());
+    const [first] = await readdir(versions);
+    await store.installVerified(packId, prepare('v2', 'abcdefghij'), { packVersion: '2' });
+    await store.installVerified(packId, prepare(), { force: true, packVersion: '1' });
+    expect(await readdir(versions)).not.toContain(first);
+    const orphan = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    await mkdir(join(versions, orphan));
     await store.close();
-    await writeFile(
-      join(root, 'epl-default/current.json'),
-      JSON.stringify({
-        version: '1.0.0',
-        sha256: hash('x'),
-        manifestDigest: hash('y'),
-        directory: '../outside',
-      }),
-    );
-    const rejected = await ResourceStore.open({ root });
-    stores.push(rejected);
-    expect(rejected.getStatus(PACK_ID).phase).toBe('missing');
+    const restored = await ResourceStore.open(options);
+    stores.push(restored);
+    expect(await readdir(versions)).not.toContain(orphan);
+    expect((await readdir(versions)).length).toBe(2);
   });
-
-  it('falls back to bundled Full static files when ResourceStore has no activeVersion', async () => {
-    const webRoot = await mkdtemp(join(await realpath(tmpdir()), 'mizar-full-web-'));
-    roots.push(webRoot);
-    await writeFile(join(webRoot, 'index.html'), '<html></html>');
-    await mkdir(join(webRoot, 'fixtures/epl-inferno-video/replay'), { recursive: true });
-    await writeFile(
-      join(webRoot, 'fixtures/epl-inferno-video/replay/manifest.json'),
-      '{"bundled":true}',
-    );
-    const { store } = await setup();
-    expect(store.getStatus(PACK_ID).activeVersion).toBeNull();
-
-    const app = Fastify();
-    registerCompanionStaticWeb(app, webRoot, () => store);
-    const res = await app.inject({
-      method: 'GET',
-      url: '/fixtures/epl-inferno-video/replay/manifest.json',
+  it('keeps versions whose identity cannot be verified', async () => {
+    const { root, store, options } = await setup({
+      references: { run: (operation) => operation(), isReferenced: () => Promise.resolve(false) },
     });
-    expect(res.statusCode).toBe(200);
-    expect(res.body).toBe('{"bundled":true}');
-    await app.close();
+    const versions = join(root, hash(packId), 'versions');
+    const orphan = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    await mkdir(join(versions, orphan));
+    await store.close();
+    const restored = await ResourceStore.open(options);
+    stores.push(restored);
+    expect(await readdir(versions)).toContain(orphan);
   });
-
-  it('verifies real EPL ZIP structure and manifestDigest via verifyPackBytes', async () => {
-    const entries = new Map<string, Buffer>();
-    const add = (p: string, buf: Buffer) => entries.set(p, buf);
-    for (const id of ['epl-inferno-video', 'epl-inferno-opening', 'epl-inferno-final-round']) {
-      const frames = Buffer.from('{"f":1}\n');
-      const events = Buffer.from('{"e":1}\n');
-      const ctx = Buffer.from('{"c":1}');
-      const cap = Buffer.from('{"cap":1}');
-      const extra: Record<string, unknown> = {};
-      if (id === 'epl-inferno-video') {
-        const mp4 = Buffer.from('mp4-video-bytes');
-        add(`fixtures/${id}/replay/background.mp4`, mp4);
-        extra.video = { file: 'background.mp4', sha256: hash(mp4) };
-      }
-      add(`fixtures/${id}/replay/frames.jsonl`, frames);
-      add(`fixtures/${id}/replay/events.jsonl`, events);
-      add(`fixtures/${id}/replay/match-context.json`, ctx);
-      add(`fixtures/${id}/replay/capture-manifest.json`, cap);
-      add(
-        `fixtures/${id}/replay/manifest.json`,
-        jsonBytes({
-          schemaVersion: 1,
-          eventIndexSchemaVersion: 1,
-          harnessVersion: 1,
-          framesSha256: hash(frames),
-          eventIndexSha256: hash(events),
-          matchContextSha256: hash(ctx),
-          captureManifestSha256: hash(cap),
-          ...extra,
-        }),
-      );
-    }
-    const avatars: string[] = [];
-    for (let i = 0; i < 10; i++) {
-      const b = Buffer.from(`avatar-${i}`);
-      const name = `${hash(b)}.jpg`;
-      avatars.push(name);
-      add(`fixtures/epl-inferno-video/media/${name}`, b);
-    }
-    add('fixtures/epl-inferno-video/provenance.json', jsonBytes({ avatars }));
-    const mediaAssets: { path: string; sha256: string }[] = [];
-    for (let i = 0; i < 12; i++) {
-      const b = Buffer.from(`logo-${i}`);
-      const rel = `fixture-media/epl-s24/logo-${i}.png`;
-      add(rel, b);
-      mediaAssets.push({ path: `apps/web/public/${rel}`, sha256: hash(b) });
-    }
-    add('provenance/epl-media.json', jsonBytes({ assets: mediaAssets }));
-    add('provenance/third-party-notices.txt', Buffer.from('notices'));
-    const files = [...entries.entries()].map(([path, buf]) => ({
-      path,
-      bytes: buf.length,
-      sha256: hash(buf),
-    }));
-    const manifest = {
-      schemaVersion: 1,
-      packId: PACK_ID,
-      packVersion: '1.0.0',
-      compatibility: {
-        resourceSchemaVersion: 1,
-        minimumCoreVersion: '1.0.0',
-        maximumCoreVersionExclusive: '2.0.0',
+  it('checks references from the authenticated receipt even when cached content is damaged', async () => {
+    let referenced = true;
+    const { store } = await setup({
+      packs: [{ packId, optional: true }],
+      references: {
+        run: (operation) => operation(),
+        isReferenced: () => Promise.resolve(referenced),
       },
-      contentKind: 'recorded-replay',
-      source: { repository: 'Starfie1d1272/Mizar', gitSha: 'a'.repeat(40) },
-      totalBytes: files.reduce((s, f) => s + f.bytes, 0),
-      files,
-    };
-    add('pack-manifest.json', jsonBytes(manifest));
-    const zip = encodeArchive(entries);
-    const verified = verifyPackBytes(zip);
-    expect(verified.manifest.packVersion).toBe('1.0.0');
-    expect(verified.entries.has('fixtures/epl-inferno-video/replay/background.mp4')).toBe(true);
-  });
-
-  it('streams 0-byte empty files cleanly and closes handle on abort', async () => {
-    const { store } = await setup();
-    const manifestDigest = hash('manifest-empty');
-    await store.repair(PACK_ID, async ({ directory }) => {
-      await mkdir(join(directory, 'replay'), { recursive: true });
-      await writeFile(join(directory, 'replay/empty.txt'), Buffer.alloc(0));
-      await writeFile(join(directory, 'replay/data.txt'), Buffer.from('0123456789'));
-      return { version: '1.0.0', sha256: hash('zip-empty'), manifestDigest };
     });
-
-    const emptyRes = await store.read(PACK_ID, 'replay/empty.txt');
-    expect(emptyRes.totalBytes).toBe(0);
-    expect(emptyRes.contentLength).toBe(0);
-    const chunks: Buffer[] = [];
-    for await (const chunk of emptyRes.stream) chunks.push(chunk as Buffer);
-    expect(Buffer.concat(chunks).length).toBe(0);
-
-    await expect(store.read(PACK_ID, 'replay/empty.txt', 'bytes=0-0')).rejects.toThrow(
-      'resource_range_invalid',
-    );
-
-    const ac = new AbortController();
-    const ranged = await store.read(PACK_ID, 'replay/data.txt', undefined, ac.signal);
-    const closed = new Promise<void>((resolve) => ranged.stream.once('close', resolve));
-    ac.abort(new Error('client_disconnected'));
-    await closed;
-    expect(ranged.stream.destroyed).toBe(true);
+    await store.installVerified(packId, prepare());
+    const file = await store.resolveReadOnlyPath(packId, 'replay/video.mp4');
+    await rm(file);
+    await expect(store.removeOptional(packId)).rejects.toThrow('resource_in_use');
+    referenced = false;
+    await expect(store.removeOptional(packId)).resolves.toMatchObject({ phase: 'missing' });
   });
-
-  it('requires ref.digest in verifyExact matching only activeManifestDigest and checks files without streams', async () => {
-    const { store } = await setup();
-    const zipSha = hash('zip-sha-only');
-    const manifestDigest = hash('manifest-digest-only');
-    await store.repair(PACK_ID, async ({ directory }) => {
-      await mkdir(join(directory, 'replay'), { recursive: true });
-      await writeFile(join(directory, 'replay/data.json'), '{"ok":true}');
-      return { version: '1.0.0', sha256: zipSha, manifestDigest };
+  it('serializes a new reference before the final optional removal check', async () => {
+    const queue = new BroadcastReferenceQueue();
+    let referenced = false;
+    const { store } = await setup({
+      packs: [{ packId, optional: true }],
+      references: {
+        run: (operation) => queue.run(operation),
+        isReferenced: () => Promise.resolve(referenced),
+      },
     });
-
-    await expect(store.verifyExact({ id: PACK_ID, version: '1.0.0' })).rejects.toThrow(
+    await store.installVerified(packId, prepare());
+    let release!: () => void;
+    let entered!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const commit = queue.run(async () => {
+      entered();
+      await wait;
+      referenced = true;
+    });
+    await started;
+    const removal = store.removeOptional(packId);
+    release();
+    await commit;
+    await expect(removal).rejects.toThrow('resource_in_use');
+    expect((await store.read(packId, 'replay/video.mp4')).bytes.toString()).toBe('0123456789');
+  });
+  it('keeps interrupted deletion marked across restart until cleanup finishes', async () => {
+    let interrupt = true;
+    const { store, options } = await setup({
+      packs: [{ packId, optional: true }],
+      activateWhenSafe: async (commit) => {
+        await commit();
+        if (interrupt) throw new Error('interrupted');
+        return true;
+      },
+      references: { run: (operation) => operation(), isReferenced: () => Promise.resolve(false) },
+    });
+    await store.installVerified(packId, prepare(), { activation: 'prepare-only' });
+    await expect(store.removeOptional(packId)).rejects.toThrow('interrupted');
+    await store.close();
+    const restored = await ResourceStore.open(options);
+    stores.push(restored);
+    const ref = { id: packId, version: '1', digest: hash('manifest-1') };
+    expect(await restored.isDeleting(ref)).toBe(true);
+    await expect(restored.verifyExact(ref)).rejects.toThrow('resource_deleting');
+    await expect(restored.installVerified(packId, prepare())).rejects.toThrow('resource_deleting');
+    interrupt = false;
+    await restored.removeOptional(packId);
+    expect(await restored.isDeleting(ref)).toBe(false);
+  });
+  it('reads exact authenticated versions without following the active pointer', async () => {
+    const { store } = await setup();
+    await store.installVerified(packId, prepare());
+    await store.installVerified(packId, prepare('v2', 'abcdefghij'), { packVersion: '2' });
+    const ref = { id: packId, version: '1', digest: hash('manifest-1') };
+    await store.verifyExact(ref);
+    expect((await store.readExact(ref, 'replay/video.mp4')).bytes.toString()).toBe('0123456789');
+    await expect(store.verifyExact({ ...ref, digest: hash('wrong') })).rejects.toThrow(
       'resource_not_ready',
     );
-    await expect(
-      store.verifyExact({ id: PACK_ID, version: '1.0.0', digest: zipSha }),
-    ).rejects.toThrow('resource_not_ready');
-    await expect(
-      store.verifyExact({ id: PACK_ID, version: '1.0.0', digest: manifestDigest }),
-    ).resolves.toBeUndefined();
-
-    await expect(store.assertFile(PACK_ID, 'replay/data.json')).resolves.toBeUndefined();
-    await expect(
-      store.assertExactFile(
-        { id: PACK_ID, version: '1.0.0', digest: manifestDigest },
-        'replay/data.json',
-      ),
-    ).resolves.toBeUndefined();
-    await expect(
-      store.assertExactFile({ id: PACK_ID, version: '1.0.0', digest: zipSha }, 'replay/data.json'),
-    ).rejects.toThrow('resource_not_ready');
-    await expect(store.assertFile(PACK_ID, 'replay/missing.json')).rejects.toThrow(
-      'resource_file_unknown',
-    );
+    expect((await store.read(packId, 'replay/video.mp4')).bytes.toString()).toBe('abcdefghij');
+  });
+  it('cancels and rejects concurrent operations/writers while preserving old ready bytes', async () => {
+    const { store, options } = await setup();
+    await store.installVerified(packId, prepare());
+    await expect(ResourceStore.open(options)).rejects.toThrow('resource_store_locked');
+    let started!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const pending = store.repair(packId, async ({ signal }) => {
+      started();
+      await new Promise<void>((_resolve, reject) =>
+        signal.addEventListener(
+          'abort',
+          () => reject(new DOMException('Cancelled', 'AbortError')),
+          { once: true },
+        ),
+      );
+      return 'v2';
+    });
+    await ready;
+    await expect(store.repair(packId, prepare())).rejects.toThrow('resource_operation_conflict');
+    store.cancel(packId);
+    await expect(pending).rejects.toThrow();
+    expect(store.getStatus(packId)).toMatchObject({
+      phase: 'failed',
+      failure: 'resource_cancelled',
+      activeVersion: '1',
+    });
+    expect((await store.read(packId, 'replay/video.mp4')).bytes.toString()).toBe('0123456789');
   });
 
-  it('closes FileHandle promptly when a real HTTP Range client disconnects mid-stream', async () => {
-    const webRoot = await mkdtemp(join(await realpath(tmpdir()), 'mizar-http-web-'));
-    roots.push(webRoot);
-    await writeFile(join(webRoot, 'index.html'), '<html></html>');
+  it('recovers the verified previous version when the activated version loses content after an interruption', async () => {
+    const { store, options } = await setup();
+    await store.installVerified(packId, prepare());
+    await store.installVerified(packId, prepare('v2', 'abcdefghij'), { packVersion: '2' });
+    const damaged = await store.resolveReadOnlyPath(packId, 'replay/video.mp4');
+    await rm(damaged);
+    await store.close();
+    const restored = await ResourceStore.open(options);
+    stores.push(restored);
+    expect(restored.getStatus(packId)).toMatchObject({ phase: 'failed', activeVersion: '1' });
+    expect((await restored.read(packId, 'replay/video.mp4')).bytes.toString()).toBe('0123456789');
+  });
 
-    const { root, store } = await setup();
-    const payload = Buffer.alloc(2 * 1024 * 1024, 0x61);
-    await store.repair(PACK_ID, async ({ directory }) => {
-      await mkdir(join(directory, 'fixtures/epl-inferno-video/replay'), { recursive: true });
-      await writeFile(join(directory, 'fixtures/epl-inferno-video/replay/background.mp4'), payload);
-      return {
-        version: '1.0.0',
-        sha256: hash(payload),
-        manifestDigest: hash('manifest-http-disconnect'),
-      };
-    });
-
-    const app = Fastify();
-    registerCompanionStaticWeb(app, webRoot, () => store);
-    const address = await app.listen({ port: 0, host: '127.0.0.1' });
-
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const req = http.get(
-          `${address}/fixtures/epl-inferno-video/replay/background.mp4`,
-          { headers: { Range: `bytes=0-${payload.length - 1}` } },
-          (res) => {
-            try {
-              expect(res.statusCode).toBe(206);
-            } catch (err) {
-              req.destroy();
-              reject(err);
-              return;
-            }
-            res.once('data', () => {
-              req.destroy();
-              resolve();
-            });
-            res.once('error', () => resolve());
-          },
-        );
-        req.once('error', (err) => {
-          if ((err as NodeJS.ErrnoException).code !== 'ECONNRESET') reject(err);
-          else resolve();
-        });
-      });
-
-      // Allow close events to propagate, then verify directory pruning & re-read succeed cleanly.
-      await new Promise((r) => setTimeout(r, 50));
-      await store.repair(PACK_ID, prepare('1.1.0', 'next-payload'));
-      expect(await readdir(join(root, 'epl-default'))).not.toContain('1.0.0');
-      const next = await store.read(PACK_ID, 'replay/video.mp4');
-      expect((await readStream(next.stream)).toString('utf8')).toBe('next-payload');
-    } finally {
-      await app.close();
+  it('enforces paths, types, sizes and link rejection at the store boundary', async () => {
+    for (const path of [
+      '../secret.json',
+      '/secret.json',
+      'C:/secret.json',
+      'replay\\video.mp4',
+      'a/../secret.json',
+      'CON.json',
+      'secret.json ',
+      'payload.js',
+    ]) {
+      expect(() =>
+        checkDescriptor(
+          { ...fixture('1'), files: [{ path, bytes: 10, sha256: hash('0123456789') }] },
+          packId,
+        ),
+      ).toThrow();
     }
+    expect(() =>
+      checkDescriptor(
+        {
+          ...fixture('1'),
+          files: [fixture('1').files[0]!, { ...fixture('1').files[0]!, path: 'REPLAY/VIDEO.mp4' }],
+        },
+        packId,
+      ),
+    ).toThrow();
+    expect(() =>
+      checkDescriptor(
+        { ...fixture('1'), files: [{ ...fixture('1').files[0]!, bytes: 1024 ** 3 }] },
+        packId,
+      ),
+    ).toThrow();
+    const { root, store } = await setup();
+    const outside = join(root, 'outside');
+    await mkdir(outside);
+    await writeFile(join(outside, 'video.mp4'), '0123456789');
+    await expect(
+      store.installVerified(packId, async ({ directory }) => {
+        await symlink(
+          outside,
+          join(directory, 'replay'),
+          process.platform === 'win32' ? 'junction' : 'dir',
+        );
+        return 'v1';
+      }),
+    ).rejects.toThrow('resource_path_unsafe');
+    expect(store.getStatus(packId).activeVersion).toBeNull();
+  });
+
+  it('rejects modified installed content when checking its SHA256', async () => {
+    const root = await mkdtemp(join(await realpath(tmpdir()), 'mizar-install-integrity-'));
+    roots.push(root);
+    const data = Buffer.alloc(128 * 1024, 42);
+    const file = { path: 'video.mp4', bytes: data.length, sha256: hash(data) };
+    await writeFile(join(root, file.path), data);
+    await verifyInstalledFile(root, file, new AbortController().signal);
+    await writeFile(join(root, file.path), Buffer.alloc(data.length, 43));
+    await expect(verifyInstalledFile(root, file, new AbortController().signal)).rejects.toThrow(
+      'resource_integrity_failed',
+    );
   });
 });

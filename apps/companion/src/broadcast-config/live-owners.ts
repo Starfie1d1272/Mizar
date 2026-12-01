@@ -1,3 +1,4 @@
+import type { registerResourceRuntime } from '../resource-store/runtime.js';
 import { lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -12,7 +13,7 @@ import type { ProgramSceneController } from '../program-scenes/controller.js';
 import type { ProgramPresentationStore } from '../program-scenes/presentation.js';
 import type { createProduction } from '../program-scenes/production.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
-import { PACK_ID } from '@mizar/resource-pack-contract';
+import { PACK_ID } from '../resource-store/runtime-adapter.js';
 import type { ResourceStore } from '../resource-store/store.js';
 import type { UpdateManager } from '../updates/manager.js';
 import { CameraConfigResolver } from './camera.js';
@@ -123,7 +124,7 @@ export function registerBroadcastOwners(
       async (ref) => {
         const resources = options.readResources();
         if (ref.resource.id !== PACK_ID || !resources) throw new Error('dependency_missing');
-        await resources.assertExactFile(ref.resource, ref.fileId);
+        await resources.readExact(ref.resource, ref.fileId);
       },
       musicPacks,
       cameraResolver,
@@ -264,6 +265,28 @@ export function registerBroadcastOwners(
         clockState = state;
         options.record('program_clock', { state });
       }
+    },
+  };
+}
+
+export function broadcastResourceReferences(
+  readMedia: () =>
+    Pick<ReturnType<typeof registerBroadcastOwners>, 'config' | 'broadcast'> | undefined,
+  fallbackConfig: Parameters<typeof registerBroadcastOwners>[1]['broadcastConfig'],
+): NonNullable<Parameters<typeof registerResourceRuntime>[1]['references']> {
+  return {
+    run: (operation) => (readMedia()?.config ?? fallbackConfig)!.references.run(operation),
+    isReferenced: (ref) => {
+      const media = readMedia();
+      if (!media) throw new Error('broadcast_config_unavailable');
+      return Promise.resolve(
+        media.broadcast
+          .referencedResources()
+          .some(
+            (used) =>
+              used.id === ref.id && used.version === ref.version && used.digest === ref.digest,
+          ),
+      );
     },
   };
 }

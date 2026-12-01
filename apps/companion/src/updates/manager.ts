@@ -1,4 +1,4 @@
-import { UPDATE_METADATA_CACHE_NAME } from './contract.js';
+import { MACHINE_METADATA_NAME } from '@mizar/resource-pack-contract/transport';
 import { diagnosticValue } from '../support/session-journal.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -8,7 +8,6 @@ import { z } from 'zod';
 import {
   compareVersions,
   isCompatible,
-  preferredInstaller,
   RELEASES_URL,
   updateManifestSchema,
   type UpdateManifest,
@@ -245,7 +244,7 @@ export class UpdateManager {
         this.ready = null;
         this.completedReadyCleanup = true;
       } else {
-        const metaPath = join(this.root, this.ready.directory, UPDATE_METADATA_CACHE_NAME);
+        const metaPath = join(this.root, this.ready.directory, MACHINE_METADATA_NAME);
         const metaInfo = await lstat(metaPath).catch(() => null);
         if (!metaInfo || !metaInfo.isFile() || metaInfo.isSymbolicLink()) {
           this.ready = null;
@@ -526,21 +525,22 @@ export class UpdateManager {
     manifest: UpdateManifest,
     signal?: AbortSignal,
   ) {
-    const target = preferredInstaller(manifest);
     const directory = join(this.root, ready.directory);
-    const path = join(directory, target.name);
+    const path = join(directory, manifest.installer.name);
     for (const entry of [directory, path]) {
       const info = await lstat(entry);
       if (info.isSymbolicLink()) throw new Error('update_directory_invalid');
     }
     const stat = await lstat(path);
-    if (!stat.isFile() || stat.size !== target.bytes) throw new Error('update_download_corrupt');
+    if (!stat.isFile() || stat.size !== manifest.installer.bytes)
+      throw new Error('update_download_corrupt');
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(path) as AsyncIterable<Buffer>) {
       signal?.throwIfAborted();
       hash.update(chunk);
     }
-    if (hash.digest('hex') !== target.sha256) throw new Error('update_download_corrupt');
+    if (hash.digest('hex') !== manifest.installer.sha256)
+      throw new Error('update_download_corrupt');
     return path;
   }
   private canStartDownloadFor(manifest: UpdateManifest): boolean {
@@ -635,15 +635,14 @@ export class UpdateManager {
     try {
       await this.cleanupDownloads();
       directory = await mkdtemp(join(this.root, 'download-'));
-      const target = preferredInstaller(manifest);
-      const path = join(directory, target.name);
+      const path = join(directory, manifest.installer.name);
       const origin = installerUrl(manifest);
       this.sourceMessage = '正在测试下载来源…';
       await downloadVerifiedAsset({
         origin,
         target: path,
-        bytes: target.bytes,
-        sha256: target.sha256,
+        bytes: manifest.installer.bytes,
+        sha256: manifest.installer.sha256,
         integrityError: 'update_download_corrupt',
         fetcher: this.options.fetcher,
         signal,
@@ -674,7 +673,7 @@ export class UpdateManager {
         source: this.downloadSource,
       });
       signal.throwIfAborted();
-      await writeFile(join(directory, UPDATE_METADATA_CACHE_NAME), metadataBytes, { mode: 0o600 });
+      await writeFile(join(directory, MACHINE_METADATA_NAME), metadataBytes, { mode: 0o600 });
       signal.throwIfAborted();
       if (this.planning || this.prepared || this.closed) {
         throw new Error('update_cancelled');
@@ -763,7 +762,7 @@ export class UpdateManager {
         await this.discard();
         throw new Error('update_directory_invalid');
       }
-      const metadataPath = join(directory, UPDATE_METADATA_CACHE_NAME);
+      const metadataPath = join(directory, MACHINE_METADATA_NAME);
       const metaInfo = await lstat(metadataPath).catch(() => null);
       if (!metaInfo || !metaInfo.isFile() || metaInfo.isSymbolicLink()) {
         await this.discard();
@@ -813,13 +812,13 @@ export class UpdateManager {
       return {
         schemaVersion: 1,
         installer,
-        installerSha256: preferredInstaller(verifiedManifest).sha256,
-        installerBytes: preferredInstaller(verifiedManifest).bytes,
+        installerSha256: verifiedManifest.installer.sha256,
+        installerBytes: verifiedManifest.installer.bytes,
         version: verifiedManifest.version,
         gitSha: verifiedManifest.gitSha,
-        contentDigest: preferredInstaller(verifiedManifest).contentDigest,
-        ...(verifiedManifest.coreInstaller
-          ? { coreArchiveSha256: verifiedManifest.coreInstaller.archiveSha256 }
+        contentDigest: verifiedManifest.installer.contentDigest,
+        ...(verifiedManifest.coreArchiveSha256
+          ? { coreArchiveSha256: verifiedManifest.coreArchiveSha256 }
           : {}),
         previousContentDigest: this.options.currentContentDigest,
         bundleRoot: this.options.bundleRoot,

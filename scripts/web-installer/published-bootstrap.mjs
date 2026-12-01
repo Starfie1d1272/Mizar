@@ -1,7 +1,13 @@
-import { parseOfficialResourceManifest } from '@mizar/resource-pack-contract';
 import { StableSource } from '../updates/source.js';
+import { authenticatePublishedResource } from '../distribution/resources.js';
+import { createActivePolicyVerifier } from '../resource-store/runtime-adapter.js';
+import { PACK_ID } from '@mizar/resource-pack-contract';
+import {
+  getResourceAuthorization,
+  verifyResourceCatalogReceipt,
+} from '@mizar/resource-pack-contract/runtime';
 
-/** Authenticate the single-layer signed update-envelope.json and return its officialResource manifest. */
+/** Authenticate the existing Core update chain, then both original resource directory proofs. */
 export async function authenticatePublishedBootstrap({
   version,
   expectedCore,
@@ -9,21 +15,46 @@ export async function authenticatePublishedBootstrap({
   signal,
 }) {
   const manifest = await new StableSource(tufCachePath).authenticateVersion(version, signal);
-  const core = manifest.coreInstaller;
   if (
-    !core ||
     manifest.version !== expectedCore.version ||
     manifest.gitSha !== expectedCore.gitSha ||
-    core.contentDigest !== expectedCore.contentDigest ||
-    core.sha256 !== expectedCore.sha256 ||
-    core.bytes !== expectedCore.bytes ||
-    core.archiveSha256 !== expectedCore.coreSha256
+    manifest.installer.contentDigest !== expectedCore.contentDigest ||
+    manifest.installer.sha256 !== expectedCore.sha256 ||
+    manifest.installer.bytes !== expectedCore.bytes
   )
-    throw new Error('Published Core NSIS differs from the fixed native release identity');
-  if (!manifest.officialResource)
-    throw new Error('Published update manifest is missing officialResource metadata');
-  return {
-    updateManifest: manifest,
-    resourceManifest: parseOfficialResourceManifest(manifest.officialResource),
-  };
+    throw new Error('Published NSIS differs from the fixed native qualification identity');
+  const result = await authenticatePublishedResource({
+    core: { appVersion: manifest.version, gitSha: manifest.gitSha },
+    tufCachePath,
+    signal,
+  });
+  if (getResourceAuthorization(result.authorization).core.archiveSha256 !== expectedCore.coreSha256)
+    throw new Error('Published Core archive differs from the fixed native qualification identity');
+  return result;
+}
+
+/** Read dual-proof policy from the unique Store's receipt without any network or extra cache. */
+export async function restoreResourceAuthorization({ store, expectedCore, signal }) {
+  let authorization;
+  const active = await store.reuseActive(
+    PACK_ID,
+    async ({ receipt, signal: storeSignal }) => {
+      authorization = await verifyResourceCatalogReceipt({
+        receipt: receipt.catalog,
+        expectedCore,
+        purpose: 'cache',
+        signal: storeSignal,
+      });
+      return createActivePolicyVerifier(
+        getResourceAuthorization(authorization).policy,
+        authorization,
+      )({
+        receipt,
+        signal: storeSignal,
+      });
+    },
+    { signal },
+  );
+  if (!active) throw new Error('Authenticated official resource cache is unavailable');
+  return authorization;
 }

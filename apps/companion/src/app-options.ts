@@ -1,6 +1,6 @@
 import type { UpdateManager } from './updates/manager.js';
 import type { SeriesProgressCheckpointStore } from '@mizar/core/series-progress';
-import type { OfficialResourceManifest } from '@mizar/resource-pack-contract';
+import type { ResourceTrustPolicy } from '@mizar/resource-pack-contract/runtime';
 import type { BroadcastRuntimeDependencies } from './broadcast-config/runtime.js';
 import type { HudConfigStore } from './hud-config/store.js';
 import type { OnlineManifestConfig } from './match-context/http-source.js';
@@ -30,7 +30,8 @@ export interface CompanionAppOptions {
   readonly resources?: {
     readonly root: string;
     readonly required?: boolean;
-    readonly manifest?: OfficialResourceManifest;
+    readonly policy?: ResourceTrustPolicy;
+    readonly cacheHistory?: readonly ResourceTrustPolicy[];
   };
   readonly updates?: UpdateManager;
   readonly steamAvatars?: SteamAvatars;
