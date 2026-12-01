@@ -134,6 +134,9 @@ jobs:
           $fullDir = Join-Path $env:RELEASE_BUILD_ROOT ([IO.Path]::GetFileNameWithoutExtension($releaseManifest.archive))
           $coreDir = Join-Path $env:RELEASE_BUILD_ROOT ([IO.Path]::GetFileNameWithoutExtension($coreManifest.archive))
 
+          choco install nsis --version=3.11 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned NSIS installation failed' }
+
           pwsh -File scripts/qualification/create-windows-setup.ps1 `
             -BundleRoot $fullDir `
             -OutputRoot $env:RELEASE_BUILD_ROOT `
