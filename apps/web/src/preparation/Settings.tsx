@@ -178,10 +178,14 @@ export function Settings({
         <div className="settings-tab-stack">
           <section className="settings-section" aria-labelledby="settings-section-platform">
             <h2 id="settings-section-platform" className="settings-section__title">
-              赛事平台与提前提示
+              常规高级配置
             </h2>
-            <div className="settings-grid">
-              <RivalHubPreparationPanel mode="settings" />
+            <div className="settings-grid advanced-top-grid">
+              <div className="advanced-settings-column">
+                <RivalHubPreparationPanel mode="settings" />
+                <UpdateSettings />
+                <ResourceSettings />
+              </div>
               <ObserverSettingsPanel section="early-hint" />
             </div>
           </section>
@@ -225,18 +229,10 @@ export function Settings({
               </details>
             </Panel>
           </section>
-          <section className="settings-section" aria-labelledby="settings-section-maintenance">
-            <h2 id="settings-section-maintenance" className="settings-section__title">
-              更新与诊断支持
-            </h2>
-            <div className="settings-grid advanced-settings-layout">
-              <div className="advanced-settings-column">
-                <UpdateSettings />
-                <ResourceSettings />
-              </div>
-              <SupportExport />
-            </div>
-          </section>
+        </div>
+      ) : tab === 'support' ? (
+        <div className="settings-tab-stack">
+          <SupportExport />
         </div>
       ) : (
         <div className="settings-tab-stack">

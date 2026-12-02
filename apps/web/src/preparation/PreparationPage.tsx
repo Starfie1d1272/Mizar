@@ -53,6 +53,7 @@ const tabs = {
     ['general', '常规与声音'],
     ['environment', 'OBS 与游戏环境'],
     ['advanced', '高级与实验功能'],
+    ['support', '诊断与反馈'],
   ],
 } as const;
 
@@ -93,6 +94,7 @@ export function PreparationPage() {
     observer: 'advanced',
     camera: 'advanced',
     rivalhub: 'advanced',
+    support: 'support',
   };
   const requestedTab =
     path === '/settings'
@@ -217,6 +219,7 @@ export function PreparationPage() {
     general: '常规与声音',
     environment: 'OBS 与游戏环境',
     advanced: '高级与实验功能',
+    support: '诊断与反馈',
   };
 
   return (

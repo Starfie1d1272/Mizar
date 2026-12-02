@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DesktopResult } from '@mizar/protocol/desktop-ipc';
+import { RivalHubAuthCard } from '../operator/RivalHubAuthCard';
 import { Button, Dialog, Panel, StatusBanner, StatusPill } from '../ui';
 import { desktopInvoke } from '../workspace/client';
 import { isDesktopHost } from '../workspace/desktop-transport';
@@ -421,6 +422,15 @@ export function FirstRunWizard({ desktopHost, onDismiss }: FirstRunWizardProps) 
           </div>
         </Panel>
       )}
+
+      <section
+        className="first-run-optional-platform"
+        aria-labelledby="first-run-optional-platform-heading"
+      >
+        <h4 id="first-run-optional-platform-heading">可选 · 在线赛事平台</h4>
+        <p>如使用 RivalHub 线上赛事，可在此直接完成授权，也可稍后在首页连接。</p>
+        <RivalHubAuthCard variant="compact" />
+      </section>
     </Dialog>
   );
 }

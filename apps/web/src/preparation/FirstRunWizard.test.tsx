@@ -30,6 +30,12 @@ vi.mock('../workspace/obs-preparation', () => ({
   prepareObs: vi.fn().mockResolvedValue({ ok: true }),
 }));
 
+let mockRivalHubAuth: Record<string, unknown> = {};
+
+vi.mock('../operator/useRivalHubAuth', () => ({
+  useRivalHubAuth: () => mockRivalHubAuth,
+}));
+
 import { desktopInvoke } from '../workspace/client';
 import { obsCommand, refreshObsStatus } from '../workspace/obs-client';
 import { prepareObs } from '../workspace/obs-preparation';
@@ -79,6 +85,32 @@ describe('FirstRunWizard', () => {
     vi.clearAllMocks();
     mockObsStatus = makeObsStatus({ connection: 'unavailable' });
     mockPreparationState = { phase: 'idle', message: '' };
+    mockRivalHubAuth = {
+      connection: {
+        paired: false,
+        displayName: null,
+        activeMatchId: null,
+        activeSourceMatchId: null,
+        activeDeviceName: null,
+      },
+      loading: false,
+      pairing: false,
+      pairingStarting: false,
+      rePairing: false,
+      disconnecting: false,
+      authorizeUrl: null,
+      loadError: null,
+      error: null,
+      message: null,
+      statusText: '未连接',
+      refreshConnection: vi.fn().mockResolvedValue(null),
+      startPairing: vi.fn().mockResolvedValue(undefined),
+      openAuthorizePage: vi.fn().mockResolvedValue(undefined),
+      startRePairing: vi.fn(),
+      cancelRePairing: vi.fn(),
+      disconnect: vi.fn().mockResolvedValue(undefined),
+      clearFeedback: vi.fn(),
+    };
 
     if (!HTMLDialogElement.prototype.showModal) {
       HTMLDialogElement.prototype.showModal = function showModal() {
@@ -235,6 +267,31 @@ describe('FirstRunWizard', () => {
 
     expect(window.localStorage.getItem(ONBOARDING_DISMISSED_KEY)).toBe('1');
     expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(container?.querySelector('dialog')).toBeNull();
+  });
+
+  it('renders optional RivalHub connection section without blocking wizard completion', async () => {
+    vi.mocked(desktopInvoke).mockResolvedValue(makeGsiStatus({ installed: true }) as never);
+    mockObsStatus = makeObsStatus({ connection: 'unavailable' });
+
+    await renderWizard({ desktopHost: true });
+
+    expect(container?.textContent).toContain('可选 · 在线赛事平台');
+    expect(container?.textContent).toContain('如使用 RivalHub 线上赛事，可在此直接完成授权');
+    const connectBtn = findButton('连接 RivalHub');
+    expect(connectBtn).toBeDefined();
+    await act(async () => {
+      connectBtn?.click();
+    });
+    expect(mockRivalHubAuth.startPairing).toHaveBeenCalledTimes(1);
+
+    const finishBtn = findButton('开始使用');
+    expect(finishBtn).toBeDefined();
+    expect(finishBtn?.disabled).toBe(false);
+    await act(async () => {
+      finishBtn?.click();
+    });
+    expect(window.localStorage.getItem(ONBOARDING_DISMISSED_KEY)).toBe('1');
     expect(container?.querySelector('dialog')).toBeNull();
   });
 });
