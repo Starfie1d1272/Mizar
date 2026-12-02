@@ -1,7 +1,6 @@
 import type { ProgramRuntime } from '../runtime/program-runtime.js';
 import type { RivalHubConnection } from './rivalhub-connection.js';
 import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import {
   toMatchContext,
@@ -56,12 +55,10 @@ export class RivalsRehearsal {
     manifests: Map<string, BroadcastManifest>;
     provenance: RehearsalFile['provenance'];
     stageIndices: number[];
-    observations: RehearsalFile['observations'] | null;
+    observations: NonNullable<RehearsalFile['observations']>;
   } | null = null;
   private selectedMatchId: string | null = null;
   private stageIndex = 0;
-  private cachedGameplayPayload: Record<string, unknown> | null = null;
-  private cachedHalftimePayload: Record<string, unknown> | null = null;
   private streamSequence = 1;
 
   constructor(
@@ -74,16 +71,14 @@ export class RivalsRehearsal {
     ) => void,
     private readonly fixtureSeriesDriver?: {
       readonly activateFixtureSeriesProgress: (context: MatchContext) => void;
-      readonly clearFixtureSeriesProgress: () => void;
+      readonly clearFixtureRuntime: () => void;
     },
   ) {}
 
   private async readFixture() {
     if (this.fixture) return this.fixture;
     const input = JSON.parse(await readFile(this.path, 'utf8')) as RehearsalFile;
-    const recorded = input.schemaVersion === 'mizar.rehearsal.v2';
-    if (!recorded && input.schemaVersion !== 'mizar.rivals-rehearsal.v1')
-      throw new Error('示例版本不兼容。');
+    if (input.schemaVersion !== 'mizar.rehearsal.v2') throw new Error('示例版本不兼容。');
     const schedule = validateBroadcastScheduleWindow(input.schedule);
     if (!schedule.ok) throw new Error('示例赛程无效。');
     const manifests = new Map<string, BroadcastManifest>();
@@ -94,7 +89,7 @@ export class RivalsRehearsal {
       manifests.set(match.matchId, checked.value);
     }
     if (!manifests.has(input.focusMatchId)) throw new Error('示例焦点比赛缺失。');
-    const stageIndices = recorded ? input.stageIndices : STAGES.map((_, index) => index);
+    const stageIndices = input.stageIndices;
     if (
       !stageIndices?.length ||
       stageIndices.some(
@@ -107,26 +102,24 @@ export class RivalsRehearsal {
       stageIndices.at(-1) !== STAGES.length - 1
     )
       throw new Error('示例阶段无效。');
-    if (recorded) {
-      for (const index of stageIndices) {
-        const stage = STAGES[index]!;
-        if (stage.scene !== 'gameplay' && stage.scene !== 'halftime') continue;
-        const payload = input.observations?.[index];
-        const expectedMap = manifests
-          .get(input.focusMatchId)!
-          .maps.find((map) => map.mapOrder === stage.targetMapOrder)?.mapName;
-        const map = payload?.map as { name?: unknown } | undefined;
-        if (
-          !payload ||
-          map?.name !== expectedMap ||
-          !adaptGsiPayload(payload, {
-            receivedAt: new Date().toISOString(),
-            receivedMonotonicMs: performance.now(),
-            sequence: 1,
-          }).ok
-        )
-          throw new Error('示例遥测与地图不匹配。');
-      }
+    for (const index of stageIndices) {
+      const stage = STAGES[index]!;
+      if (stage.scene !== 'gameplay' && stage.scene !== 'halftime') continue;
+      const payload = input.observations?.[index];
+      const expectedMap = manifests
+        .get(input.focusMatchId)!
+        .maps.find((map) => map.mapOrder === stage.targetMapOrder)?.mapName;
+      const map = payload?.map as { name?: unknown } | undefined;
+      if (
+        !payload ||
+        map?.name !== expectedMap ||
+        !adaptGsiPayload(payload, {
+          receivedAt: new Date().toISOString(),
+          receivedMonotonicMs: performance.now(),
+          sequence: 1,
+        }).ok
+      )
+        throw new Error('示例遥测与地图不匹配。');
     }
     this.fixture = {
       focusMatchId: input.focusMatchId,
@@ -134,7 +127,7 @@ export class RivalsRehearsal {
       manifests,
       provenance: input.provenance,
       stageIndices,
-      observations: recorded ? (input.observations ?? {}) : null,
+      observations: input.observations ?? {},
     };
     return this.fixture;
   }
@@ -183,58 +176,6 @@ export class RivalsRehearsal {
     return this.view();
   }
 
-  private async getGameplayObservation(): Promise<TelemetryObservation | null> {
-    try {
-      if (!this.cachedGameplayPayload) {
-        const fixturesDir = dirname(dirname(this.path));
-        const file = join(fixturesDir, 'gsi/acceptance/ancient-round-03/frames.jsonl');
-        const text = await readFile(file, 'utf8');
-        const lines = text.trim().split('\n');
-        const raw = lines[200] ?? lines[0];
-        if (!raw) return null;
-        const frame = JSON.parse(raw) as { sequence: number; payload: Record<string, unknown> };
-        this.cachedGameplayPayload = frame.payload;
-      }
-      const adapted = adaptGsiPayload(this.cachedGameplayPayload, {
-        receivedAt: new Date().toISOString(),
-        receivedMonotonicMs: performance.now(),
-        sequence: this.streamSequence++,
-      });
-      if (adapted.ok) {
-        return adapted.observation;
-      }
-    } catch {
-      // Fallback quiet
-    }
-    return null;
-  }
-
-  private async getHalftimeObservation(): Promise<TelemetryObservation | null> {
-    try {
-      if (!this.cachedHalftimePayload) {
-        const fixturesDir = dirname(dirname(this.path));
-        const file = join(fixturesDir, 'gsi/semantic/match/regulation-to-overtime/frames.jsonl');
-        const text = await readFile(file, 'utf8');
-        const lines = text.trim().split('\n');
-        const raw = lines[29] ?? lines[0];
-        if (!raw) return null;
-        const frame = JSON.parse(raw) as { sequence: number; payload: Record<string, unknown> };
-        this.cachedHalftimePayload = frame.payload;
-      }
-      const adapted = adaptGsiPayload(this.cachedHalftimePayload, {
-        receivedAt: new Date().toISOString(),
-        receivedMonotonicMs: performance.now(),
-        sequence: this.streamSequence++,
-      });
-      if (adapted.ok) {
-        return adapted.observation;
-      }
-    } catch {
-      // Fallback quiet
-    }
-    return null;
-  }
-
   async stage(index: number) {
     const fixture = await this.readFixture();
     if (
@@ -251,36 +192,18 @@ export class RivalsRehearsal {
     this.stageIndex = index;
     const stage = STAGES[fixture.stageIndices[index]!]!;
 
-    if (fixture.observations !== null) {
-      const payload = fixture.observations?.[fixture.stageIndices[index]!];
-      if (payload !== undefined) {
-        const adapted = adaptGsiPayload(payload, {
-          receivedAt: new Date().toISOString(),
-          receivedMonotonicMs: performance.now(),
-          sequence: this.streamSequence++,
-        });
-        if (!adapted.ok) throw new Error('示例遥测无效。');
-        this.onObservation?.(
-          adapted.observation,
-          stage.targetMapOrder === null ? undefined : { mapOrder: stage.targetMapOrder },
-        );
-      }
-    } else if (stage.scene === 'gameplay') {
-      const obs = await this.getGameplayObservation();
-      if (obs && this.onObservation) {
-        this.onObservation(
-          obs,
-          stage.targetMapOrder !== null ? { mapOrder: stage.targetMapOrder } : undefined,
-        );
-      }
-    } else if (stage.scene === 'halftime') {
-      const obs = await this.getHalftimeObservation();
-      if (obs && this.onObservation) {
-        this.onObservation(
-          obs,
-          stage.targetMapOrder !== null ? { mapOrder: stage.targetMapOrder } : undefined,
-        );
-      }
+    const payload = fixture.observations[fixture.stageIndices[index]!];
+    if (payload) {
+      const adapted = adaptGsiPayload(payload, {
+        receivedAt: new Date().toISOString(),
+        receivedMonotonicMs: performance.now(),
+        sequence: this.streamSequence++,
+      });
+      if (!adapted.ok) throw new Error('示例遥测无效。');
+      this.onObservation?.(
+        adapted.observation,
+        stage.targetMapOrder === null ? undefined : { mapOrder: stage.targetMapOrder },
+      );
     }
 
     this.sceneController?.forceScene(stage.scene);
@@ -288,17 +211,16 @@ export class RivalsRehearsal {
   }
 
   exitFixtureRuntimeState(): void {
-    this.fixtureSeriesDriver?.clearFixtureSeriesProgress?.();
+    if (this.selectedMatchId === null) return;
     this.selectedMatchId = null;
+    this.fixtureSeriesDriver?.clearFixtureRuntime();
     this.stageIndex = 0;
     this.sceneController?.forceScene('waiting');
   }
 
   stop() {
-    if (this.controller.getActiveBinding()?.origin === 'fixture') {
-      this.controller.clearActive();
-    }
     this.exitFixtureRuntimeState();
+    this.controller.stopFixture();
     return this.view();
   }
 
@@ -409,9 +331,7 @@ export function registerMatchRehearsal(
     dispatchObservation: ConstructorParameters<typeof RivalsRehearsal>[3];
     runtime: Pick<
       ProgramRuntime,
-      | 'activateFixtureSeriesProgress'
-      | 'clearFixtureSeriesProgress'
-      | 'flushSeriesProgressCheckpoint'
+      'activateFixtureSeriesProgress' | 'resetSession' | 'flushSeriesProgressCheckpoint'
     >;
     refresh: () => void;
     connection: Pick<RivalHubConnection, 'release'> | undefined;
@@ -437,8 +357,8 @@ export function registerMatchRehearsal(
               programRuntime.activateFixtureSeriesProgress(context);
               options.refresh();
             },
-            clearFixtureSeriesProgress: () => {
-              programRuntime.clearFixtureSeriesProgress();
+            clearFixtureRuntime: () => {
+              programRuntime.resetSession(false);
               options.refresh();
             },
           },

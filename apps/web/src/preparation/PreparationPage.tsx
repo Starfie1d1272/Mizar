@@ -129,7 +129,6 @@ export function PreparationPage() {
   const rivalhub = useLocalRead<{
     paired: boolean;
     displayName?: string | null;
-    sourceState?: 'ready' | 'unavailable';
   }>('/local/v1/rivalhub-connection');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -246,13 +245,6 @@ export function PreparationPage() {
         {obsRetryMessage && (!obsRetryMessage.ok || production?.obsExitState === 'confirmed') ? (
           <StatusBanner tone={obsRetryMessage.ok ? 'success' : 'danger'}>
             {obsRetryMessage.text}
-          </StatusBanner>
-        ) : null}
-        {production?.mode === 'preparation' &&
-        production.releaseHandoffState === 'unconfirmed' &&
-        rivalhub?.sourceState === 'unavailable' ? (
-          <StatusBanner tone="warning">
-            网站同步记录无法读取。请重启 Mizar 后再检查网站同步。
           </StatusBanner>
         ) : null}
         <header className="preparation-heading">

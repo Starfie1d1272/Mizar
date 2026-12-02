@@ -15,7 +15,6 @@ import { createHudConfigRuntime, registerHudRuntimeRoutes } from './hud-config/r
 import { createLocalHttpHost } from './local-web/http-host.js';
 import { registerLocalWebRuntime } from './local-web/runtime.js';
 import { defaultWebRoot } from './local-web/static-host.js';
-import { restoreMatchSelection } from './match-context/restore-selection.js';
 import { registerMatchRehearsal } from './match-context/rivals-rehearsal.js';
 import { subscribeRuntimeMatchBinding } from './match-context/runtime-binding.js';
 import {
@@ -443,16 +442,23 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     outputService,
     originPolicy,
   });
-  const restoreFormal = (trial = false) =>
-    restoreMatchSelection(
-      app.log,
-      {
-        matchContextController,
-        localTournamentStore,
-        requireHostConfirmation: () => localMatchExit?.requireHostConfirmation(),
-      },
-      trial,
-    );
+  const restoreFormal = async (trial = false) => {
+    try {
+      await localTournamentStore?.load();
+    } catch (error) {
+      app.log.warn({ err: error }, 'Local tournament library could not be loaded');
+    }
+    try {
+      const restored = trial
+        ? await matchContextController?.restoreTemporaryBinding()
+        : await matchContextController?.restoreLatest();
+      if (!trial && restored?.localAuthoringMode === 'standalone')
+        localMatchExit?.requireHostConfirmation();
+    } catch (error) {
+      app.log.warn({ err: error }, 'Match selection could not be restored');
+      if (trial) throw error;
+    }
+  };
   const demoTest = new DemoTestController({
     canBegin: demoMutationGuard.canBegin,
     dataReady: () =>

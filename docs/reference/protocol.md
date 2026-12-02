@@ -106,16 +106,9 @@ LAN 仅开放 `program/radar/program-cue`，协议发现也只列可访问通道
 
 可靠事件由转换发生时的上下文派生，带幂等键、时间、连续性游标、身份和有限结果。种类/字段见 [output.ts](../../packages/protocol/src/output.ts)，接收端必须去重，本地观测不自动等于官方赛果。
 
-- 高影响事实需要新鲜上下文、匹配身份和当前执行证明。单图结果同时携带参赛方与当时 CT/T 比分，接收端不重算换边。选手快照独立关联终图幂等键，未知统计为空，不补造 ADR。
-- 终图回执为 `needs_attention` 时，关联的选手统计快照标记为不可交付，保留终态证据供核对。
-- 已接受事件固定原平台、赛事、安装、比赛、生产实例、会话和 authority，不能借新选场或新认领代发。普通重试保持原事件与幂等键；同一会话进入后续来源代际时，已捕获的终图事件按原游标在后续边界之前重试。原授权不可用时保留待处理或终态证据。
-- 来源/执行边界及检查点在同一持久事务提交；后续事实不能越过未确认边界、失败检查点或捕获缺口。拒收/过期/撤权保留原范围阻断，不当作送达。
-- `map_started` 表示已观察到有效执行，不一定是首回合边沿。恢复或重新认领后必须取得新遥测并可靠入队，旧检查点不代替新证明。
-- 中途接入唯一匹配的后续计划图时，当前地图 ID 与序号继续用于 LIVE 和可靠事件；此前图结果保持未知，系列比分对外使用空值，不将仅观察到的胜场数当作完整系列比分。网站可确认仅展示的开图并返回 `needs_attention`，当前执行 ACK 后继续发送 LIVE，正式赛果是否可写仍由网站独立判定。
-- 重启不恢复旧遥测、时钟和统计。已固定来源的可靠事实可按原身份继续交付，不能用当前首发填旧事件；当前结果冲突仍须按原范围处理。
-- 队列、暂存和捕获证据有上限，容量不足明确拒绝/保留缺口，不静默淘汰未知责任或清库恢复。SQLite 落盘、封口、远端接受与来源释放分别证明。活动区间、未知来源和捕获回执各有上限；已经确认并归档的区间保留原证据。
-
-可靠队列初始化失败仅隔离网站同步，状态以 `available:false/records:null` 表示未知，本机有效投影继续。暂态写失败重试原请求和检查点，后续无关成功不能清除屏障；崩溃前未落盘正文无法重建。存储/来源职责与安全恢复见[架构](architecture.md#网站来源与可靠交付)，接口入口见[同步健康](#本机网站同步健康)。
+- 开局事件使用当前确认的 authority revision，开图事件的幂等键包含 map epoch。SQLite 确认入队后更新内存防重标记。名单不符的可展示状态与正式赛果资格分别判定。
+- 终图事件固定比赛、生产实例、会话、权威版本、观察时间、比分和当时名单。SQLite 保存原载荷及幂等键，断网恢复后按原样重投。接收方核对已有正式比分和人工接管。已捕获的终图可在租约关闭后七天内补投。
+- 队列记录待交付、已接受、拒收和过期。网站要求核对时保留回执与原事件。
 
 ### HTTP outbound reference
 
@@ -140,40 +133,30 @@ RivalHub 另有业务确认：
 
 ### 本机网站同步健康
 
-`rivalhub-connection` 的 `sourceReady/sourceBlockedCode/sourceBlockedAction/sourceBlockedReason` 派生自当前输出资格，`sourceCommandPending` 只表示在途命令。`sourceCleanup` 区分待释放、受阻、未决认领及 `coverageUnknown`；查询成功、空队列或来源消失不证明责任已结清。
-
-`matchSourceRecovery` 只描述当前绑定比赛、当前安装下的旧来源责任。它区分本机交接、后台核对、保留待核对及无待办。全局 `sourceCleanup` 供诊断使用。结束制作的本机结果依据制作生命周期和 OBS 的回执。
+`rivalhub-connection` 的 `sourceReady/sourceBlockedCode/sourceBlockedAction/sourceBlockedReason` 派生自当前输出资格。`sourceCommandPending` 表示有在途认领，`activeSourceMatchId` 表示当前可用于 LIVE 的来源。制作退场、OBS 恢复及 SQLite 投递各自返回对应证据。
 
 `syncHealth` 区分未启用、主动停用、他机归属、等待、正在接收和需处理。正式 live、地图与首发就绪后有宽限期；只有当前来源/执行的新 LIVE 接受回执确认恢复。认领、开局 ACK、旧执行回执和人工补分不能替代。
 
 | POST 入口                                 | 作用与限制                                                                 |
 | ----------------------------------------- | -------------------------------------------------------------------------- |
-| `/operator/rivalhub/source/claim`         | 认领本场，默认不接管其他设备                                               |
-| `/operator/rivalhub/source/resume`        | 明确恢复，先处理旧 scope，再合法复用或认领，等待新开局与 LIVE              |
-| `/operator/rivalhub/source/retry`         | 有开局确认则解除当前 LIVE 退避；否则重新核对认领并等新遥测，不重放历史赛果 |
-| `/operator/rivalhub/source/release`       | 主动停用并交接既有责任；释放失败仍保持本地禁发                             |
-| `/operator/rivalhub/source/retry-stop`    | 只重试同进程仍保留的原人工停止来源，不重认领                               |
-| `/operator/rivalhub/source/retry-handoff` | 重试已冻结待交接身份，持久交接不等于网站释放                               |
-| `/operator/rivalhub/output/retry`         | 只恢复原边界/待写事件的本机持久化，不认领、不恢复远端授权、不主动发送      |
+| `/operator/rivalhub/source/claim` | 认领本场，支持显式接管 |
+| `/operator/rivalhub/source/resume` | 明确恢复本场同步 |
+| `/operator/rivalhub/source/retry` | 重试当前实时同步 |
+| `/operator/rivalhub/source/release` | 停止本机同步并请求释放 |
+| `/operator/rivalhub/output/retry` | 核对本机可靠队列 |
 
-来源动作固定 `matchId/contextRevision`，执行及异步返回后复核目标；过期认领若已被网站接受，保留原精确身份清理责任，不启用或暂停后来来源。认领意图在请求前按网站、赛事、安装与比赛持久保存，未知结果阻止同场重复认领，不阻断其他合格场次。明确业务拒绝才清除，丢响应/未知查询不能当作未提交；有界轮转对账的迟到确认直接进入原场 `release_pending`，不退役后来来源。清理先核对原范围可靠交付再释放；关闭确认后只补本地归档，不重复释放。
+来源操作复核 `matchId/contextRevision`。认领丢失响应时，Companion 在同一进程使用原 UUID 和请求体重试，使用网站返回的 authority revision。选场或制作状态变化后收到旧认领响应时，Companion 只释放该精确身份。
 
-网站支持申请回执时，Companion 先保存认领意图和协议版本，再将其 UUID 作为 `claimRequestId` 发送。丢失回执通过原单号核对，网站返回原来源或原子作废未受理申请。该命令不取得发送资格。旧网站的能力入口返回 404 时使用原认领格式。
+Companion 认领时发送 `lease: true` 启用短租约，每 15 秒向 RivalHub 的 `POST /api/mizar/renew` 发送比赛、生产实例、会话与 `x-rivalhub-authority`。停止、切场或退出时向 `release` 发一次请求。连接中断时服务端在最后一次续租后 60 秒到期。可靠事件按原采集身份重投。
 
-对升级前留下的无单号意图，仅在网站声明 `legacyScope` 能力后按原安装、比赛、生产者和运行会话核对。网站在持有同一比赛锁时阻止该范围内迟到的无单号认领，并返回经核实的当前来源或确认该范围没有仍开放的旧认领。已有来源仍按原权威版本和本机证据处理，有歧义时保留记录。未声明该能力的网站继续走原 `source-status` 查询。
-
-首次自动认领与同步资格诊断由 Companion 后台维护，不依赖页面轮询；前置条件、阻断原因或接收健康变化时记录一次诊断，页面查询复用同一去重状态。本场已有来源、主动停止、同场他机或同场旧责任未决时不自动恢复。重复自动尝试有预算，条件变化重新核对；显式命令仍受完整资格约束。进入或返回工作台不等于 `resume`。
-
-来源状态版本 3 以有界列表保留各场意图；版本 1/2 先严格校验再原子迁移，保留原范围、授权水位、幂等授权证明和已有采集引用。迁移失败保留原件并隔离来源操作；旧版不能读取版本 3，不支持直接回退或空状态替换。已确认来源与未决意图共同预留容量，满额拒绝新认领而不驱逐证据。
-
-`output/retry` 要求可信本机来源和当前目标，不要求当前发布就绪。200 只确认本机记录；403/409/503 分别表达来源拒绝、目标/记录未确认或能力不可用。初始化失败不能靠此入口解除，修复存储后重启。撤权隔离、区间封口及回执结构由[来源状态](../../apps/companion/src/match-context/rivalhub-source-state.ts)和[队列仓库](../../apps/companion/src/output/outbox-repository.ts)维护，不支持删库、重编号或不同版本并行写入同一数据目录。
+首次自动认领和同步资格诊断由 Companion 后台维护。若本场已停用或由另一台设备占用，操作员可以明确恢复或接管。
 
 ## 制作控制与场景
 
 | 入口                                                                    | 语义                                                                                                                                                               |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `GET /local/v1/readiness`                                               | 当前数据、场景、OBS 就绪摘要                                                                                                                                       |
-| `GET /local/v1/production`、`POST /operator/production`                 | 制作状态及带修订的 `enter/hide/finish/shutdown/begin-exit/cancel-exit/retry-handoff`。同一次已提交的 `finish` 可用原请求修订重取当前回执，制作修订推进后须重新读取 |
+| `GET /local/v1/production`、`POST /operator/production`                 | 制作状态及带修订的 `enter/hide/finish/shutdown/begin-exit/cancel-exit`。同一次已提交的 `finish` 可用原请求修订重取当前回执，制作修订推进后须重新读取 |
 | `GET /local/v1/preparation-status`、`POST /operator/preparation-cancel` | 按准备任务身份查询/取消，不重发未知进入请求                                                                                                                        |
 | `GET /local/v1/program-scenes`                                          | 场景、修订、候选、阻断及编排状态                                                                                                                                   |
 | `POST /operator/program-scene`                                          | 带预期修订的人工切场                                                                                                                                               |
@@ -185,7 +168,7 @@ RivalHub 另有业务确认：
 | `GET /local/v1/series-binding`、`POST /operator/series/bind`            | 派生可绑定位置及复核令牌；只接受已核验同名未完成图，不直接改比分或新增图                                                                                           |
 | `GET/POST /local/v1/desktop-overlay` / `/operator/desktop-overlay`      | 本机覆盖显隐，不改 OBS                                                                                                                                             |
 
-`begin-exit` 冻结新进入并请求本地来源交接，OBS 与远端收尾分别报告；`cancel-exit` 解除本次退出意图，不清除未完成责任。`retry-handoff` 只在准备期重试原身份，不触碰后来来源或 OBS。生命周期精确响应由[合同](../../apps/companion/src/match-context/lifecycle-contract.json)维护。
+`begin-exit` 冻结新的制作进入并请求释放网站来源。`cancel-exit` 解除本次退出意图。OBS 恢复和本机可靠队列关闭仍由原生命周期处理。精确响应见[合同](../../apps/companion/src/match-context/lifecycle-contract.json)。
 
 导演 `next/nextStatus/nextReason` 只是预告；`readyToTake` 仍需手动保持、数据与 OBS 门槛，客户端不能自行切场。`preparing` 供渲染准备，OBS 确认后才提交 `active`。`introRevision` 标识实际开场 Take，恢复自动或场景重对齐不生成新开场；状态中断暂停展示，恢复同步服务端锚点，不建立浏览器游戏时钟。
 

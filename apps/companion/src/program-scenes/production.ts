@@ -43,8 +43,7 @@ export type ProductionDependencies = {
   demo: () => Pick<DemoTestController, 'openFormalBoundary' | 'finish'> | undefined;
   observer: Pick<ObserverSettingsStore, 'endProduction'>;
   source?:
-    | (Pick<RivalHubConnection, 'handoffForExit' | 'release' | 'clearStats'> & {
-        retryExitHandoffs?: () => Promise<void>;
+    | (Pick<RivalHubConnection, 'release' | 'clearStats'> & {
         stats: (
           target: Parameters<RivalHubConnection['stats']>[0],
         ) => ReturnType<RivalHubConnection['stats']> | undefined;
@@ -65,19 +64,8 @@ export type ProductionDependencies = {
   error: (details: object, message: string) => void;
 };
 
-function sourceStateUnavailable(error: unknown): boolean {
-  return error instanceof Error && error.message === 'rivalhub_source_state_unavailable';
-}
-
 type ProductionAction =
-  | 'enter'
-  | 'hide'
-  | 'finish'
-  | 'shutdown'
-  | 'begin-exit'
-  | 'cancel-exit'
-  | 'retry-handoff'
-  | 'invalid';
+  'enter' | 'hide' | 'finish' | 'shutdown' | 'begin-exit' | 'cancel-exit' | 'invalid';
 type ProductionCommand = {
   action: ProductionAction;
   expectedRevision: string | null;
@@ -100,12 +88,6 @@ export function createProduction(options: ProductionDependencies) {
   let sessionId = randomUUID();
   let lastEnteredId: string | null = null;
   let lastFinish: { requestedRevision: string; committedRevision: string } | undefined;
-  let releaseHandoffState: ProductionExitEvidence['releaseHandoffState'] = 'idle';
-  let releaseGeneration = 0;
-  let handoffStarted = false;
-  let handoffPromise: Promise<void> | undefined;
-  let handoffRetryTimer: ReturnType<typeof setTimeout> | undefined;
-  let handoffRecoveryStopped = false;
   let obsExitState: ProductionExitEvidence['obsExitState'] = options.obsExit.previousUnconfirmed
     ? 'unconfirmed'
     : 'idle';
@@ -121,58 +103,14 @@ export function createProduction(options: ProductionDependencies) {
         completed: boolean;
       }
     | undefined;
-  function scheduleHandoffRetry(generation: number) {
-    if (handoffRecoveryStopped || !options.source?.retryExitHandoffs || handoffRetryTimer) return;
-    handoffRetryTimer = setTimeout(() => {
-      handoffRetryTimer = undefined;
-      if (generation !== releaseGeneration || releaseHandoffState !== 'unconfirmed') return;
-      if (busy || mode !== 'preparation') {
-        scheduleHandoffRetry(generation);
-        return;
-      }
-      void startHandoff(true).catch(() => {});
-    }, 10_000);
-    handoffRetryTimer.unref();
+  function releaseSource() {
+    return options.source
+      ?.release()
+      .catch((error: unknown) =>
+        options.warn({ stage: 'production_release', err: error }, 'Source release unconfirmed'),
+      );
   }
 
-  function startHandoff(retry = false): Promise<void> {
-    if (!options.source?.handoffForExit) return Promise.resolve();
-    if (handoffPromise) return handoffPromise;
-    if (handoffStarted) return Promise.resolve();
-    clearTimeout(handoffRetryTimer);
-    handoffRetryTimer = undefined;
-    handoffStarted = true;
-    releaseHandoffState = 'pending';
-    const generation = ++releaseGeneration;
-    try {
-      const pending = retry
-        ? options.source.retryExitHandoffs?.()
-        : options.source.handoffForExit();
-      if (!pending) throw new Error('数据源交接重试不可用。');
-      handoffPromise = pending.then(
-        () => {
-          if (generation === releaseGeneration) releaseHandoffState = 'recorded';
-        },
-        (error: unknown) => {
-          if (generation === releaseGeneration) {
-            releaseHandoffState = 'unconfirmed';
-            handoffStarted = false;
-            handoffPromise = undefined;
-            if (!sourceStateUnavailable(error)) scheduleHandoffRetry(generation);
-          }
-          options.warn({ stage: 'production_release', err: error }, 'Source handoff unconfirmed');
-          throw error;
-        },
-      );
-      return handoffPromise;
-    } catch (error) {
-      handoffStarted = false;
-      releaseHandoffState = 'unconfirmed';
-      if (!sourceStateUnavailable(error)) scheduleHandoffRetry(generation);
-      options.warn({ stage: 'production_release', err: error }, 'Source handoff unconfirmed');
-      return Promise.reject(error);
-    }
-  }
   async function selectObsWaitingForExit(valid: () => boolean) {
     const result = await options.scenes.selectWaitingForExit(options.scenes.get().revision, valid);
     if (!result.ok) throw new Error(result.message);
@@ -266,7 +204,6 @@ export function createProduction(options: ProductionDependencies) {
       mode,
       revision,
       sessionId,
-      releaseHandoffState,
       obsExitState,
       canEnter: !trialPending && !shuttingDown && !updatePending,
     };
@@ -330,27 +267,12 @@ export function createProduction(options: ProductionDependencies) {
     if (body?.expectedRevision === revision && body.action === 'begin-exit') {
       exitIntentGeneration++;
       shuttingDown = true;
-      try {
-        await startHandoff();
-        return { ok: true as const, value: view() };
-      } catch (error) {
-        if (sourceStateUnavailable(error)) return { ok: true as const, value: view() };
-        return {
-          ok: false as const,
-          failure: 'handoffUnconfirmed' as const,
-          state: view(),
-          message: '数据源本地交接未确认。',
-        };
-      }
+      void releaseSource();
+      return { ok: true as const, value: view() };
     }
     if (body?.expectedRevision === revision && body.action === 'cancel-exit') {
       exitIntentGeneration++;
       shuttingDown = false;
-      // An older handoff may still complete, but it must not settle a later exit.
-      releaseGeneration++;
-      if (releaseHandoffState === 'pending') releaseHandoffState = 'unconfirmed';
-      handoffStarted = false;
-      handoffPromise = undefined;
       return { ok: true as const, value: view() };
     }
     if (
@@ -365,16 +287,6 @@ export function createProduction(options: ProductionDependencies) {
         failure: 'productionConflict' as const,
         message: '制作状态已变化，请刷新后重试。',
       };
-    if (body.action === 'retry-handoff') {
-      if (mode !== 'preparation' || releaseHandoffState !== 'unconfirmed')
-        return {
-          ok: false as const,
-          failure: 'productionConflict' as const,
-          message: '数据源交接状态已变化，请刷新后核对。',
-        };
-      void startHandoff(true).catch(() => {});
-      return { ok: true as const, value: view() };
-    }
     if (!['enter', 'hide', 'finish', 'shutdown'].includes(String(body?.action)))
       return {
         ok: false as const,
@@ -404,9 +316,6 @@ export function createProduction(options: ProductionDependencies) {
         exitFrozen = false;
         if (mode === 'preparation') {
           sessionId = randomUUID();
-          handoffStarted = false;
-          handoffPromise = undefined;
-          releaseGeneration++;
           options.obs?.resumeAutomatic();
           options.camera()?.beginProduction();
           statsActive = true;
@@ -423,19 +332,8 @@ export function createProduction(options: ProductionDependencies) {
       } else if (body?.action === 'hide') {
         if (mode === 'live') mode = 'hidden';
       } else {
-        let localHandoff: Promise<void> | undefined;
-        if (shutdown && options.source?.handoffForExit) {
-          stage = 'production_release';
-          try {
-            await startHandoff();
-          } catch (error) {
-            if (!sourceStateUnavailable(error)) throw error;
-          }
-        } else if (!shutdown && !obsOnlyRetry && options.source?.handoffForExit) {
-          localHandoff = startHandoff();
-          void localHandoff.catch(() => {});
-        }
-        if (!trialPending && options.source?.handoffForExit) {
+        const release = obsOnlyRetry ? undefined : releaseSource();
+        if (!trialPending && options.source) {
           if (obsExitTask && !obsExitTask.completed && !obsExitTask.valid()) {
             if (body?.action === 'finish') {
               const required = obsExitTask.sceneRequired;
@@ -526,46 +424,12 @@ export function createProduction(options: ProductionDependencies) {
               );
             }
           }
-          stage = 'production_release';
-          if (shutdown && !options.source?.handoffForExit) {
-            if (!controlValid())
-              return {
-                ok: false as const,
-                failure: 'obsStateChanged' as const,
-                message: 'OBS 播出状态已变化，请核对后重试。',
-              };
-            try {
-              await options.source?.release();
-              releaseHandoffState = 'confirmed';
-            } catch (error) {
-              if (!sourceStateUnavailable(error)) throw error;
-              releaseHandoffState = 'unconfirmed';
-            }
-            if (!controlValid())
-              return {
-                ok: false as const,
-                failure: 'obsStateChanged' as const,
-                message: 'OBS 播出状态已变化，请核对后重试。',
-              };
-          } else if (!options.source?.handoffForExit) {
-            await options.source?.release();
-            releaseHandoffState = 'confirmed';
-          }
           mode = 'preparation';
           options.onModeChange?.('preparation');
           statsActive = false;
           options.source?.clearStats();
         }
-        if (localHandoff) {
-          stage = 'production_release';
-          try {
-            await localHandoff;
-          } catch (error) {
-            // The workbench has already ended locally. Keep the handoff
-            // unconfirmed and retryable in its owner without rolling back that result.
-            if (mode !== 'preparation' && !sourceStateUnavailable(error)) throw error;
-          }
-        }
+        if (shutdown) await release;
       }
       committed = true;
       // Hiding the workspace while preparing changes no production state and
@@ -666,11 +530,6 @@ export function createProduction(options: ProductionDependencies) {
     }
   }
   const production = {
-    stopHandoffRecovery() {
-      handoffRecoveryStopped = true;
-      clearTimeout(handoffRetryTimer);
-      handoffRetryTimer = undefined;
-    },
     get: view,
     statsActive: () => statsActive,
     entered: (id: string) => lastEnteredId === id && mode !== 'preparation',
@@ -868,7 +727,7 @@ export function productionHttpResponse(
   const failure = lifecycleErrors[result.failure];
   return {
     code: failure.status,
-    value: { ...('state' in result ? result.state : {}), ...failure, message: result.message },
+    value: { ...failure, message: result.message },
   };
 }
 
@@ -877,7 +736,6 @@ export function registerProductionRoutes(
   options: { originPolicy: LocalWebOriginPolicy; production: ReturnType<typeof createProduction> },
 ) {
   const { production } = options;
-  app.addHook('onClose', async () => production.stopHandoffRecovery());
   app.get('/local/v1/production', (_request, reply) =>
     reply.header('cache-control', 'no-store').send(production.get()),
   );
@@ -928,8 +786,7 @@ export function registerProductionRoutes(
       action === 'finish' ||
       action === 'shutdown' ||
       action === 'begin-exit' ||
-      action === 'cancel-exit' ||
-      action === 'retry-handoff';
+      action === 'cancel-exit';
     // Keep conflict and cancellation precedence for malformed actions.
     const result = await production.change({
       action: validAction ? action : 'invalid',

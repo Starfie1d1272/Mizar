@@ -135,7 +135,7 @@ export function registerRivalHubConnectionRoutes(
       });
     return refreshing;
   };
-  const timer = setInterval(() => {
+  const stopMaintenance = options.connection.maintain(() => {
     maintainAutomaticSource();
     const statsBinding = linkedBinding();
     if (
@@ -153,15 +153,9 @@ export function registerRivalHubConnectionRoutes(
       void Promise.resolve()
         .then(() => refresh(false))
         .catch(() => undefined);
-  }, 10_000);
-  timer.unref();
-  const libraryTimer = setInterval(() => {
-    if (options.connection.view().paired) void options.connection.library().catch(() => undefined);
-  }, 60_000);
-  libraryTimer.unref();
-  app.addHook('onClose', () => clearInterval(libraryTimer));
+  });
   app.addHook('onClose', () => {
-    clearInterval(timer);
+    stopMaintenance();
     options.connection.clearStats();
   });
   const currentSnapshotStatus = (): LiveSnapshotStatus =>
@@ -277,31 +271,25 @@ export function registerRivalHubConnectionRoutes(
       ? snapshotBlock(status)
       : !view.paired
         ? { code: 'not_paired', message: '尚未连接网站。', action: 'authorization' }
-        : view.sourceState === 'unavailable'
+        : !binding
           ? {
-              code: 'source_state_unavailable',
-              message: '本机来源记录不可用，请查看诊断后处理。',
-              action: 'diagnostics',
+              code: 'binding_missing',
+              message: '请先选择并确认加载网站比赛。',
+              action: 'match',
             }
-          : !binding
+          : binding.origin !== 'online'
             ? {
-                code: 'binding_missing',
-                message: '请先选择并确认加载网站比赛。',
+                code: 'online_context_unconfirmed',
+                message: '当前资料尚未与网站一致，请核对并确认网站版本。',
                 action: 'match',
               }
-            : binding.origin !== 'online'
+            : options.canClaim && !options.canClaim()
               ? {
-                  code: 'online_context_unconfirmed',
-                  message: '当前资料尚未与网站一致，请核对并确认网站版本。',
-                  action: 'match',
+                  code: 'production_inactive',
+                  message: '进入现场后可开启本场网站同步。',
+                  action: 'production',
                 }
-              : options.canClaim && !options.canClaim()
-                ? {
-                    code: 'production_inactive',
-                    message: '进入现场后可开启本场网站同步。',
-                    action: 'production',
-                  }
-                : snapshotBlock(status);
+              : snapshotBlock(status);
     return { ...status, binding, blocked };
   };
   const rejectSource = (state: ReturnType<typeof sourceStatus>, operation: string) => {
@@ -347,24 +335,18 @@ export function registerRivalHubConnectionRoutes(
     );
   };
   const syncExpected = () => Boolean(linkedBinding() && (!options.canClaim || options.canClaim()));
-  let sourceCommand: Promise<unknown> | null = null;
-  // Background maintenance owns the default behavior, never a UI status read.
   const maintainAutomaticSource = () => {
     const { state } = observeSyncHealth();
-    if (sourceCommand) return;
     if (state.blocked || !state.binding || !state.snapshot) return;
-    sourceCommand = options.connection
+    void options.connection
       .claimAutomatically(
         state.snapshot,
         state.binding.manifest.revision,
         sourceStillCurrent(state),
       )
-      .catch((error: unknown) => {
-        app.log.error({ err: error }, 'Automatic RivalHub source claim unconfirmed');
-      })
-      .finally(() => {
-        sourceCommand = null;
-      });
+      .catch((error: unknown) =>
+        app.log.warn({ err: error }, 'Automatic RivalHub source claim unconfirmed'),
+      );
   };
 
   app.post('/operator/rivalhub/refresh', { bodyLimit: 64 }, async (request, reply) => {
@@ -420,11 +402,6 @@ export function registerRivalHubConnectionRoutes(
     const linkedMatchId = linkedBinding()?.context.matchId;
     return reply.header('cache-control', 'no-store').send({
       ...connection,
-      sourceCleanup: connection.sourceState === 'ready' ? connection.sourceCleanup : null,
-      matchSourceRecovery:
-        linkedMatchId && connection.sourceState === 'ready'
-          ? options.connection.matchSourceRecovery(linkedMatchId)
-          : null,
       syncHealth,
       activeMatchId: state.binding?.context.matchId ?? null,
       activeMatchTitle: state.binding
@@ -434,7 +411,6 @@ export function registerRivalHubConnectionRoutes(
       activeDeviceName:
         connection.activeDeviceMatchId === linkedMatchId ? connection.activeDeviceName : null,
       sourceReady: state.blocked === null,
-      sourceCommandPending: sourceCommand !== null,
       sourceBlockedCode: state.blocked?.code ?? null,
       sourceBlockedAction: state.blocked?.action ?? null,
       sourceBlockedReason: state.blocked?.message ?? null,
@@ -605,30 +581,22 @@ export function registerRivalHubConnectionRoutes(
     const { binding, snapshot } = state;
     if (state.blocked || !binding || !snapshot)
       return reply
-        .code(
-          ['source_state_unavailable', 'output_unavailable'].includes(state.blocked?.code ?? '')
-            ? 503
-            : 409,
-        )
+        .code(state.blocked?.code === 'output_unavailable' ? 503 : 409)
         .send(rejectSource(state, 'claim'));
     if (!targetMatches(request.body, binding))
       return reply.code(409).send({ message: '比赛已变化，请重新打开本场网站同步。' });
-    if (sourceCommand) return reply.code(409).send({ message: '数据源操作正在进行，请稍候。' });
     try {
-      sourceCommand = options.connection.claim(
+      return await options.connection.claim(
         snapshot,
         binding.manifest.revision,
         (request.body as { takeover?: boolean } | null)?.takeover === true,
         sourceStillCurrent(state),
       );
-      return await sourceCommand;
     } catch (error) {
       request.log.error({ err: error }, 'RivalHub operation failed');
       return reply
         .code(409)
         .send({ message: error instanceof Error ? error.message : '数据源切换未完成。' });
-    } finally {
-      sourceCommand = null;
     }
   });
   app.post('/operator/rivalhub/source/resume', { bodyLimit: 1024 }, async (request, reply) => {
@@ -638,11 +606,7 @@ export function registerRivalHubConnectionRoutes(
     const { binding, snapshot } = state;
     if (state.blocked || !binding || !snapshot)
       return reply
-        .code(
-          ['source_state_unavailable', 'output_unavailable'].includes(state.blocked?.code ?? '')
-            ? 503
-            : 409,
-        )
+        .code(state.blocked?.code === 'output_unavailable' ? 503 : 409)
         .send(rejectSource(state, 'resume'));
     const body = request.body as { matchId?: unknown; contextRevision?: unknown } | null;
     if (
@@ -650,18 +614,14 @@ export function registerRivalHubConnectionRoutes(
       body.contextRevision !== binding.manifest.revision
     )
       return reply.code(409).send({ message: '比赛或制作状态已变化，请核对本场后恢复网站同步。' });
-    if (sourceCommand) return reply.code(409).send({ message: '网站同步操作正在进行，请稍候。' });
     const current = sourceStillCurrent(state);
     try {
-      sourceCommand = options.connection.resumeSync(snapshot, binding.manifest.revision, current);
-      return await sourceCommand;
+      return await options.connection.claim(snapshot, binding.manifest.revision, false, current);
     } catch (error) {
       request.log.error({ err: error }, 'Website sync recovery unconfirmed');
       return reply
         .code(409)
         .send({ message: error instanceof Error ? error.message : '网站同步恢复尚未确认。' });
-    } finally {
-      sourceCommand = null;
     }
   });
   app.post('/operator/rivalhub/source/retry', { bodyLimit: 1024 }, async (request, reply) => {
@@ -671,11 +631,7 @@ export function registerRivalHubConnectionRoutes(
     const { snapshot, binding } = state;
     if (state.blocked || !binding || !snapshot)
       return reply
-        .code(
-          ['source_state_unavailable', 'output_unavailable'].includes(state.blocked?.code ?? '')
-            ? 503
-            : 409,
-        )
+        .code(state.blocked?.code === 'output_unavailable' ? 503 : 409)
         .send(rejectSource(state, 'retry'));
     const view = options.connection.view();
     if (
@@ -688,77 +644,22 @@ export function registerRivalHubConnectionRoutes(
       return reply.code(409).send({ message: '请先明确认领本场数据源。' });
     if (!targetMatches(request.body, binding))
       return reply.code(409).send({ message: '比赛已变化，请重新打开本场网站同步。' });
-    if (sourceCommand) return reply.code(409).send({ message: '数据源操作正在进行，请稍候。' });
     if (!options.connection.hasCurrentStart(snapshot)) {
       try {
-        sourceCommand = options.connection.claim(
+        await options.connection.claim(
           snapshot,
           binding.manifest.revision,
           false,
           sourceStillCurrent(state),
         );
-        await sourceCommand;
       } catch (error) {
         return reply
           .code(409)
           .send({ message: error instanceof Error ? error.message : '重试未完成。' });
-      } finally {
-        sourceCommand = null;
       }
     }
     options.connection.retryLive();
     return { ok: true, message: '已请求重试；等待当前比赛的新数据确认网站接收。' };
-  });
-  app.post(
-    '/operator/rivalhub/source/retry-handoff',
-    { bodyLimit: 1024 },
-    async (request, reply) => {
-      if (!allowed(request.headers.origin))
-        return reply.code(403).send({ message: '本机页面来源无效。' });
-      if (options.connection.view().sourceState === 'unavailable')
-        return reply.code(503).send({ error: 'rivalhub_source_state_unavailable' });
-      if (!options.connection.view().sourceCleanup?.handoffPending)
-        return reply.code(409).send({ message: '数据源交接状态已变化，请重新检查。' });
-      if (sourceCommand) return reply.code(409).send({ message: '数据源操作正在进行，请稍候。' });
-      try {
-        sourceCommand = options.connection.retryExitHandoffs();
-        await sourceCommand;
-        return { pending: true, message: '本地交接已记录，正在核对网站数据源释放。' };
-      } catch (error) {
-        request.log.error({ err: error }, 'RivalHub handoff retry failed');
-        return reply.code(502).send({ message: '数据源交接仍未确认，请稍后再试。' });
-      } finally {
-        sourceCommand = null;
-      }
-    },
-  );
-  app.post('/operator/rivalhub/source/retry-stop', { bodyLimit: 1024 }, async (request, reply) => {
-    if (!allowed(request.headers.origin))
-      return reply.code(403).send({ message: '本机页面来源无效。' });
-    if (options.connection.view().sourceState === 'unavailable')
-      return reply.code(503).send({ error: 'rivalhub_source_state_unavailable' });
-    const binding = linkedBinding();
-    if (!binding || !targetMatches(request.body, binding))
-      return reply.code(409).send({ message: '比赛已变化，请重新打开本场网站同步。' });
-    if (sourceCommand) return reply.code(409).send({ message: '数据源操作正在进行，请稍候。' });
-    const target = {
-      matchId: binding.context.matchId,
-      contextRevision: binding.manifest.revision,
-    };
-    try {
-      sourceCommand = options.connection.retryStoppedSource(target.matchId, () =>
-        targetMatches(target, linkedBinding()),
-      );
-      await sourceCommand;
-      return { message: '已停止本机网站同步，网站释放将在后台核对。' };
-    } catch (error) {
-      request.log.error({ err: error }, 'RivalHub stopped source retry failed');
-      if (error instanceof Error && error.message === 'rivalhub_stopped_source_changed')
-        return reply.code(409).send({ message: '原数据源已变化，请重新检查网站同步状态。' });
-      return reply.code(502).send({ message: '原数据源停止交接仍未确认，请稍后重试。' });
-    } finally {
-      sourceCommand = null;
-    }
   });
   app.post('/operator/rivalhub/source/release', { bodyLimit: 1024 }, async (request, reply) => {
     if (!allowed(request.headers.origin))
@@ -767,19 +668,8 @@ export function registerRivalHubConnectionRoutes(
     if (!binding || !targetMatches(request.body, binding))
       return reply.code(409).send({ message: '比赛已变化，请重新打开本场网站同步。' });
     options.connection.stopSync(binding.context.matchId);
-    try {
-      await options.connection.handoffForExit(binding.context.matchId);
-      return {
-        ...options.connection.view(),
-        message: '已停止本机网站同步，网站释放将在后台核对。',
-      };
-    } catch (error) {
-      request.log.error({ err: error }, 'RivalHub operation failed');
-      return reply.code(202).send({
-        ...options.connection.view(),
-        message: '已停止本机网站同步，本地交接尚待确认。',
-      });
-    }
+    await options.connection.release(binding.context.matchId);
+    return { ...options.connection.view(), message: '已停止本机网站同步。' };
   });
 }
 

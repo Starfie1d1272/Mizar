@@ -1,4 +1,5 @@
 import { dirname, join } from 'node:path';
+import { MatchSelectionStore } from './selection-store.js';
 import type { FastifyInstance } from 'fastify';
 import type { LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 import type { OutputService } from '../output/service.js';
@@ -29,6 +30,7 @@ export function createMatchContext(
     ? null
     : new MatchContextController({
         lkgStore: new MatchManifestLkgStore({ filePath: path }),
+        selectionStore: new MatchSelectionStore(join(dirname(path), 'match-selection.json')),
         ...(binding === undefined ? {} : { initialBinding: binding }),
       });
 }
@@ -39,7 +41,9 @@ export function registerMatchStores(
   tournamentPath: string | undefined,
 ) {
   if (controller) registerMatchDocument(app, controller);
-  return tournamentPath === undefined ? null : new LocalTournamentStore(tournamentPath);
+  const store = tournamentPath === undefined ? null : new LocalTournamentStore(tournamentPath);
+  if (store) controller?.attachLocalStore(store);
+  return store;
 }
 
 export function registerMatchControl(
@@ -154,20 +158,9 @@ export function registerOnlineMatchControl(
 }
 
 export function productionSource(
-  connection:
-    | Pick<
-        RivalHubConnection,
-        'handoffForExit' | 'retryExitHandoffs' | 'release' | 'stats' | 'clearStats'
-      >
-    | undefined,
+  connection: Pick<RivalHubConnection, 'release' | 'stats' | 'clearStats'> | undefined,
 ): NonNullable<Parameters<typeof createProduction>[0]['source']> {
   return {
-    handoffForExit: async () => {
-      await connection?.handoffForExit();
-    },
-    retryExitHandoffs: async () => {
-      await connection?.retryExitHandoffs();
-    },
     release: async () => {
       await connection?.release();
     },

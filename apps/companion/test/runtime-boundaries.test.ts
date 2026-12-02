@@ -1,3 +1,7 @@
+import { MatchContextController } from '../src/match-context/controller.js';
+import { MatchManifestLkgStore } from '../src/match-context/lkg-store.js';
+import { MatchSelectionStore } from '../src/match-context/selection-store.js';
+import { LocalTournamentStore } from '../src/match-context/local-tournament-store.js';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -9,7 +13,6 @@ import fastify from 'fastify';
 import { buildApp } from '../src/app.js';
 import type { RivalHubConnection } from '../src/match-context/rivalhub-connection.js';
 import { ReliableOutbox } from '../src/output/reliable-outbox.js';
-import { closeWebsiteOutput } from '../src/output/website-lifecycle.js';
 import { DemoTestController, readDemoTestRecovery } from '../src/demo-test/controller.js';
 import { createProgramRuntime } from '../src/runtime/program-runtime.js';
 import { registerProductionReadiness } from '../src/program-scenes/readiness.js';
@@ -584,33 +587,6 @@ test('UpdateManager consumes only apply-update results from last-applier-result.
   assert.equal(third.status().lastResult, null);
 });
 
-test('website shutdown cannot acknowledge a failed local source commit', async () => {
-  const closed: string[] = [];
-  await assert.rejects(
-    closeWebsiteOutput(
-      {
-        prepareSourceShutdown: async () => {
-          throw new Error('disk write failed');
-        },
-        shutdownSource: async () => {
-          assert.fail('remote release must wait for the local commit');
-        },
-        closeSourceState: async () => {
-          closed.push('source');
-        },
-      },
-      {
-        close: async () => {
-          closed.push('outbox');
-        },
-      },
-      () => assert.fail('local failure must reach the flush owner'),
-    ),
-    (error: AggregateError) => error.errors[0]?.message === 'disk write failed',
-  );
-  assert.deepEqual(closed.sort(), ['outbox', 'source']);
-});
-
 test('Demo recovery retains its marker and remains isolated until output restoration commits', async (t) => {
   const { directory } = await fixture(t);
   const markerPath = join(directory, 'demo-test.json');
@@ -923,7 +899,8 @@ test('an overdue website shutdown releases the real SQLite writer before the loc
       stop: () => {},
     },
     rivalhubConnection: {
-      view: () => ({ sourceState: 'ready', paired: false }),
+      view: () => ({ paired: false }),
+      maintain: () => () => {},
       reliableAuthorityScope: () => undefined,
       reliableExactSource: () => undefined,
       clearStats: () => {},
@@ -1113,4 +1090,152 @@ test('entering workspace bounds broadcast wait and BusinessJournal failure does 
     JSON.parse(await readFile(join(dataDir, `runtime-flush-${instanceId}.json`), 'utf8')),
     { instanceId, artifactSha256, pid: process.pid },
   );
+});
+
+test('migrates the old trash without losing map documents and keeps the selected match across rehearsal', async (t) => {
+  const { directory } = await fixture(t);
+  const tournament = join(directory, 'local-tournament.json');
+  const options = {
+    localTournamentPath: tournament,
+    matchManifestPath: join(directory, 'lkg.json'),
+    rehearsalFixturePath: fileURLToPath(
+      new URL('../../../fixtures/epl-s24/rehearsal.generated.json', import.meta.url),
+    ),
+  };
+  let app = buildApp(options);
+  t.after(() => app.close());
+  const command = (path: string, payload?: Record<string, unknown>) =>
+    app.inject({
+      method: 'POST',
+      url: '/operator/' + path,
+      headers: { host, origin },
+      ...(payload ? { payload } : {}),
+    });
+  const first = await command('local-match/create', { teamA: 'A', teamB: 'B', format: 'bo3' });
+  assert.equal(first.statusCode, 200, first.body);
+  const a = first.json().matchId;
+  const state = JSON.parse(await readFile(tournament, 'utf8'));
+  const eventId = state.events[0].eventId;
+  const second = await command('local-match/create', {
+    teamA: 'C',
+    teamB: 'D',
+    format: 'bo3',
+    eventId,
+  });
+  assert.equal(second.statusCode, 200, second.body);
+  const b = second.json().matchId;
+  await app.close();
+
+  const legacy = JSON.parse(await readFile(tournament, 'utf8'));
+  const document = legacy.matches.find((match: { matchId: string }) => match.matchId === a);
+  await writeFile(
+    tournament,
+    JSON.stringify({
+      ...legacy,
+      matches: legacy.matches.filter((match: { matchId: string }) => match.matchId !== a),
+      events: [{ ...legacy.events[0], matchIds: [b] }],
+      trashedMatches: [
+        {
+          document,
+          deletedAt: new Date().toISOString(),
+          scheduleIndex: 0,
+          scheduleMatchIds: [a, b],
+        },
+      ],
+      selectedMatchId: b,
+      selectedAt: new Date().toISOString(),
+    }),
+  );
+  app = buildApp(options);
+  const view = () => app.inject('/local/v1/tournament').then((response) => response.json());
+  const current = () => app.inject('/local/v1/match-document').then((response) => response.json());
+  const migrated = await view();
+  assert.deepEqual(migrated.archivedMatches, [{ ...document, archived: true }]);
+  assert.equal(migrated.selectedMatchId, b);
+
+  const restored = await command('local-match/restore', { matchId: a, confirmed: true });
+  assert.equal(restored.statusCode, 200, restored.body);
+  assert.deepEqual((await view()).events[0].matchIds, [a, b]);
+  assert.equal((await current()).document.matchId, b);
+
+  assert.equal((await command('rivals-rehearsal/load')).statusCode, 200);
+  assert.equal((await current()).source, 'fixture');
+  const archive = await command('local-match/archive', {
+    matchId: b,
+    confirmed: true,
+    releaseCurrent: true,
+  });
+  assert.equal(archive.statusCode, 409, archive.body);
+  const rehearsing = (await app.inject('/local/v1/rivals-rehearsal')).json();
+  const index = rehearsing.stages.findIndex(
+    (stage: { scene: string }) => stage.scene === 'gameplay',
+  );
+  assert.ok(index >= 0);
+  assert.equal((await command('rivals-rehearsal/stage', { index })).statusCode, 200);
+  const gameData = async () =>
+    (await app.inject('/local/v1/readiness'))
+      .json<{ id: string; ready: boolean }[]>()
+      .find((item) => item.id === 'game-data')?.ready;
+  assert.equal(await gameData(), true);
+  assert.equal((await command('rivals-rehearsal/stop')).statusCode, 200);
+  assert.equal(await gameData(), false);
+  assert.equal((await current()).document.matchId, b);
+  assert.deepEqual(JSON.parse(await readFile(join(directory, 'match-selection.json'), 'utf8')), {
+    origin: 'local',
+    matchId: b,
+  });
+  await assert.rejects(readFile(options.matchManifestPath), { code: 'ENOENT' });
+});
+
+test('website refresh preserves the authored BP across restart until the online plan is confirmed', async (t) => {
+  const { directory } = await fixture(t);
+  const manifest = JSON.parse(
+    await readFile(
+      new URL(
+        '../../../packages/rivalhub/test/fixtures/broadcast-manifest-v1.valid.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  );
+  const matchId = manifest.match.matchId;
+  const open = async () => {
+    const lkg = new MatchManifestLkgStore({ filePath: join(directory, 'lkg.json') });
+    const controller = new MatchContextController({
+      lkgStore: lkg,
+      selectionStore: new MatchSelectionStore(join(directory, 'selection.json')),
+    });
+    const tournament = new LocalTournamentStore(join(directory, 'tournament.json'));
+    await tournament.load();
+    controller.attachLocalStore(tournament);
+    return { controller, lkg };
+  };
+  const source = (value: unknown) => ({ kind: 'online' as const, load: async () => value });
+  const { controller, lkg } = await open();
+  assert.equal((await controller.selectMatch(matchId, source(manifest))).ok, true);
+  const local = structuredClone(controller.getActiveBinding()!.manifest);
+  const unplayed = local.maps[2]!;
+  const edited = {
+    ...local,
+    maps: [...local.maps.slice(0, 2), { ...unplayed, teamAStartSide: 'ct' }],
+  };
+  const saved = await controller.selectLocalMatch(edited, controller.getActiveRevision());
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+
+  const refreshed = await controller.refreshOnlineMatch(
+    source({ ...manifest, revision: 'remote-refresh' }),
+    () => true,
+  );
+  assert.equal(refreshed.ok, true);
+  assert.equal(controller.getActiveBinding()?.manifest.maps[2]?.teamAStartSide, 'ct');
+  assert.equal(
+    controller.getPendingOnlineCandidate()?.binding.manifest.maps[2]?.teamAStartSide,
+    null,
+  );
+  const remoteCache = await lkg.read(matchId);
+  assert.ok(remoteCache.ok);
+  assert.equal(remoteCache.value.manifest.maps[2]?.teamAStartSide, null);
+
+  const restarted = (await open()).controller;
+  assert.equal((await restarted.restoreLatest())?.manifest.maps[2]?.teamAStartSide, 'ct');
 });

@@ -15,6 +15,7 @@ import type { LocalTournamentStore } from './local-tournament-store.js';
 import type { LocalBo3BpRules } from '@mizar/protocol/bp';
 
 import { SerialCommitQueue } from './serial-commit.js';
+import type { MatchSelection, MatchSelectionStore } from './selection-store.js';
 import { isPlayedMap, sameManifestPlan } from './manifest-plan.js';
 import { SourceLoadError, sourceErrorEvidence, type SourceFailureCode } from './source-error.js';
 import {
@@ -75,6 +76,7 @@ export type MatchContextSelectionResult =
 
 export interface MatchContextControllerOptions {
   readonly lkgStore: MatchManifestLkgStore;
+  readonly selectionStore?: MatchSelectionStore;
   readonly initialBinding?: MatchContextBinding;
 }
 
@@ -143,16 +145,29 @@ export class MatchContextController {
   >();
   private readonly commitQueue = new SerialCommitQueue();
   private activeBinding: MatchContextBinding | undefined;
+  private rehearsalBinding: MatchContextBinding | undefined;
   private activeAcquiredAt = new Date().toISOString();
   private pendingOnlineCandidate: PendingOnlineMatchCandidate | undefined;
   private bindingRevision = 0;
   private readonly revisionEpoch = randomUUID();
-  private activeSelectionGeneration = 0;
-  private onlineCandidateGeneration = 0;
-  private onlineCandidateAcquisition: number | undefined;
+  private selectionRequest = 0;
+  private onlineCandidateAcquisition: symbol | undefined;
+
+  private readonly selectionStore: MatchSelectionStore | undefined;
+  private localStore: LocalTournamentStore | undefined;
+
+  attachLocalStore(store: LocalTournamentStore): void {
+    this.localStore = store;
+  }
+
+  private async persistSelection(selection: MatchSelection, canCommit?: () => boolean) {
+    if (this.selectionStore && !(await this.selectionStore.write(selection, canCommit)))
+      throw new Error('local_context_conflict');
+  }
 
   constructor(options: MatchContextControllerOptions) {
     this.lkgStore = options.lkgStore;
+    this.selectionStore = options.selectionStore;
     this.activeBinding = options.initialBinding;
     this.bindingRevision = options.initialBinding === undefined ? 0 : 1;
   }
@@ -167,8 +182,7 @@ export class MatchContextController {
   /** Quarantine invalidates in-flight selections and drains the existing commit owner. */
   async beginTemporary(input?: unknown): Promise<void> {
     this.temporary = true;
-    this.activeSelectionGeneration++;
-    this.onlineCandidateGeneration++;
+    this.selectionRequest++;
     await this.commitQueue.run(() => {
       this.suspendedBinding = this.activeBinding;
       this.clearActiveBinding();
@@ -191,27 +205,10 @@ export class MatchContextController {
   async restoreTemporaryBinding(): Promise<MatchContextBinding | undefined> {
     if (!this.temporary) throw new Error('demo_test_not_active');
     return this.commitQueue.run(async () => {
-      let previous = this.suspendedBinding;
-      if (previous === undefined) {
-        const cached = await this.lkgStore.readLatest();
-        if (cached.ok) previous = cached.value;
-      }
+      const previous = this.suspendedBinding ?? (await this.readSelectedBinding());
       this.clearActiveBinding();
       if (previous !== undefined) this.setActive(previous);
       return previous;
-    });
-  }
-
-  restoreTemporaryLocalDocument(input: unknown): void {
-    if (!this.temporary) throw new Error('demo_test_not_active');
-    const document = parseMatchDocumentV1(input);
-    this.setActive({
-      manifest: localDocumentBindingManifest(document),
-      context: document,
-      origin: 'local',
-      freshness: 'fresh',
-      localAuthoringMode: 'standalone',
-      diagnostics: [],
     });
   }
 
@@ -225,11 +222,15 @@ export class MatchContextController {
   }
 
   getActiveBinding(): MatchContextBinding | undefined {
-    return this.activeBinding;
+    return this.rehearsalBinding ?? this.activeBinding;
+  }
+
+  isFormalMatchBound(matchId: string): boolean {
+    return this.activeBinding?.context.matchId === matchId;
   }
 
   getActiveDocumentEnvelope(): ContextEnvelope<MatchDocumentV1> | null {
-    const binding = this.activeBinding;
+    const binding = this.getActiveBinding();
     if (binding === undefined) return null;
     const document =
       'schemaVersion' in binding.context
@@ -260,7 +261,7 @@ export class MatchContextController {
     this.requireFormal();
     const document: MatchDocumentV1 = parseMatchDocumentV1(input);
     const manifest = localDocumentBindingManifest(document);
-    this.activeSelectionGeneration += 1;
+    this.selectionRequest += 1;
     const binding: MatchContextBinding = {
       manifest,
       context: document,
@@ -289,10 +290,10 @@ export class MatchContextController {
     if (expectedRevision !== this.getActiveRevision()) throw new Error('local_context_conflict');
     const document = parseMatchDocumentV1(input);
     localDocumentBindingManifest(document);
-    const generation = this.activeSelectionGeneration;
+    const generation = this.selectionRequest;
     const isCurrent = () =>
       !this.temporary &&
-      generation === this.activeSelectionGeneration &&
+      generation === this.selectionRequest &&
       expectedRevision === this.getActiveRevision();
     const canCommit = () => isCurrent() && (options.canCommit?.() ?? true);
     return this.commitQueue.run(async () => {
@@ -309,7 +310,7 @@ export class MatchContextController {
       let saved: MatchDocumentV1;
       try {
         saved = options.create
-          ? await store.importLegacyMatch(document, options.bo3Rules, canCommit)
+          ? await store.addMatch(document, options.bo3Rules, canCommit)
           : await store.saveMatch(document, canCommit);
       } catch (error) {
         if (!canCommit()) throw new Error('local_context_conflict', { cause: error });
@@ -319,6 +320,7 @@ export class MatchContextController {
         throw new Error('local_context_conflict');
       const latest = store.getSnapshot().matches.find((match) => match.matchId === saved.matchId);
       if (!latest) throw new Error('local_match_not_found');
+      await this.persistSelection({ origin: 'local', matchId: saved.matchId }, canCommit);
       return this.activateLocalDocument(latest);
     });
   }
@@ -326,19 +328,12 @@ export class MatchContextController {
   /** Explicit selection invalidates older in-flight saves before its first await. */
   async selectLocalTournamentMatch(store: LocalTournamentStore, matchId: string): Promise<void> {
     this.requireFormal();
-    const generation = ++this.activeSelectionGeneration;
-    const canCommit = () => !this.temporary && generation === this.activeSelectionGeneration;
+    const generation = ++this.selectionRequest;
+    const canCommit = () => !this.temporary && generation === this.selectionRequest;
     await this.commitQueue.run(async () => {
       if (!canCommit()) throw new Error('local_context_conflict');
-      try {
-        await store.selectMatch(matchId, canCommit);
-      } catch (error) {
-        if (!canCommit()) throw new Error('local_context_conflict', { cause: error });
-        throw error;
-      }
-      if (!canCommit()) throw new Error('local_context_conflict');
-      const document = store.getSnapshot().matches.find((match) => match.matchId === matchId);
-      if (!document) throw new Error('local_match_not_found');
+      const document = store.readMatch(matchId);
+      await this.persistSelection({ origin: 'local', matchId }, canCommit);
       this.activateLocalDocument(document);
     });
   }
@@ -351,8 +346,8 @@ export class MatchContextController {
     canActivate: () => boolean = () => true,
   ): Promise<MatchDocumentV1> {
     this.requireFormal();
-    const generation = ++this.activeSelectionGeneration;
-    const isCurrent = () => !this.temporary && generation === this.activeSelectionGeneration;
+    const generation = ++this.selectionRequest;
+    const isCurrent = () => !this.temporary && generation === this.selectionRequest;
     const canCommit = () => isCurrent() && guard();
     return this.commitQueue.run(async () => {
       if (!canCommit()) throw new Error('local_context_conflict');
@@ -368,6 +363,7 @@ export class MatchContextController {
         .getSnapshot()
         .matches.find((match) => match.matchId === document.matchId);
       if (!latest) throw new Error('local_match_not_found');
+      await this.persistSelection({ origin: 'local', matchId: latest.matchId }, canCommit);
       this.activateLocalDocument(latest);
       return latest;
     });
@@ -382,7 +378,7 @@ export class MatchContextController {
     await this.commitQueue.run(async () => {
       this.requireFormal();
       // A preceding selection may have changed which local match this event affects.
-      const generation = this.activeSelectionGeneration;
+      const generation = this.selectionRequest;
       const revision = this.getActiveRevision();
       const active = this.activeBinding;
       const affected =
@@ -391,7 +387,7 @@ export class MatchContextController {
         active.context.competition?.competitionId === input.eventId;
       const canCommit = () =>
         !this.temporary &&
-        generation === this.activeSelectionGeneration &&
+        generation === this.selectionRequest &&
         revision === this.getActiveRevision();
       if (affected && !canCommit()) throw new Error('local_context_conflict');
       try {
@@ -415,7 +411,7 @@ export class MatchContextController {
     const validated = validateBroadcastManifest(input);
     if (!validated.ok) throw new Error('Rivals 示例比赛资料无效。');
     const context = toMatchDocumentV1(validated.value);
-    this.activeSelectionGeneration += 1;
+    this.selectionRequest += 1;
     const binding: MatchContextBinding = {
       manifest: validated.value,
       context,
@@ -423,8 +419,20 @@ export class MatchContextController {
       freshness: 'fresh',
       diagnostics: validated.diagnostics,
     };
-    this.setActive(binding);
+    const previous = this.getActiveBinding();
+    this.rehearsalBinding = binding;
+    this.activeAcquiredAt = new Date().toISOString();
+    this.bindingRevision++;
+    this.notifyBinding(previous);
     return binding;
+  }
+
+  stopFixture(): void {
+    const previous = this.rehearsalBinding;
+    if (!previous) return;
+    this.rehearsalBinding = undefined;
+    this.bindingRevision++;
+    this.notifyBinding(previous);
   }
 
   isOnlineCandidateLoading(): boolean {
@@ -438,13 +446,15 @@ export class MatchContextController {
       : { binding: candidate.binding, revision: candidate.revision };
   }
 
-  clearActive(): void {
+  async clearActive(): Promise<void> {
     this.requireFormal();
-    this.activeSelectionGeneration += 1;
-    this.onlineCandidateGeneration += 1;
+    this.selectionRequest += 1;
     this.onlineCandidateAcquisition = undefined;
     this.pendingOnlineCandidate = undefined;
-    this.clearActiveBinding();
+    await this.commitQueue.run(async () => {
+      await this.persistSelection(null);
+      this.clearActiveBinding();
+    });
   }
 
   subscribeBinding(
@@ -460,18 +470,18 @@ export class MatchContextController {
   }
 
   private notifyBinding(previous: MatchContextBinding | undefined): void {
-    const binding = this.activeBinding;
+    const binding = this.getActiveBinding();
     for (const listener of this.bindingListeners) listener(binding, previous);
   }
 
   private clearActiveBinding(): void {
-    if (this.activeBinding === undefined) return;
+    if (this.getActiveBinding() === undefined) return;
     if (isLocalBinding(this.activeBinding)) {
-      this.onlineCandidateGeneration += 1;
       this.onlineCandidateAcquisition = undefined;
       this.pendingOnlineCandidate = undefined;
     }
-    const previous = this.activeBinding;
+    const previous = this.getActiveBinding();
+    this.rehearsalBinding = undefined;
     this.activeBinding = undefined;
     this.bindingRevision += 1;
     this.notifyBinding(previous);
@@ -479,11 +489,11 @@ export class MatchContextController {
 
   private setActive(binding: MatchContextBinding): void {
     if (isLocalBinding(this.activeBinding) && !isLocalBinding(binding)) {
-      this.onlineCandidateGeneration += 1;
       this.onlineCandidateAcquisition = undefined;
       this.pendingOnlineCandidate = undefined;
     }
-    const previous = this.activeBinding;
+    const previous = this.getActiveBinding();
+    this.rehearsalBinding = undefined;
     this.activeBinding = binding;
     this.activeAcquiredAt = new Date().toISOString();
     this.bindingRevision += 1;
@@ -496,19 +506,23 @@ export class MatchContextController {
   ): Promise<MatchContextSelectionResult> {
     if (this.temporary) return this.staleSelectionResult('');
     if (source.kind === 'online' && this.hasLocalOverride()) {
-      const candidateGeneration = ++this.onlineCandidateGeneration;
-      this.onlineCandidateAcquisition = candidateGeneration;
-      const isLatestCandidate = () => candidateGeneration === this.onlineCandidateGeneration;
+      const candidateRequest = Symbol();
+      this.onlineCandidateAcquisition = candidateRequest;
+      const isLatestCandidate = () => candidateRequest === this.onlineCandidateAcquisition;
       try {
         return await this.stageOnlineCandidate(requestedMatchId, source, isLatestCandidate);
       } finally {
-        if (this.onlineCandidateAcquisition === candidateGeneration)
+        if (this.onlineCandidateAcquisition === candidateRequest)
           this.onlineCandidateAcquisition = undefined;
       }
     }
-    const generation = ++this.activeSelectionGeneration;
-    const isCurrent = () => generation === this.activeSelectionGeneration;
-    if (this.activeBinding?.context.matchId !== requestedMatchId) this.clearActiveBinding();
+    const generation = ++this.selectionRequest;
+    const isCurrent = () => generation === this.selectionRequest;
+    await this.commitQueue.run(() => {
+      if (isCurrent() && this.activeBinding?.context.matchId !== requestedMatchId)
+        this.clearActiveBinding();
+    });
+    if (!isCurrent()) return this.staleSelectionResult(requestedMatchId);
 
     let candidate: unknown;
     try {
@@ -562,13 +576,16 @@ export class MatchContextController {
       if (!isCurrent()) return this.staleSelectionResult(requestedMatchId);
 
       const saveOptions: MatchManifestLkgSaveOptions = { canCommit: isCurrent };
-      const saved = await this.lkgStore.save(validated.value, source.kind, saveOptions);
-      if (!isCurrent() || (!saved.ok && saved.issue.code === 'lkg_commit_stale')) {
+      const saved =
+        source.kind === 'online'
+          ? await this.lkgStore.save(validated.value, saveOptions)
+          : undefined;
+      if (!isCurrent() || (saved?.ok === false && saved.issue.code === 'lkg_commit_stale')) {
         return this.staleSelectionResult(requestedMatchId);
       }
 
       const diagnostics: MatchContextControllerIssue[] = [];
-      if (!saved.ok) {
+      if (saved?.ok === false) {
         diagnostics.push(
           controllerIssue(
             'lkg_persistence_failed',
@@ -587,6 +604,8 @@ export class MatchContextController {
         localAuthoringMode: 'bound-overlay',
         diagnostics: validated.diagnostics,
       };
+      if (source.kind === 'online')
+        await this.persistSelection({ origin: 'online', matchId: requestedMatchId }, isCurrent);
       this.setActive(binding);
       return { ok: true, binding, diagnostics };
     });
@@ -597,8 +616,8 @@ export class MatchContextController {
     expectedBindingRevision: string,
   ): Promise<MatchContextSelectionResult> {
     if (this.temporary) return this.staleSelectionResult('');
-    const generation = ++this.activeSelectionGeneration;
-    const isCurrent = () => generation === this.activeSelectionGeneration;
+    const generation = ++this.selectionRequest;
+    const isCurrent = () => generation === this.selectionRequest;
     const validated = validateBroadcastManifest(candidate);
     if (!validated.ok) {
       return {
@@ -646,20 +665,19 @@ export class MatchContextController {
       const authoringMode: LocalAuthoringMode =
         current === undefined || isStandaloneLocalMatch(current) ? 'standalone' : 'bound-overlay';
       const canCommit = () => isCurrent() && expectedBindingRevision === this.getActiveRevision();
-      const saved = await this.lkgStore.save(validated.value, 'local', {
-        canCommit,
-        localAuthoringMode: authoringMode,
-      });
-      if (!canCommit() || (!saved.ok && saved.issue.code === 'lkg_commit_stale'))
-        return this.staleSelectionResult(validated.value.match.matchId);
-      if (!saved.ok) {
+      try {
+        if (this.localStore && authoringMode === 'bound-overlay')
+          await this.localStore.saveBoundBp(context, canCommit);
+        if (!canCommit()) return this.staleSelectionResult(validated.value.match.matchId);
+        if (this.localStore && authoringMode === 'bound-overlay')
+          await this.persistSelection({ origin: 'local-bp', matchId: context.matchId }, canCommit);
+      } catch {
+        if (!canCommit()) return this.staleSelectionResult(validated.value.match.matchId);
         return {
           ok: false,
-          requestedMatchId: validated.value.match.matchId,
+          requestedMatchId: context.matchId,
           diagnostics: [
-            controllerIssue('lkg_persistence_failed', '本地 BP 未能安全保存，当前比赛保持不变。', {
-              storeIssue: saved.issue,
-            }),
+            controllerIssue('lkg_persistence_failed', '本地 BP 未能安全保存，当前比赛保持不变。'),
           ],
         };
       }
@@ -677,15 +695,49 @@ export class MatchContextController {
   }
 
   async restoreLatest(): Promise<MatchContextBinding | undefined> {
-    this.requireFormal();
-    const generation = ++this.activeSelectionGeneration;
     return this.commitQueue.run(async () => {
-      if (this.activeBinding !== undefined) return this.activeBinding;
-      const cached = await this.lkgStore.readLatest();
-      if (generation !== this.activeSelectionGeneration || !cached.ok) return undefined;
-      this.setActive(cached.value);
-      return cached.value;
+      if (this.temporary || this.activeBinding) return this.activeBinding;
+      const selected = await this.readSelectedBinding();
+      if (selected) this.setActive(selected);
+      return selected;
     });
+  }
+
+  private async readSelectedBinding(): Promise<MatchContextBinding | undefined> {
+    const stored = await this.selectionStore?.read();
+    const available = this.localStore?.getAvailability().available;
+    const legacyMatchId = available ? this.localStore?.legacySelectedMatchId() : null;
+    const selection =
+      stored === undefined && legacyMatchId
+        ? { origin: 'local' as const, matchId: legacyMatchId }
+        : stored;
+    if (selection === null) return undefined;
+    if (selection?.origin === 'local' || selection?.origin === 'local-bp') {
+      if (!available) return undefined;
+      const standalone = selection.origin === 'local';
+      const state = this.localStore!.getSnapshot();
+      const match = standalone
+        ? state.matches.find((item) => item.matchId === selection.matchId && !item.archived)
+        : state.boundBp;
+      if (match?.matchId !== selection.matchId) return undefined;
+      const document = parseMatchDocumentV1(match);
+      if (stored === undefined) await this.persistSelection(selection);
+      return {
+        manifest: localDocumentBindingManifest(document),
+        context: document,
+        origin: 'local',
+        freshness: 'fresh',
+        localAuthoringMode: standalone ? 'standalone' : 'bound-overlay',
+        diagnostics: [],
+      };
+    }
+    const cached = selection
+      ? await this.lkgStore.read(selection.matchId)
+      : await this.lkgStore.readLatest();
+    if (!cached.ok || cached.value.cachedFrom !== 'online') return undefined;
+    if (stored === undefined)
+      await this.persistSelection({ origin: 'online', matchId: cached.value.context.matchId });
+    return cached.value;
   }
 
   async activatePendingOnlineMatch(
@@ -703,20 +755,19 @@ export class MatchContextController {
       expectedBindingRevision !== this.getActiveRevision()
     )
       return this.staleSelectionResult(pending?.binding.context.matchId ?? '');
-    const generation = ++this.activeSelectionGeneration;
-    const candidateGeneration = this.onlineCandidateGeneration;
+    const generation = ++this.selectionRequest;
     const isCurrent = () =>
       canActivate() &&
-      generation === this.activeSelectionGeneration &&
-      candidateGeneration === this.onlineCandidateGeneration &&
+      generation === this.selectionRequest &&
+      this.onlineCandidateAcquisition === undefined &&
       expectedBindingRevision === this.getActiveRevision() &&
       this.pendingOnlineCandidate?.revision === expectedPendingRevision;
     return this.commitQueue.run(async () => {
       if (!isCurrent()) return this.staleSelectionResult(pending.binding.context.matchId);
-      const saved = await this.lkgStore.save(pending.binding.manifest, 'online', {
+      const saved = await this.lkgStore.save(pending.binding.manifest, {
         canCommit: isCurrent,
       });
-      if (!isCurrent() || (!saved.ok && saved.issue.code === 'lkg_commit_stale'))
+      if (!isCurrent() || (saved?.ok === false && saved.issue.code === 'lkg_commit_stale'))
         return this.staleSelectionResult(pending.binding.context.matchId);
       if (!saved.ok) {
         return {
@@ -733,6 +784,10 @@ export class MatchContextController {
           ],
         };
       }
+      await this.persistSelection(
+        { origin: 'online', matchId: pending.binding.context.matchId },
+        isCurrent,
+      );
       this.pendingOnlineCandidate = undefined;
       this.setActive(pending.binding);
       return { ok: true, binding: pending.binding, diagnostics: [] };
@@ -748,7 +803,7 @@ export class MatchContextController {
     source: MatchContextSource,
     allowPlanUpdate: () => boolean = () => false,
   ) {
-    if (this.temporary) return this.staleSelectionResult('');
+    if (this.temporary || this.rehearsalBinding) return this.staleSelectionResult('');
     const active = this.activeBinding;
     const revision = this.getActiveRevision();
     if (!active || isStandaloneLocalMatch(active)) return this.staleSelectionResult('');
@@ -760,12 +815,11 @@ export class MatchContextController {
         this.pendingOnlineCandidate.binding.context.matchId !== active.context.matchId)
     )
       return this.staleSelectionResult(active.context.matchId);
-    const generation = this.onlineCandidateGeneration + 1;
     const result = await this.stageOnlineMatch(active.context.matchId, source);
     if (
       !result.ok ||
       revision !== this.getActiveRevision() ||
-      generation !== this.onlineCandidateGeneration
+      this.onlineCandidateAcquisition !== undefined
     )
       return result;
     const pending = this.pendingOnlineCandidate;
@@ -788,7 +842,7 @@ export class MatchContextController {
     if (!isLocalBinding(active)) return result;
     return this.commitQueue.run(async () => {
       const canCommit = () =>
-        generation === this.onlineCandidateGeneration &&
+        this.onlineCandidateAcquisition === undefined &&
         revision === this.getActiveRevision() &&
         this.pendingOnlineCandidate?.revision === pending.revision;
       if (!canCommit()) return this.staleSelectionResult(current.match.matchId);
@@ -810,21 +864,7 @@ export class MatchContextController {
         return { ...result, binding: this.activeBinding! };
       }
       const context = toMatchDocumentV1(validated.value);
-      const saved = await this.lkgStore.save(validated.value, 'local', {
-        canCommit,
-        localAuthoringMode: 'bound-overlay',
-      });
       if (!canCommit()) return this.staleSelectionResult(current.match.matchId);
-      if (!saved.ok)
-        return {
-          ok: false as const,
-          requestedMatchId: current.match.matchId,
-          diagnostics: [
-            controllerIssue('lkg_persistence_failed', '刷新资料未能保存，请重试。', {
-              storeIssue: saved.issue,
-            }),
-          ],
-        };
       if (!isDeepStrictEqual(active.manifest, validated.value))
         this.setActive({
           ...active,
@@ -841,10 +881,12 @@ export class MatchContextController {
   /** One explicit library action stages fresh data and commits that same selection. */
   async loadOnlineMatch(requestedMatchId: string, source: MatchContextSource) {
     const contextRevision = this.getActiveRevision();
-    const candidateGeneration = this.onlineCandidateGeneration + 1;
     const result = await this.stageOnlineMatch(requestedMatchId, source);
     if (!result.ok) return result;
-    if (candidateGeneration !== this.onlineCandidateGeneration)
+    if (
+      contextRevision !== this.getActiveRevision() ||
+      this.onlineCandidateAcquisition !== undefined
+    )
       return this.staleSelectionResult(requestedMatchId);
     const pending = this.pendingOnlineCandidate;
     if (pending === undefined) {
@@ -861,26 +903,26 @@ export class MatchContextController {
   /** Network refresh only stages a candidate; explicit operator confirmation owns activation. */
   async stageOnlineMatch(requestedMatchId: string, source: MatchContextSource) {
     if (this.temporary) return this.staleSelectionResult(requestedMatchId);
-    const generation = ++this.onlineCandidateGeneration;
-    this.onlineCandidateAcquisition = generation;
+    const acquisition = Symbol();
+    this.onlineCandidateAcquisition = acquisition;
     try {
       const result = await this.stageOnlineCandidate(
         requestedMatchId,
         source,
-        () => generation === this.onlineCandidateGeneration,
+        () => acquisition === this.onlineCandidateAcquisition,
         true,
       );
       if (
         !result.ok &&
         result.diagnostics.some((item) => item.sourceFailure !== undefined) &&
-        generation === this.onlineCandidateGeneration &&
+        acquisition === this.onlineCandidateAcquisition &&
         this.activeBinding !== undefined &&
         !isStandaloneLocalMatch(this.activeBinding) &&
         this.activeBinding.context.matchId === requestedMatchId
       ) {
         await this.commitQueue.run(() => {
           if (
-            generation === this.onlineCandidateGeneration &&
+            acquisition === this.onlineCandidateAcquisition &&
             this.activeBinding !== undefined &&
             !isStandaloneLocalMatch(this.activeBinding) &&
             this.activeBinding.context.matchId === requestedMatchId &&
@@ -900,7 +942,7 @@ export class MatchContextController {
       }
       return result;
     } finally {
-      if (this.onlineCandidateAcquisition === generation)
+      if (this.onlineCandidateAcquisition === acquisition)
         this.onlineCandidateAcquisition = undefined;
     }
   }
@@ -1008,8 +1050,7 @@ export class MatchContextController {
     diagnostics: MatchContextControllerIssue[],
   ): Promise<MatchContextSelectionResult> {
     return this.commitQueue.run(async () => {
-      if (generation !== this.activeSelectionGeneration)
-        return this.staleSelectionResult(requestedMatchId);
+      if (generation !== this.selectionRequest) return this.staleSelectionResult(requestedMatchId);
 
       const current = this.activeBinding;
       if (current?.context.matchId === requestedMatchId) {
@@ -1027,9 +1068,12 @@ export class MatchContextController {
       }
 
       const fallback = await this.lkgStore.read(requestedMatchId);
-      if (generation !== this.activeSelectionGeneration)
-        return this.staleSelectionResult(requestedMatchId);
-      if (fallback.ok) {
+      if (generation !== this.selectionRequest) return this.staleSelectionResult(requestedMatchId);
+      if (fallback.ok && fallback.value.cachedFrom === 'online') {
+        await this.persistSelection(
+          { origin: 'online', matchId: requestedMatchId },
+          () => generation === this.selectionRequest,
+        );
         diagnostics.push(
           controllerIssue('lkg_fallback', '已使用同一 matchId 的 stale Manifest LKG。'),
         );
@@ -1044,7 +1088,7 @@ export class MatchContextController {
       }
       diagnostics.push(
         controllerIssue('lkg_unavailable', '没有可用于该 matchId 的 Manifest LKG。', {
-          storeIssue: fallback.issue,
+          ...(fallback.ok ? {} : { storeIssue: fallback.issue }),
         }),
       );
       return { ok: false, requestedMatchId, diagnostics };

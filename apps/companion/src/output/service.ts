@@ -1,7 +1,7 @@
 import type { RuntimeReduceResult } from '@mizar/core/runtime';
-import type { LiveSnapshotV1, ReliableEventV2 } from '@mizar/protocol/output';
+import type { LiveSnapshotV1 } from '@mizar/protocol/output';
 import type { MatchContextBinding } from '../match-context/index.js';
-import type { ExactSource } from '../match-context/rivalhub-source-state.js';
+import type { ExactSource } from '../match-context/rivalhub-source.js';
 import type { ProgramCommitResult } from '../runtime/program-runtime.js';
 import type { ProjectionBundle } from '../projections/projection-coordinator.js';
 import { createLatestWinsConsumer, type LatestWinsConsumer } from '../runtime/latest-wins.js';
@@ -36,7 +36,7 @@ export interface OutputServiceOptions {
   readonly sink?: ReliableEventSink;
   readonly liveSink?: LiveSnapshotConsumer;
   readonly now?: () => Date;
-  readonly exactSource?: () => ExactSource | undefined;
+  readonly exactSource?: (terminal?: boolean) => ExactSource | undefined;
   readonly isActiveOnlineBinding?: (binding: MatchContextBinding) => boolean;
   readonly onDiagnostic?: (code: string) => void;
   readonly onOutboxLoadError?: (error: unknown) => void;
@@ -137,43 +137,54 @@ export class OutputService {
     if (this.closed || this.trialQuarantined || !this.outbox?.isReady()) return;
     if (!this.isEligibleForStartEnqueue(bundle, activeBinding)) return;
 
-    const authorityRevision = this.options.exactSource?.()?.authorityRevision ?? 1;
-
-    const enqueueKind = (kind: Exclude<ReliableEventV2['kind'], 'map_ended'>) => {
+    const source = this.captureSource(bundle, activeBinding);
+    if (!source) return;
+    const cursor = bundle.program.cursor;
+    const matchScope = JSON.stringify([
+      source.matchId,
+      source.producerInstanceId,
+      source.liveSessionId,
+      source.authorityRevision,
+    ]);
+    const enqueueKind = (kind: 'match_started' | 'map_started') => {
       try {
         const event = buildReliableEventV2({
           kind,
           bundle,
           binding: activeBinding,
           observedAt,
-          authorityRevision,
+          authorityRevision: source.authorityRevision,
         });
-        if (event) this.outbox!.enqueue(event, this.now());
+        if (!event) return false;
+        this.outbox!.enqueue(event, this.now());
+        // Both insert and an existing SQLite key confirm that the event is queued.
+        return true;
       } catch {
         this.options.onDiagnostic?.('event_projection_failed');
+        return false;
       }
     };
 
-    if (bundle.program.series?.status === 'live' && bundle.program.status.identity === 'matched') {
-      const matchScope = `${activeBinding!.context.matchId}:${bundle.program.cursor.producerInstanceId}:${bundle.program.cursor.liveSessionId ?? ''}`;
-      if (this.lastMatchStartedScope !== matchScope) {
-        this.lastMatchStartedScope = matchScope;
-        enqueueKind('match_started');
-      }
+    if (
+      bundle.program.series?.status === 'live' &&
+      bundle.program.status.identity === 'matched' &&
+      this.lastMatchStartedScope !== matchScope &&
+      enqueueKind('match_started')
+    ) {
+      this.lastMatchStartedScope = matchScope;
     }
 
+    const scope = JSON.stringify([matchScope, cursor.mapEpoch, bundle.program.map.name]);
     const lineupReady =
       bundle.operator.activeLineup.ctCount === 5 && bundle.operator.activeLineup.tCount === 5;
     if (
       bundle.program.map.phase === 'live' &&
       lineupReady &&
-      bundle.program.status.identity === 'matched'
+      bundle.program.status.identity === 'matched' &&
+      this.lastMapStartedScope !== scope &&
+      enqueueKind('map_started')
     ) {
-      const scope = `${activeBinding!.context.matchId}:${bundle.program.cursor.producerInstanceId}:${bundle.program.cursor.liveSessionId ?? ''}:${bundle.program.cursor.mapEpoch}:${bundle.program.map.name ?? ''}`;
-      if (this.lastMapStartedScope !== scope) {
-        this.lastMapStartedScope = scope;
-        enqueueKind('map_started');
-      }
+      this.lastMapStartedScope = scope;
     }
 
     void this.flushOutbox();
@@ -249,20 +260,37 @@ export class OutputService {
       currentRoster && (currentRoster.lineupSteam64.length === 10 || !cached)
         ? currentRoster
         : (cached ?? currentRoster);
-    const authorityRevision = this.options.exactSource?.()?.authorityRevision ?? 1;
+    const source = this.captureSource(bundle, binding, true);
+    if (!source) return;
     try {
       const event = buildReliableEventV2({
         kind: 'map_ended',
         bundle,
         binding,
         observedAt,
-        authorityRevision,
+        authorityRevision: source.authorityRevision,
         ...(roster ? { roster } : {}),
       });
       if (event && this.outbox.enqueue(event, this.now())) void this.flushOutbox();
     } catch {
       this.options.onDiagnostic?.('event_projection_failed');
     }
+  }
+
+  private captureSource(
+    bundle: ProjectionBundle,
+    binding: MatchContextBinding | undefined,
+    terminal = false,
+  ): ExactSource | undefined {
+    const source = this.options.exactSource?.(terminal);
+    const cursor = bundle.program.cursor;
+    return source &&
+      source.matchId === binding?.context.matchId &&
+      source.competitionId === binding.context.competition?.competitionId &&
+      source.producerInstanceId === cursor.producerInstanceId &&
+      source.liveSessionId === cursor.liveSessionId
+      ? source
+      : undefined;
   }
 
   private isEligibleForStartEnqueue(

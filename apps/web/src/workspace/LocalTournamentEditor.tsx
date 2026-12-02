@@ -16,10 +16,8 @@ export interface LocalTournamentView {
     readonly matchIds: readonly string[];
   }[];
   readonly matches: readonly MatchDocumentV1[];
-  readonly trashedMatches?: readonly {
-    readonly document: MatchDocumentV1;
-    readonly deletedAt: string | null;
-  }[];
+  readonly archivedMatches?: readonly MatchDocumentV1[];
+  readonly revision?: number;
   readonly inUseMatchId?: string | null;
   readonly canConfirmLocalExit?: boolean;
   readonly selectedMatchId: string | null;
@@ -134,12 +132,14 @@ export function LocalTournamentEditor({
   // Bind the draft to the document and revision actually shown together. Polling
   // must not grant an old draft permission to overwrite a newer match snapshot.
   const revision =
-    selected &&
-    view?.activeLocalMatchId === selected.matchId &&
-    JSON.stringify(view.matches.find((item) => item.matchId === selected.matchId)) ===
-      JSON.stringify(selected)
-      ? view.contextRevision
-      : null;
+    scope === 'candidate'
+      ? (view?.revision ?? null)
+      : selected &&
+          view?.activeLocalMatchId === selected.matchId &&
+          JSON.stringify(view.matches.find((item) => item.matchId === selected.matchId)) ===
+            JSON.stringify(selected)
+        ? view.contextRevision
+        : null;
   const [matchEdit, setMatchEdit] = useState({
     draft: selected ?? null,
     baseline: selected,
@@ -256,7 +256,7 @@ export function LocalTournamentEditor({
                   : '/operator/local-match/save',
                 {
                   ...(scope === 'candidate'
-                    ? { expectedDocument: baseline }
+                    ? { expectedRevision: matchEdit.revision }
                     : { expectedContextRevision: matchEdit.revision }),
                   document: { ...baseline, ...editableMatch(draft) },
                 },

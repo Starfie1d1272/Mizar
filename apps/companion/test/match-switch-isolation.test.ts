@@ -188,6 +188,22 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
 });
 
+function claimedSource(
+  binding: MatchContextBinding,
+  producerInstanceId: string,
+  liveSessionId = 'live-1',
+) {
+  return {
+    baseUrl: 'https://example.com',
+    installationId: 'install-1',
+    competitionId: binding.context.competition!.competitionId,
+    matchId: binding.context.matchId,
+    producerInstanceId,
+    liveSessionId,
+    authorityRevision: 1,
+  };
+}
+
 describe('Direct match switching & source continuity isolation', () => {
   it.each([
     {
@@ -217,6 +233,7 @@ describe('Direct match switching & source continuity isolation', () => {
       });
       const delivered: string[] = [];
       const outputService = new OutputService({
+        exactSource: () => claimedSource(binding, 'prod-1'),
         outbox: new ReliableOutbox(join(dir, 'outbox.json')),
         sink: {
           send: async (e) => {
@@ -345,6 +362,7 @@ describe('Direct match switching & source continuity isolation', () => {
     let sends = 0;
 
     const outputService = new OutputService({
+      exactSource: () => claimedSource(binding, 'prod-inflight'),
       outbox: new ReliableOutbox(join(dir, 'outbox.json')),
       sink: {
         send: async (e) => {
@@ -647,7 +665,7 @@ describe('Direct match switching & source continuity isolation', () => {
       },
     } as never);
 
-    controller.clearActive();
+    await controller.clearActive();
     coordinatorWithSource.setMatchContextBinding(
       makeBinding(matchB),
       runtime.bindContext(matchB, 'online'),
@@ -708,6 +726,7 @@ describe('Direct match switching & source continuity isolation', () => {
       liveSession: { kind: 'bound', liveSessionId: 'live-opbind' },
     });
     const outputService = new OutputService({
+      exactSource: () => claimedSource(binding, 'prod-opbind', 'live-opbind'),
       outbox: new ReliableOutbox(join(dir, 'outbox.json')),
       sink: { send: async () => ({ status: 'accepted' }) },
       now: () => new Date('2026-11-29T00:00:00.000Z'),

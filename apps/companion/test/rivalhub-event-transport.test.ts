@@ -39,7 +39,6 @@ it('skips LIVE send without error when other device occupies match, and resumes 
     stoppedMatchId: () => null,
     isLiveSuppressed: () => suppressed,
     monotonicNow: () => 1000,
-    requireSourceState: () => {},
     isCurrentInstallation: () => true,
     business: (_stage, _payload, fields) => businessEvents.push(fields),
     onDiagnostic: () => {},

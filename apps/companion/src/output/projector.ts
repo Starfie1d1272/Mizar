@@ -372,6 +372,8 @@ export function buildReliableEventV2(input: {
         matchId: binding.context.matchId,
         producerInstanceId: cursor.producerInstanceId,
         liveSessionId: cursor.liveSessionId,
+        ...(input.kind === 'map_ended' ? {} : { authorityRevision: input.authorityRevision }),
+        ...(input.kind === 'map_started' ? { mapEpoch: cursor.mapEpoch } : {}),
         mapId,
         mapName,
         payloadCore,

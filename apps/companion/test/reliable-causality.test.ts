@@ -200,6 +200,16 @@ function makeReduceResult(
   } as unknown as RuntimeReduceResult;
 }
 
+const claimedSource = {
+  baseUrl: 'https://rivalhub.example.com',
+  competitionId: COMP_ID,
+  installationId: 'inst-1',
+  matchId: MATCH_ID,
+  producerInstanceId: 'prod-1',
+  liveSessionId: 'sess-1',
+  authorityRevision: 7,
+};
+
 test('map_ended across unrelated maps and offline workbench exit delivers map_ended with inline players on reconnect (no series_ended)', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-v2-outbox-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -229,15 +239,7 @@ test('map_ended across unrelated maps and offline workbench exit delivers map_en
     outbox,
     sink,
     now: () => new Date(nowMs),
-    exactSource: () => ({
-      baseUrl: 'https://rivalhub.example.com',
-      competitionId: COMP_ID,
-      installationId: 'inst-1',
-      matchId: MATCH_ID,
-      producerInstanceId: 'prod-1',
-      liveSessionId: 'sess-1',
-      authorityRevision: 7,
-    }),
+    exactSource: () => claimedSource,
   });
   t.after(() => output.close());
   await output.start();
@@ -326,7 +328,11 @@ test('stale binding at map end still enqueues map_ended with cached roster, and 
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   const outbox = new ReliableOutbox(join(dir, 'outbox.json'));
-  const output = new OutputService({ outbox, now: () => new Date('2026-11-28T10:00:00.000Z') });
+  const output = new OutputService({
+    outbox,
+    exactSource: () => claimedSource,
+    now: () => new Date('2026-11-28T10:00:00.000Z'),
+  });
   t.after(() => output.close());
   await output.start();
 
@@ -568,7 +574,7 @@ test('HTTP 400 rejection marks one event rejected without blocking subsequent ev
   );
 });
 
-test('idempotencyKey is deterministic and independent of contextRevision and runtimeSeq', () => {
+test('idempotencyKey is deterministic and stable within one authority and map epoch', () => {
   const b1 = makeBinding('rev-1');
   const b2 = makeBinding('rev-99');
   const bundle1 = makeBundle({ runtimeSeq: 10 });
@@ -586,10 +592,19 @@ test('idempotencyKey is deterministic and independent of contextRevision and run
     bundle: bundle2,
     binding: b2,
     observedAt: '2026-11-28T10:01:00.000Z',
-    authorityRevision: 3,
+    authorityRevision: 1,
   });
   assert.ok(e1 && e2);
   assert.equal(e1.idempotencyKey, e2.idempotencyKey);
+  const nextEpoch = buildReliableEventV2({
+    kind: 'map_started',
+    bundle: makeBundle({ mapEpoch: 2 }),
+    binding: b2,
+    observedAt: '2026-11-28T10:01:00.000Z',
+    authorityRevision: 1,
+  });
+  assert.ok(nextEpoch);
+  assert.notEqual(nextEpoch.idempotencyKey, e1.idempotencyKey);
 });
 
 test('map_started expires after 24h while map_ended is retained up to 7 days', async (t) => {
@@ -648,7 +663,11 @@ test('lineup-mismatch display-only mode still enqueues map_ended when binding.fr
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   const outbox = new ReliableOutbox(join(dir, 'outbox.json'));
-  const output = new OutputService({ outbox, now: () => new Date('2026-11-28T10:00:00.000Z') });
+  const output = new OutputService({
+    outbox,
+    exactSource: () => claimedSource,
+    now: () => new Date('2026-11-28T10:00:00.000Z'),
+  });
   t.after(() => output.close());
   await output.start();
 
@@ -700,12 +719,16 @@ test('lineup-mismatch display-only mode still enqueues map_ended when binding.fr
   }
 });
 
-test('match_started enqueues idempotently even if first live frame was skipped as stale', async (t) => {
+test('match_started retries after a failed insert and deduplicates after SQLite commits', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-v2-match-start-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   const outbox = new ReliableOutbox(join(dir, 'outbox.json'));
-  const output = new OutputService({ outbox, now: () => new Date('2026-11-28T10:00:00.000Z') });
+  const output = new OutputService({
+    outbox,
+    exactSource: () => claimedSource,
+    now: () => new Date('2026-11-28T10:00:00.000Z'),
+  });
   t.after(() => output.close());
   await output.start();
 
@@ -719,12 +742,22 @@ test('match_started enqueues idempotently even if first live frame was skipped a
   );
   assert.equal(outbox.records().filter((r) => r.event.kind === 'match_started').length, 0);
 
-  // Next frame is fresh -> match_started still enqueues without needing series.status transition.
+  const enqueue = outbox.enqueue.bind(outbox);
+  outbox.enqueue = () => {
+    throw new Error('simulated SQLite write failure');
+  };
+  const valid = makeBundle({
+    seriesStatus: 'live',
+    mapPhase: 'warmup',
+    telemetry: 'fresh',
+    runtimeSeq: 11,
+  });
+  const result = makeReduceResult('2026-11-28T10:00:05.000Z', []);
+  output.afterRuntimeMutation(result, valid, binding);
+  assert.equal(outbox.records().filter((r) => r.event.kind === 'match_started').length, 0);
 
-  output.afterRuntimeMutation(
-    makeReduceResult('2026-11-28T10:00:05.000Z', []),
-    makeBundle({ seriesStatus: 'live', mapPhase: 'warmup', telemetry: 'fresh', runtimeSeq: 11 }),
-    binding,
-  );
+  outbox.enqueue = enqueue;
+  output.afterRuntimeMutation(result, valid, binding);
+  output.afterRuntimeMutation(result, valid, binding);
   assert.equal(outbox.records().filter((r) => r.event.kind === 'match_started').length, 1);
 });

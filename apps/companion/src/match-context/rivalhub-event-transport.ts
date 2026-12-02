@@ -13,8 +13,8 @@ import {
   rootNetworkCode,
   type LiveErrorEvidence,
 } from './rivalhub-http-errors.js';
-import { executionKey } from './rivalhub-source-recovery.js';
-import { sameExactSource, type ExactSource, type SourceScope } from './rivalhub-source-state.js';
+import { executionKey } from './rivalhub-source.js';
+import type { ExactSource, SourceScope } from './rivalhub-source.js';
 
 export type LiveFailure = {
   stage: 'fetch' | 'response' | 'read' | 'validate' | 'cancel' | 'parse' | 'acceptance';
@@ -50,6 +50,7 @@ export type RivalHubTransportSource = ExactSource & {
   paused?: boolean;
   livePaused?: boolean;
   draining?: boolean;
+  leaseLost?: boolean;
 };
 
 export interface RivalHubEventTransportHost {
@@ -60,7 +61,6 @@ export interface RivalHubEventTransportHost {
   stoppedMatchId: () => string | null;
   isLiveSuppressed: (snapshot: LiveSnapshotV1) => boolean;
   monotonicNow: () => number;
-  requireSourceState: () => void;
   isCurrentInstallation: (scope: SourceScope) => boolean;
   business: (
     stage: 'business_live' | 'business_reliable',
@@ -81,7 +81,6 @@ function httpControlFailure(status: number): string {
 }
 
 export class RivalHubEventTransport {
-  private readonly liveInFlight = new Map<RivalHubTransportSource, Set<Promise<void>>>();
   private readonly state: RivalHubDeliveryState = {
     controlFailure: null,
     controlFailureKey: null,
@@ -155,13 +154,6 @@ export class RivalHubEventTransport {
         now - this.state.lastAcceptedAt < 15_000,
       reason: this.state.liveDelivery.reason,
     };
-  }
-
-  async awaitLiveInFlight(identity: ExactSource): Promise<void> {
-    const requests = [...this.liveInFlight.entries()]
-      .filter(([source]) => sameExactSource(source, identity))
-      .flatMap(([, pending]) => [...pending]);
-    await Promise.allSettled(requests);
   }
 
   async sendReliableV2(
@@ -264,22 +256,6 @@ export class RivalHubEventTransport {
   }
 
   async sendLive(snapshot: LiveSnapshotV1): Promise<void> {
-    this.host.requireSourceState();
-    const source = this.host.source();
-    const pending = this.sendLiveOnce(snapshot);
-    if (!source) return pending;
-    const inFlight = this.liveInFlight.get(source) ?? new Set<Promise<void>>();
-    inFlight.add(pending);
-    this.liveInFlight.set(source, inFlight);
-    try {
-      await pending;
-    } finally {
-      inFlight.delete(pending);
-      if (!inFlight.size) this.liveInFlight.delete(source);
-    }
-  }
-
-  private async sendLiveOnce(snapshot: LiveSnapshotV1): Promise<void> {
     // Claiming a source does not establish the website's map/identity evidence.
     // Keep the disposable lane behind the reliable start acknowledgement, also
     // after re-claim, generation advance and map change. No old snapshot is queued.

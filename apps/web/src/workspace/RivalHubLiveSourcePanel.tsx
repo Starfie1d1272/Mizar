@@ -1,6 +1,5 @@
 import { isDesktopHost } from './desktop-transport';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MatchSourceRecovery } from '@mizar/protocol/operator';
 import { desktopInvoke } from './client';
 import { Button, Dialog } from '../ui/primitives';
 import { syncHealthText, type SyncHealth } from './sync-health';
@@ -21,9 +20,6 @@ type Connection = {
   activeSourceMatchId: string | null;
   activeDeviceName: string | null;
   stoppedMatchId?: string | null;
-  sourceState?: 'ready' | 'unavailable';
-  matchSourceRecovery?: MatchSourceRecovery | null;
-  sourceCleanup?: { coverageUnknown?: number } | null;
   lastRefreshAt?: string | null;
   refreshError?: string | null;
   syncHealth?: SyncHealth;
@@ -48,9 +44,7 @@ function feedbackResolved(feedback: SyncFeedback, connection: Connection): boole
       return Boolean(
         connection.activeMatchId &&
         connection.stoppedMatchId === connection.activeMatchId &&
-        connection.activeSourceMatchId !== connection.activeMatchId &&
-        connection.sourceState === 'ready' &&
-        connection.matchSourceRecovery !== 'local_handoff',
+        connection.activeSourceMatchId !== connection.activeMatchId,
       );
     case '/operator/rivalhub/refresh':
       return Boolean(
@@ -95,12 +89,6 @@ function nextAction(connection: Connection): SyncAction | null {
   }
   if (connection.sourceReady !== true || !connection.activeMatchId) return null;
   if (connection.activeDeviceName) return { label: '接管本场网站同步', takeover: true };
-  if (
-    connection.activeSourceMatchId !== connection.activeMatchId &&
-    connection.matchSourceRecovery &&
-    connection.matchSourceRecovery !== 'idle'
-  )
-    return null;
   if (connection.stoppedMatchId === connection.activeMatchId)
     return { label: '恢复本场网站同步', command: '/operator/rivalhub/source/resume' };
   if (reason === 'context_stale' || reason === 'context_conflict')
@@ -200,14 +188,6 @@ function resolveSyncState(
   if (connection.activeMatchId && connection.stoppedMatchId === connection.activeMatchId)
     return { key: 'stopped', detailText: '本机网站同步已停止。' };
   if (connection.activeSourceMatchId !== connection.activeMatchId || !connection.activeMatchId) {
-    if (
-      connection.activeMatchId &&
-      (connection.matchSourceRecovery === 'local_handoff' ||
-        connection.matchSourceRecovery === 'remote_cleanup')
-    )
-      return { key: 'syncing', detailText: '正在后台核对本场网站同步。' };
-    if (connection.matchSourceRecovery === 'retained')
-      return { key: 'attention', detailText: '本场网站同步待核对，原记录已保留。' };
     const status = connection.syncHealth?.status;
     return {
       key: status === 'attention' ? 'attention' : status === 'waiting' ? 'syncing' : 'inactive',
@@ -449,9 +429,6 @@ export function RivalHubLiveSourcePanel({
       ) : null}
       <details>
         <summary>比赛资料与诊断</summary>
-        {(connection?.sourceCleanup?.coverageUnknown ?? 0) > 0 ? (
-          <p>部分网站数据的完整性待核对，原记录已保留。</p>
-        ) : null}
         <RivalHubSyncControls />
         <SupportExport />
       </details>

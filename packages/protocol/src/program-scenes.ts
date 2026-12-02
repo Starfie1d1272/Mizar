@@ -5,7 +5,6 @@ import { projectionCursorSchema } from './shared.js';
 
 export const productionExitEvidenceSchema = z.object({
   obsExitState: z.enum(['idle', 'pending', 'confirmed', 'unconfirmed']),
-  releaseHandoffState: z.enum(['idle', 'pending', 'recorded', 'confirmed', 'unconfirmed']),
 });
 export type ProductionExitEvidence = z.infer<typeof productionExitEvidenceSchema>;
 
