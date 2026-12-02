@@ -135,6 +135,54 @@ describe('Resource Store (single-pointer atomic layout)', () => {
     expect((await readStream(read.stream)).toString('utf8')).toBe('stable-bytes');
   });
 
+  it('activates the verified pending pack when safe and prunes the previous version', async () => {
+    let allow = true;
+    const { root, store } = await setup(async (commit) => {
+      if (!allow) return false;
+      await commit();
+      return true;
+    });
+    await store.repair(PACK_ID, prepare('1.0.0'));
+    allow = false;
+    await expect(store.repair(PACK_ID, prepare('1.1.0', 'pending-bytes'))).rejects.toThrow(
+      'resource_activation_deferred',
+    );
+    await expect(store.activatePending()).resolves.toBe(false);
+
+    allow = true;
+    await expect(store.activatePending()).resolves.toBe(true);
+    expect(store.getStatus(PACK_ID)).toMatchObject({
+      phase: 'ready',
+      activeVersion: '1.1.0',
+      failure: null,
+    });
+    const read = await store.read(PACK_ID, 'replay/video.mp4');
+    expect((await readStream(read.stream)).toString('utf8')).toBe('pending-bytes');
+    const entries = await readdir(join(root, 'epl-default'));
+    expect(entries).not.toContain('1.0.0');
+    expect(entries).not.toContain('pending.json');
+  });
+
+  it('promotes a deferred pack on restart', async () => {
+    const { root, store } = await setup(async () => false);
+    await expect(store.repair(PACK_ID, prepare('1.0.0'))).rejects.toThrow(
+      'resource_activation_deferred',
+    );
+    await store.close();
+
+    const reopened = await ResourceStore.open({ root, activateWhenSafe: async () => false });
+    stores.push(reopened);
+    expect(reopened.getStatus(PACK_ID)).toMatchObject({
+      phase: 'ready',
+      activeVersion: '1.0.0',
+      failure: null,
+    });
+    const packRoot = join(root, 'epl-default');
+    const pointer = JSON.parse(await readFile(join(packRoot, 'current.json'), 'utf8'));
+    expect(pointer.directory).toBe('1.0.0');
+    expect(await readdir(packRoot)).not.toContain('pending.json');
+  });
+
   it('preserves active version and cleans staging when repair fails (e.g. SHA-256 mismatch)', async () => {
     const { root, store } = await setup();
     await store.repair(PACK_ID, prepare('1.0.0', 'stable-bytes'));

@@ -937,7 +937,11 @@ export class MusicDirector implements MusicMixerControl {
     const now = this.now();
     if (this.pendingOpening && this.pendingOpening.expires < now) this.pendingOpening = null;
     // Facts still invalidate every 100 ms; steady media polling is bounded, fades remain smooth.
-    const interval = Object.keys(this.fades).length || this.preview.busy ? 100 : 250;
+    const interval = this.status.failure
+      ? 5000
+      : Object.keys(this.fades).length || this.preview.busy
+        ? 100
+        : 250;
     if (!explicit && !changed && !this.pendingOpening && this.now() - this.lastPoll < interval)
       return;
     this.lastPoll = this.now();

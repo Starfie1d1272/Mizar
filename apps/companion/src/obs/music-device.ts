@@ -220,10 +220,8 @@ async function findMusicInput(
   if (!valid()) throw new Error('music_cancelled');
   if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
     throw new Error('music_collection_inactive');
-  const scope = await obs.ownershipScope?.();
   const uuid = store.state.sources[layer];
   if (!uuid) return null;
-  if (scope && store.state.sourceScopes[layer] !== scope) throw new Error('music_source_conflict');
   const inputs = (await obs.call('GetInputList')).inputs;
   if (!Array.isArray(inputs)) throw new Error('music_source_conflict');
   const matches = inputs.filter((input) => input.inputUuid === uuid);
@@ -270,7 +268,6 @@ async function prepareMusicResources(
   assertCurrent();
   if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
     throw new Error('music_collection_inactive');
-  const scope = (await obs.ownershipScope?.()) ?? null;
   const name = layer === 'bgm' ? '音乐' : '音效';
   const registered = await obs.managedInputIdentity?.(name);
   const expected = store.state.sources[layer];
@@ -295,7 +292,7 @@ async function prepareMusicResources(
     ? inputs.find((input) => input.inputUuid === registered.uuid)
     : undefined;
   if (
-    (known && (store.state.sourceScopes[layer] !== scope || (managed && known !== managed))) ||
+    (known && managed && known !== managed) ||
     (registered && registered.kind !== 'ffmpeg_source')
   )
     throw new Error('music_source_conflict');
@@ -350,11 +347,10 @@ async function prepareMusicResources(
       await write('SetSceneItemEnabled', { ...ref, sceneItemEnabled: true });
   }
   assertCurrent();
-  if (expected !== uuid || store.state.sourceScopes[layer] !== scope) {
+  if (expected !== uuid) {
     const inputUuid = uuid;
     await store.commitSourceReplacement(layer, (state) => {
       state.sources[layer] = inputUuid;
-      state.sourceScopes[layer] = scope;
     });
   }
 }

@@ -154,6 +154,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
   });
   const flushOperationDiagnostics = registerOperationDiagnostics(app, sessionJournal, controlState);
   connectWebsiteBusinessEvidence(options.rivalhubConnection, businessJournal, sessionJournal);
+  let readResources: ReturnType<typeof registerResourceRuntime> = () => undefined;
   registerCompanionStaticWeb(app, options.webRoot, () => readResources());
   const hudConfigStore = createHudConfigRuntime(
     app.log,
@@ -314,7 +315,14 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     }),
     onModeChange: (mode) => {
       if (mode === 'live') options.updates?.yieldAutoDownload();
-      else if (mode === 'preparation') void options.updates?.resumeAutoDownload();
+      else if (mode === 'preparation') {
+        void options.updates?.resumeAutoDownload();
+        queueMicrotask(() => {
+          void readResources()
+            ?.activatePending()
+            .catch(() => {});
+        });
+      }
     },
     warn: (details, message) => app.log.warn(details, message),
     error: (details, message) => app.log.error(details, message),
@@ -340,14 +348,13 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     tournamentPath: options.localTournamentPath,
     onRuntimeCommit: publishRuntimeCommit,
   });
-  const readResources: ReturnType<typeof registerResourceRuntime> = options.resources
-    ? registerResourceRuntime(app, {
-        config: options.resources,
-        product: options.productRuntime,
-        originPolicy: () => originPolicy,
-        activateWhenSafe: production.withResourceActivation,
-      })
-    : () => undefined;
+  if (options.resources)
+    readResources = registerResourceRuntime(app, {
+      config: options.resources,
+      product: options.productRuntime,
+      originPolicy: () => originPolicy,
+      activateWhenSafe: production.withResourceActivation,
+    });
   const updateExit =
     options.updates && options.productRuntime
       ? registerUpdateRoutes(app, {

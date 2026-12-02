@@ -40,10 +40,6 @@ const stateSchema = z
     held: z.boolean(),
     holdReason: z.enum(['external', 'stop']).optional(),
     stingerHeld: z.boolean().optional(),
-    sourceScopes: z
-      .object({ bgm: z.string().nullable(), stinger: z.string().nullable() })
-      .strict()
-      .default({ bgm: null, stinger: null }),
     sources: z.object({ bgm: z.string().nullable(), stinger: z.string().nullable() }).strict(),
     bgm: playbackSchema.nullable(),
     stinger: playbackSchema.nullable(),
@@ -62,6 +58,7 @@ const legacyStateSchema = z
     desktopMonitorOriginal: z.unknown().optional(),
     monitorConfigured: z.unknown().optional(),
     sourceInitialization: z.unknown().optional(),
+    sourceScopes: z.unknown().optional(),
   })
   .passthrough()
   .transform((value) => {
@@ -71,10 +68,11 @@ const legacyStateSchema = z
     delete value.desktopMonitorOriginal;
     delete value.monitorConfigured;
     delete value.sourceInitialization;
+    delete value.sourceScopes;
     return value;
   });
 export type MusicState = z.infer<typeof stateSchema>;
-export type MusicSourceState = Pick<MusicState, 'sources' | 'sourceScopes'>;
+export type MusicSourceState = Pick<MusicState, 'sources'>;
 export interface MusicConfigPersistence {
   read(): Promise<{ config: MusicConfig; revision: string; automaticEnabled: boolean }>;
   readApplied?(): Promise<{ config: MusicConfig; revision: string; automaticEnabled: boolean }>;
@@ -112,7 +110,6 @@ export class MusicStore {
     muted: false,
     monitorPreference: true,
     held: false,
-    sourceScopes: { bgm: null, stinger: null },
     sources: { bgm: null, stinger: null },
     bgm: null,
     stinger: null,

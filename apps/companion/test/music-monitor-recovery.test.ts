@@ -299,7 +299,6 @@ test('default device, custom scene items, auto-prepare stinger, audition lifecyc
           stingerPrepared = true;
           await s.commitSourceReplacement(layer, (state) => {
             state.sources.stinger = 'stinger-uuid';
-            state.sourceScopes.stinger = 'owned-collection';
           });
         }
       },
@@ -352,7 +351,6 @@ test('default device, custom scene items, auto-prepare stinger, audition lifecyc
   await rig.store.update((s) => {
     s.monitorPreference = false;
     s.sources.bgm = 'bgm-uuid';
-    s.sourceScopes.bgm = 'owned-collection';
   });
 
   const makeReq = (operation: number, action: 'start' | 'stop' = 'start'): MusicPreviewRequest => ({
@@ -463,8 +461,6 @@ test('monitorPreference is the single source of truth across mixed/failed writes
   await rig.store.update((s) => {
     s.sources.bgm = 'bgm-uuid';
     s.sources.stinger = 'stinger-uuid';
-    s.sourceScopes.bgm = 'owned-collection';
-    s.sourceScopes.stinger = 'owned-collection';
   });
 
   // prepare() immediately applies monitorPreference to prepared sources.
@@ -581,6 +577,68 @@ test('legacy music state keeps controls and drops retired source initialization'
   );
 });
 
+test('legacy runtime source scopes do not block reusing or replacing a managed music input', async (t) => {
+  const directory = await mkdtemp(join(await realpath(tmpdir()), 'mizar-music-scope-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = new MusicStore(directory);
+  const { config, configRevision: revision, ...runtime } = store.state;
+  const path = join(directory, 'runtime.json');
+  await writeFile(
+    path,
+    JSON.stringify({
+      ...runtime,
+      sources: { bgm: 'existing-bgm', stinger: null },
+      sourceScopes: { bgm: 'old-collection-scope', stinger: null },
+    }),
+  );
+  await store.bindPersistence({
+    read: async () => ({ config, revision, automaticEnabled: true }),
+    commit: async () => assert.fail('Unexpected music configuration write'),
+  });
+  assert.equal(store.ready, true);
+
+  let uuid = 'existing-bgm';
+  const sceneName = obsDesiredScenes('http://127.0.0.1:3000')[0]!.sceneName;
+  const device = createMusicDevice({
+    ownershipScope: async () => 'current-collection-scope',
+    managedInputIdentity: async (name) =>
+      name === sceneName ? { uuid: 'scene', kind: 'scene' } : { uuid, kind: 'ffmpeg_source' },
+    async call(method) {
+      switch (method) {
+        case 'GetSceneCollectionList':
+          return { currentSceneCollectionName: OBS_COLLECTION };
+        case 'GetInputList':
+          return { inputs: [{ inputUuid: uuid, inputName: '音乐', inputKind: 'ffmpeg_source' }] };
+        case 'GetSceneList':
+          return { scenes: [{ sceneName, sceneUuid: 'scene' }] };
+        case 'GetSceneItemList':
+          return {
+            sceneItems: [
+              {
+                sourceUuid: uuid,
+                sceneItemId: 1,
+                sceneItemEnabled: true,
+                sceneItemTransform: { boundsType: 'OBS_BOUNDS_NONE', scaleX: 0, scaleY: 0 },
+              },
+            ],
+          };
+        default:
+          assert.fail(`Unexpected OBS call: ${method}`);
+      }
+    },
+  });
+  assert.equal(await device.hasSource(store, 'bgm', () => true), true);
+  await device.prepareResources(store, 'bgm', () => true);
+  assert.equal(store.state.sources.bgm, 'existing-bgm');
+
+  uuid = 'replacement-bgm';
+  await device.prepareResources(store, 'bgm', () => true);
+  assert.equal(store.state.sources.bgm, uuid);
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  assert.equal(saved.sources.bgm, uuid);
+  assert.equal('sourceScopes' in saved, false);
+});
+
 test('automatic music recovers after an offline connection, and manual pause and seek fail safely', async (t) => {
   // Offline OBS produces zero automatic RPCs and recovers cleanly on reconnect.
   const directory = await mkdtemp(join(await realpath(tmpdir()), 'mizar-music-offline-'));
@@ -589,7 +647,6 @@ test('automatic music recovers after an offline connection, and manual pause and
   await store.load();
   await store.update((s) => {
     s.sources.bgm = 'owned-source';
-    s.sourceScopes.bgm = 'owned-collection';
   });
   let now = 0;
   let obsOffline = true;
@@ -645,10 +702,16 @@ test('automatic music recovers after an offline connection, and manual pause and
   assert.equal(offlineDirector.get().connection, 'unavailable');
 
   obsOffline = false;
-  now += 5000;
+  now += 4999;
+  await offlineDirector.tick();
+  assert.equal(sessionAttempts, 1);
+  now += 1;
   await offlineDirector.tick();
   assert.equal(offlineDirector.get().connection, 'connected');
   assert.equal(offlineDirector.get().failure, null);
+  now += 250;
+  await offlineDirector.tick();
+  assert.equal(sessionAttempts, 3);
 
   // Manual pause & seek fail closed to unknown control on write failure.
   const track = { id: `${'c'.repeat(64)}.mp3`, name: 'Track', startMs: 0, endMs: null, gain: 1 };
@@ -685,7 +748,6 @@ test('automatic music recovers after an offline connection, and manual pause and
   rig.store.trackPath = async () => '/tmp/fake-track.mp3';
   await rig.store.update((s) => {
     s.sources.bgm = 'bgm-uuid';
-    s.sourceScopes.bgm = 'owned-collection';
     s.config.groups.waiting = { ...s.config.groups.waiting, enabled: true, tracks: [track] };
   });
   await rig.director.manualPlay('waiting', track.id);
