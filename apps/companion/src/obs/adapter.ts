@@ -1226,28 +1226,9 @@ export class ObsAdapter {
       if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
       await this.outputs.read();
       if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
-      const liveRepair = !reset && this.outputs.hasRunningOutput();
+      const liveRepair = this.outputs.hasRunningOutput();
       const outputEpoch = this.outputs.outputEpoch;
       const checkOutput = () => {
-        if (reset) {
-          const { stream, record } = this.outputs.snapshot();
-          if (
-            [stream, record].some(
-              (output) =>
-                output.active === true ||
-                output.pending ||
-                output.phase === 'starting' ||
-                output.phase === 'stopping',
-            )
-          )
-            throw new ObsVideoError('video_output_active', '请停止 OBS 推流和录像后再重置场景。');
-          if (stream.active !== false || record.active !== false)
-            throw new ObsVideoError(
-              'outputs_unknown',
-              '无法确认 OBS 推流和录像状态，请重新连接后重试。',
-            );
-          return;
-        }
         if (liveRepair) return;
         const reason = this.outputs.captureWarmupBlockReason();
         if (reason || this.outputs.outputEpoch !== outputEpoch)
@@ -1262,8 +1243,7 @@ export class ObsAdapter {
         checkOutput();
         if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
       };
-      if (reset) checkOutput();
-      else if (!liveRepair) await this.withObs(confirmOutput);
+      if (!liveRepair) await this.withObs(confirmOutput);
       const preparationObs = (connection: ObsRpc): ObsRpc => {
         const assertPreparation = () => {
           if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
@@ -1314,7 +1294,7 @@ export class ObsAdapter {
         async (connection, endpoint) => {
           const obs = preparationObs(connection);
           await requireSupportedObs(obs);
-          await obs.prepareManagedCollection?.(true, writePolicy(obs), !reset);
+          await obs.prepareManagedCollection?.(true, writePolicy(obs));
           if (reset) await obs.resetManagedCollection?.(obs);
           else if (!liveRepair)
             await this.captureWarmup?.recoverCurrentCollection(

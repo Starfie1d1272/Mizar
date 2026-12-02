@@ -121,14 +121,7 @@ export function ObsSettings() {
     const path = await desktopInvoke('select_obs_executable');
     if (path) await obsCommand('configure', { executablePath: path });
   }
-  const outputActive = Boolean(connected && (obs.streaming === true || obs.recording === true));
-  const outputUnknown = Boolean(
-    connected &&
-    (typeof obs.streaming !== 'boolean' ||
-      typeof obs.recording !== 'boolean' ||
-      obs.findings.some((item) => item.code === 'output_query_failed')),
-  );
-  const outputBlocked = outputActive || outputUnknown;
+
   async function action(run: () => Promise<unknown>) {
     if (busy) return;
     setBusy(true);
@@ -200,25 +193,12 @@ export function ObsSettings() {
       {connected && !preparing && preparation.phase === 'failed' ? (
         <StatusBanner tone="warning">
           {preparation.message}
-          <Button disabled={busy || outputBlocked} onClick={() => void action(prepareObs)}>
+          <Button disabled={busy} onClick={() => void action(prepareObs)}>
             重试自动配置
           </Button>
         </StatusBanner>
       ) : null}
-      {connected && outputActive && obs.findings.length > 0 ? (
-        <StatusBanner tone="info">正在直播或录制，停止输出后可配置 Mizar 场景。</StatusBanner>
-      ) : null}
-      {outputUnknown && !outputActive ? (
-        <StatusBanner tone="info">
-          OBS 已连接，但直播或录制状态尚未确认。请在 OBS 核对后重新检查，确认未输出后再配置场景。
-          <Button
-            disabled={busy || preparing}
-            onClick={() => void action(() => obsCommand('check'))}
-          >
-            重新检查输出状态
-          </Button>
-        </StatusBanner>
-      ) : null}
+
       <div className="obs-settings-columns">
         <div className="obs-settings-column">
           <Panel className="settings-card">
@@ -473,31 +453,25 @@ export function ObsSettings() {
                       </>
                     ) : null}
                   </details>
-                  {versionFinding ||
-                  preparing ||
-                  outputUnknown ||
-                  (programIssue && !obs.findings.length) ? null : (
+                  {versionFinding || preparing || (programIssue && !obs.findings.length) ? null : (
                     <StatusBanner tone={obs.findings.length ? 'warning' : 'success'}>
-                      {(obs.streaming || obs.recording) && obs.findings.length > 0
-                        ? 'OBS 正在输出，当前配置问题请在停止推流与录制后处理。'
-                        : obs.findings.some((item) => item.code === 'collection_inactive')
-                          ? '当前使用其他场景集合。可点击下方按钮配置 Mizar 场景。'
-                          : obs.findings.some((item) => item.code === 'source_kind_conflict')
-                            ? 'Mizar 来源名称与自定义来源冲突，请先在 OBS 重命名冲突来源。'
-                            : sceneRepairNeeded
-                              ? 'Mizar 场景尚未就绪，可点击下方按钮配置并复查。'
-                              : obs.findings.some((item) => item.code === 'video_settings')
-                                ? '请在 OBS「设置 → 视频」将画布和输出设为 1920×1080，常用 FPS 设为 60。返回后自动检查。'
-                                : obs.findings.some((item) => item.code === 'transition_missing')
-                                  ? '请在 OBS「场景转场」中添加淡化和直接切换。'
-                                  : obs.findings.some((item) => item.code.startsWith('audio_game_'))
-                                    ? obs.findings.find((item) =>
-                                        item.code.startsWith('audio_game_'),
-                                      )?.message
-                                    : obs.findings.some((item) => item.code.includes('audio'))
-                                      ? '请到声音设置核对采集设备、静音与音频恢复；在 OBS 核对输出音轨并录制试听。'
-                                      : (obs.findings[0]?.message ??
-                                        'Mizar 配置检查通过，请核对实际音画。')}
+                      {obs.findings.some((item) => item.code === 'collection_inactive')
+                        ? '当前使用其他场景集合。可点击下方按钮配置 Mizar 场景。'
+                        : obs.findings.some((item) => item.code === 'source_kind_conflict')
+                          ? 'Mizar 来源名称与自定义来源冲突，请先在 OBS 重命名冲突来源。'
+                          : sceneRepairNeeded
+                            ? 'Mizar 场景尚未就绪，可点击下方按钮配置并复查。'
+                            : obs.findings.some((item) => item.code === 'video_settings')
+                              ? '请在 OBS「设置 → 视频」将画布和输出设为 1920×1080，常用 FPS 设为 60。返回后自动检查。'
+                              : obs.findings.some((item) => item.code === 'transition_missing')
+                                ? '请在 OBS「场景转场」中添加淡化和直接切换。'
+                                : obs.findings.some((item) => item.code.startsWith('audio_game_'))
+                                  ? obs.findings.find((item) => item.code.startsWith('audio_game_'))
+                                      ?.message
+                                  : obs.findings.some((item) => item.code.includes('audio'))
+                                    ? '请到声音设置核对采集设备、静音与音频恢复；在 OBS 核对输出音轨并录制试听。'
+                                    : (obs.findings[0]?.message ??
+                                      'Mizar 配置检查通过，请核对实际音画。')}
                     </StatusBanner>
                   )}
                   {!versionFinding && !preparing ? (
@@ -506,7 +480,7 @@ export function ObsSettings() {
                         <Button
                           variant="primary"
                           loading={busy || preparing}
-                          disabled={busy || preparing || outputBlocked}
+                          disabled={busy || preparing}
                           onClick={() =>
                             void action(async () => {
                               await prepareObs();
@@ -517,10 +491,7 @@ export function ObsSettings() {
                           配置 Mizar 场景
                         </Button>
                       ) : null}
-                      <Button
-                        disabled={busy || preparing || outputBlocked}
-                        onClick={() => setResetOpen(true)}
-                      >
+                      <Button disabled={busy || preparing} onClick={() => setResetOpen(true)}>
                         重置 Mizar 默认场景
                       </Button>
                     </div>
@@ -563,7 +534,7 @@ export function ObsSettings() {
             <Button
               variant="primary"
               loading={busy || preparing}
-              disabled={busy || preparing || outputBlocked}
+              disabled={busy || preparing}
               onClick={() => {
                 setResetOpen(false);
                 void action(async () => {

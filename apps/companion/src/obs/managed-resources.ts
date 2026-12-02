@@ -135,7 +135,6 @@ export class ManagedObsResources {
       allowChange: boolean,
       writer: ObsRpc,
       dispatch: ObsRpc['call'],
-      guardVideoOutputs = true,
     ): Promise<void> => {
       const saved = (await this.load())[endpoint];
       const collection = await raw.call('GetSceneCollectionList');
@@ -148,8 +147,7 @@ export class ManagedObsResources {
       const original = collection.currentSceneCollectionName;
       const exists = collection.sceneCollections.includes(OBS_COLLECTION);
       if (!allowChange && (!exists || original !== OBS_COLLECTION)) throw unconfirmed();
-      if (guardVideoOutputs && (!exists || original !== OBS_COLLECTION))
-        await assertNoVideoOutput(raw);
+      if (!exists || original !== OBS_COLLECTION) await assertNoVideoOutput(raw);
 
       let returnTo = saved?.returnTo;
       const saveReturn = allowChange && !returnTo && original !== OBS_COLLECTION;
@@ -167,7 +165,7 @@ export class ManagedObsResources {
             await this.save(base);
             registry = base;
           }
-          if (guardVideoOutputs) await assertNoVideoOutput(writer);
+          await assertNoVideoOutput(writer);
           await dispatch(
             exists ? 'SetCurrentSceneCollection' : 'CreateSceneCollection',
             { sceneCollectionName: OBS_COLLECTION },
@@ -186,7 +184,7 @@ export class ManagedObsResources {
           try {
             const current = (await raw.call('GetSceneCollectionList')).currentSceneCollectionName;
             if (current !== original && switched && current === OBS_COLLECTION) {
-              if (guardVideoOutputs) await assertNoVideoOutput(writer);
+              await assertNoVideoOutput(writer);
               await dispatch('SetCurrentSceneCollection', { sceneCollectionName: original });
             }
             if (
@@ -367,10 +365,8 @@ export class ManagedObsResources {
           const { inputs, scenes } = await inventory();
           return hasRegisteredIdentity(registry, inputs, scenes);
         },
-        prepareManagedCollection: (allowChange, writer, guardVideoOutputs) => {
-          const task = this.initialization.then(() =>
-            prepare(allowChange, writer, dispatch, guardVideoOutputs),
-          );
+        prepareManagedCollection: (allowChange, writer) => {
+          const task = this.initialization.then(() => prepare(allowChange, writer, dispatch));
           this.initialization = task.catch(() => undefined);
           return task;
         },

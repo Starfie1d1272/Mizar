@@ -54,11 +54,7 @@ export interface ObsRpc {
   };
   managedInputIdentity?(name: string): Promise<{ uuid: string; kind: string } | null>;
   observeManagedResources?(): Promise<boolean>;
-  prepareManagedCollection?(
-    allowChange: boolean,
-    writer: ObsRpc,
-    guardVideoOutputs?: boolean,
-  ): Promise<void>;
+  prepareManagedCollection?(allowChange: boolean, writer: ObsRpc): Promise<void>;
   resetManagedCollection?(writer: ObsRpc): Promise<void>;
   activateManagedCollection?(): Promise<void>;
   restoreManagedCollection?(): Promise<void>;

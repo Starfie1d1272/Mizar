@@ -888,7 +888,7 @@ it('adopts existing dedicated collection, preserves extra scenes, conflicting cu
   expect(f.writes).not.toContain('RemoveSourceFilter');
 });
 
-it('resets only the dedicated collection and rejects reset while streaming or recording', async () => {
+it('resets only the dedicated collection in place even while streaming or recording', async () => {
   const f = await rig();
   const personal = f.scenes.get('个人');
   const waiting = obsDesiredScenes('http://127.0.0.1:3000')[0]!.sceneName;
@@ -899,19 +899,7 @@ it('resets only the dedicated collection and rejects reset while streaming or re
   f.state.sceneItems.set(waiting, [
     { sceneItemId: 1, sourceName: '用户贴片', sourceUuid: 'custom', sceneItemEnabled: true },
   ]);
-  const adapter = new ObsAdapter(f.store, 'http://127.0.0.1:3000');
-  cleanups.push(() => adapter.close());
   f.state.output = true;
-  await expect(
-    adapter.ensure(
-      () => 'waiting',
-      () => true,
-      undefined,
-      true,
-    ),
-  ).rejects.toMatchObject({ code: 'video_output_active' });
-  expect(f.state.sceneItems.get(waiting)).toHaveLength(1);
-  f.state.output = false;
   const managed = await f.bind();
   await managed.prepareManagedCollection!(true, managed);
   await managed.resetManagedCollection!(managed);

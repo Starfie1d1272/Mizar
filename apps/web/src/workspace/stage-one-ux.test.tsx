@@ -236,7 +236,7 @@ describe('Stage 1 OBS & finish UX', () => {
     expect(finishCalls).toHaveLength(1);
   });
 
-  it('shows reset dialog in ObsSettings without technical details and reflects backend preparationTask', async () => {
+  it('allows resetting Mizar default scenes in ObsSettings even while streaming and recording, without technical details', async () => {
     const resetCalls: unknown[] = [];
     vi.stubGlobal(
       'fetch',
@@ -249,8 +249,8 @@ describe('Stage 1 OBS & finish UX', () => {
               expectedScene: '游戏画面',
               port: 4455,
               sceneAligned: true,
-              streaming: false,
-              recording: false,
+              streaming: true,
+              recording: true,
               passwordConfigured: false,
               video: null,
               findings: [{ code: 'scene_missing', message: '赛前等待 场景缺失。' }],
