@@ -297,7 +297,9 @@ function registerRoutes(
       if (typeof body?.matchId !== 'string' || body.confirmed !== true)
         return reply.code(400).send({ message: '请确认要处理的本地比赛。' });
       const matchId = body.matchId;
-      const canCommit = () => controller.getActiveBinding()?.context.matchId !== matchId;
+      const canCommit = () =>
+        !controller.isFormalMatchBound(matchId) &&
+        controller.getActiveBinding()?.context.matchId !== matchId;
       try {
         if (operation === 'restore') await store.setArchived(matchId, false);
         else if (canCommit()) await store.setArchived(matchId, true, canCommit);

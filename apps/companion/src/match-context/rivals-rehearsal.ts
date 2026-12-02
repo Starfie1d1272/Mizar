@@ -71,7 +71,7 @@ export class RivalsRehearsal {
     ) => void,
     private readonly fixtureSeriesDriver?: {
       readonly activateFixtureSeriesProgress: (context: MatchContext) => void;
-      readonly clearFixtureSeriesProgress: () => void;
+      readonly clearFixtureRuntime: () => void;
     },
   ) {}
 
@@ -211,15 +211,16 @@ export class RivalsRehearsal {
   }
 
   exitFixtureRuntimeState(): void {
-    this.fixtureSeriesDriver?.clearFixtureSeriesProgress?.();
+    if (this.selectedMatchId === null) return;
     this.selectedMatchId = null;
+    this.fixtureSeriesDriver?.clearFixtureRuntime();
     this.stageIndex = 0;
     this.sceneController?.forceScene('waiting');
   }
 
   stop() {
+    this.exitFixtureRuntimeState();
     this.controller.stopFixture();
-    if (this.selectedMatchId !== null) this.exitFixtureRuntimeState();
     return this.view();
   }
 
@@ -330,9 +331,7 @@ export function registerMatchRehearsal(
     dispatchObservation: ConstructorParameters<typeof RivalsRehearsal>[3];
     runtime: Pick<
       ProgramRuntime,
-      | 'activateFixtureSeriesProgress'
-      | 'clearFixtureSeriesProgress'
-      | 'flushSeriesProgressCheckpoint'
+      'activateFixtureSeriesProgress' | 'resetSession' | 'flushSeriesProgressCheckpoint'
     >;
     refresh: () => void;
     connection: Pick<RivalHubConnection, 'release'> | undefined;
@@ -358,8 +357,8 @@ export function registerMatchRehearsal(
               programRuntime.activateFixtureSeriesProgress(context);
               options.refresh();
             },
-            clearFixtureSeriesProgress: () => {
-              programRuntime.clearFixtureSeriesProgress();
+            clearFixtureRuntime: () => {
+              programRuntime.resetSession(false);
               options.refresh();
             },
           },

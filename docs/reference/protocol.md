@@ -147,7 +147,7 @@ RivalHub 另有业务确认：
 
 来源操作复核 `matchId/contextRevision`。认领丢失响应时，Companion 在同一进程使用原 UUID 和请求体重试，使用网站返回的 authority revision。选场或制作状态变化后收到旧认领响应时，Companion 只释放该精确身份。
 
-Companion 每 15 秒向 RivalHub 的 `POST /api/mizar/renew` 发送比赛、生产实例、会话与 `x-rivalhub-authority`。停止、切场或退出时向 `release` 发一次请求。连接中断时服务端在最后一次续租后 60 秒到期。可靠事件按原采集身份重投。
+Companion 认领时发送 `lease: true` 启用短租约，每 15 秒向 RivalHub 的 `POST /api/mizar/renew` 发送比赛、生产实例、会话与 `x-rivalhub-authority`。停止、切场或退出时向 `release` 发一次请求。连接中断时服务端在最后一次续租后 60 秒到期。可靠事件按原采集身份重投。
 
 首次自动认领和同步资格诊断由 Companion 后台维护。若本场已停用或由另一台设备占用，操作员可以明确恢复或接管。
 

@@ -225,6 +225,10 @@ export class MatchContextController {
     return this.rehearsalBinding ?? this.activeBinding;
   }
 
+  isFormalMatchBound(matchId: string): boolean {
+    return this.activeBinding?.context.matchId === matchId;
+  }
+
   getActiveDocumentEnvelope(): ContextEnvelope<MatchDocumentV1> | null {
     const binding = this.getActiveBinding();
     if (binding === undefined) return null;

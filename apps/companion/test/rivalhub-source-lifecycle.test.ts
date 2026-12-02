@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -161,6 +161,7 @@ test('retries a lost claim with the same UUID and renews and releases only the r
   assert.equal(h.connection.reliableExactSource(), undefined);
   await h.connection.claim(h.snapshot, 'rev', false);
   assert.match(String(requests[0]?.input.claimRequestId), /^[0-9a-f-]{36}$/);
+  assert.equal(requests[0]?.input.lease, true);
   assert.deepEqual(requests[1]?.input, requests[0]?.input);
   assert.equal(h.connection.reliableExactSource()?.authorityRevision, 7);
 
@@ -235,14 +236,18 @@ test('a late claim after a binding switch only releases the original source', as
 test('upgrade discards retired source files and preserves the reliable queue', async (t) => {
   const h = await setup(t, async () => new Response(null, { status: 204 }));
   const path = join(h.dir, 'rivalhub-source-state.json');
+  const revoked = path + '.revoked';
   const outbox = join(h.dir, 'reliable-outbox.json');
+  await mkdir(revoked);
   await Promise.all([
     writeFile(path, '{}'),
     writeFile(path + '.owner.sqlite', 'retired'),
+    writeFile(join(revoked, 'legacy.json'), '{}'),
     writeFile(outbox, 'queue'),
   ]);
   await h.connection.load();
   await assert.rejects(access(path), { code: 'ENOENT' });
   await assert.rejects(access(path + '.owner.sqlite'), { code: 'ENOENT' });
+  await assert.rejects(access(revoked), { code: 'ENOENT' });
   assert.equal(await readFile(outbox, 'utf8'), 'queue');
 });

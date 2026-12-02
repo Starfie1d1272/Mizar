@@ -1160,7 +1160,25 @@ test('migrates the old trash without losing map documents and keeps the selected
 
   assert.equal((await command('rivals-rehearsal/load')).statusCode, 200);
   assert.equal((await current()).source, 'fixture');
+  const archive = await command('local-match/archive', {
+    matchId: b,
+    confirmed: true,
+    releaseCurrent: true,
+  });
+  assert.equal(archive.statusCode, 409, archive.body);
+  const rehearsing = (await app.inject('/local/v1/rivals-rehearsal')).json();
+  const index = rehearsing.stages.findIndex(
+    (stage: { scene: string }) => stage.scene === 'gameplay',
+  );
+  assert.ok(index >= 0);
+  assert.equal((await command('rivals-rehearsal/stage', { index })).statusCode, 200);
+  const gameData = async () =>
+    (await app.inject('/local/v1/readiness'))
+      .json<{ id: string; ready: boolean }[]>()
+      .find((item) => item.id === 'game-data')?.ready;
+  assert.equal(await gameData(), true);
   assert.equal((await command('rivals-rehearsal/stop')).statusCode, 200);
+  assert.equal(await gameData(), false);
   assert.equal((await current()).document.matchId, b);
   assert.deepEqual(JSON.parse(await readFile(join(directory, 'match-selection.json'), 'utf8')), {
     origin: 'local',

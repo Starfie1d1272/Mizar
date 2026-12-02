@@ -1,7 +1,7 @@
 import { RepeatedDiagnostic } from '../support/repeated-diagnostic.js';
 import { diagnosticValue } from '../support/session-journal.js';
 import { randomUUID } from 'node:crypto';
-import { unlink } from 'node:fs/promises';
+import { rm, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { LiveSnapshotV1, ReliableEventV2 } from '@mizar/protocol/output';
 import { RivalHubAuthorization, OFFICIAL_RIVALHUB_URL } from './rivalhub-authorization.js';
@@ -363,6 +363,9 @@ export class RivalHubConnection {
           this.onDiagnostic('source_cleanup', error);
       }
     }
+    await rm(`${this.legacySourcePath}.revoked`, { recursive: true, force: true }).catch((error) =>
+      this.onDiagnostic('source_cleanup', error),
+    );
   }
 
   view() {
@@ -464,14 +467,12 @@ export class RivalHubConnection {
   private async renew(source: Source): Promise<void> {
     if (this.source !== source || source.draining || !this.isCurrentInstallation(source)) return;
     this.scheduleRenewal(source);
-    this.scheduleRenewal(source);
     try {
       const response = await this.sourceRequest('renew', source);
       const lost = response.status === 401 || response.status === 403;
       await response.body?.cancel();
       if (lost && this.source === source) {
         // Retain the capture identity for late terminal events from this run.
-        clearTimeout(this.leaseTimer);
         clearTimeout(this.leaseTimer);
         source.leaseLost = true;
         source.livePaused = true;
@@ -624,6 +625,7 @@ export class RivalHubConnection {
       programSourceGeneration,
       mapEpoch,
       contextRevision,
+      lease: true,
       takeover,
       lineupSteam64: lineupSteam64.length === 10 ? lineupSteam64 : [],
       allowLineupMismatch: snapshot.capability.lineupMismatchOnly === true,
