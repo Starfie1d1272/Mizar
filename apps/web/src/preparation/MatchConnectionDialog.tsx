@@ -8,6 +8,7 @@ import { command, useLocalRead, useLocalReadWithTime } from './client';
 import { desktopInvoke } from '../workspace/client';
 import { ToolShell } from '../patterns';
 import { usePreparationStatus } from './AutomaticPreparation';
+import { useCs2Status } from './cs2-status';
 import {
   deriveObserverAssistStatus,
   observerFailureReason,
@@ -43,6 +44,7 @@ export function MatchConnectionDialog() {
   const operation = useRef(false);
   const [intent, setIntent] = useState<string | null>(null);
   const preparation = usePreparationStatus();
+  const { status: cs2 } = useCs2Status();
   if (intent === null && view) {
     // Reopening the tool resumes the owner's accepted identity, never a new connect.
     setIntent(view.mapConnection?.id ?? crypto.randomUUID());
@@ -274,6 +276,9 @@ export function MatchConnectionDialog() {
             <option value="connect">连接或重新连接游戏</option>
             <option value="register-current">我已在观战，只开启提前提示</option>
           </Select>
+        ) : null}
+        {!saved && currentMode === 'connect' && !cs2?.preferMulnx ? (
+          <p>标准模式提交后请复制命令到 CS2 控制台执行。</p>
         ) : null}
         {stale ? (
           <StatusBanner tone="warning">

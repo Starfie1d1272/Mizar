@@ -40,7 +40,7 @@ import {
   type WorkspaceIssue,
 } from './model';
 import { workspaceLiveRosterAlert, type LiveRosterConnection } from './live-roster-model';
-import { useObsStatus } from './obs-client';
+import { useObsOutputs, useObsStatus } from './obs-client';
 import { repairObs, useObsPreparation, type ObsPreparationOutcome } from './obs-preparation';
 import {
   useLocalRead,
@@ -50,7 +50,7 @@ import {
   type Production,
   command,
 } from '../preparation/client';
-import { Button, StatusBanner, Dialog, Select } from '../ui';
+import { Button, Checkbox, StatusBanner, Dialog, Select } from '../ui';
 import { ProductionStatus } from './ProductionStatus';
 import { LiveRosterAlert } from './LiveRosterAlert';
 import type { SyncHealth } from './sync-health';
@@ -487,11 +487,15 @@ function WorkspaceDockContent() {
   const [errorMessage, setErrorMessage] = useState('');
   const preparation = usePreparationStatus();
   const entryNotice = preparation?.message ?? '';
-  const obsPreparation = useObsPreparation();
+  const obsPreparation = useObsPreparation(obs?.preparationTask);
+  const obsOutputs = useObsOutputs();
   const preparingObs = preparation?.running || obsPreparation.phase === 'running';
   const [dockDetail, setDockDetail] = useState<'notices' | 'display' | 'tools' | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [finishOpen, setFinishOpen] = useState(false);
+  const [stopStreamOnFinish, setStopStreamOnFinish] = useState(false);
+  const [stopRecordOnFinish, setStopRecordOnFinish] = useState(false);
+  const [finishError, setFinishError] = useState('');
   const [busy, setBusy] = useState(false);
   const layoutRequest = useRef(0);
   const [overlayRecovering, setOverlayRecovering] = useState(false);
@@ -731,6 +735,7 @@ function WorkspaceDockContent() {
           <Button onClick={() => navigate(openPreparation('/settings?tab=obs'))}>OBS 配置</Button>
         </div>
         <ObsOutputControls
+          obsOutputs={obsOutputs}
           onError={setErrorMessage}
           connected={connected}
           microphone={micChannel}
@@ -911,54 +916,120 @@ function WorkspaceDockContent() {
             className="workspace-exit"
             disabled={!production || busy || Boolean(exit?.busy)}
             aria-busy={busy || Boolean(exit?.busy)}
-            onClick={() => setFinishOpen(true)}
+            onClick={() => {
+              setStopStreamOnFinish(obsOutputs.outputs?.stream.ownedBySession === true);
+              setStopRecordOnFinish(obsOutputs.outputs?.record.ownedBySession === true);
+              setFinishError('');
+              setFinishOpen(true);
+            }}
           >
             {exit?.busy ? '正在结束…' : '结束本次制作'}
           </Button>
         </div>
       </footer>
 
-      <Dialog
-        open={finishOpen}
-        title="结束本次制作？"
-        onClose={() => {
-          if (!busy) setFinishOpen(false);
-        }}
-        actions={
-          <>
-            <Button
-              disabled={busy}
-              onClick={() => {
-                if (!busy) setFinishOpen(false);
-              }}
-            >
-              继续制作
-            </Button>
-            <Button
-              className="workspace-exit-confirm"
-              disabled={!production || busy}
-              onClick={() =>
-                production &&
-                void action(async () => {
-                  await productionAction('finish', production);
-                  setFinishOpen(false);
-                }, true)
-              }
-            >
-              结束本次制作
-            </Button>
-          </>
-        }
-      >
-        <p>
-          {isDesktopHost() ? '将关闭本次 CS2 并恢复由 Mizar 修改的设置，' : ''}
-          停止自动编排，并尝试将 OBS 切到等待画面。
-        </p>
-        <p>
-          网站同步将收尾，已接收的比赛记录继续等待确认，之后释放本次数据源。OBS
-          的直播和录制不会自动停止，请在 OBS 中确认。
-        </p>
-      </Dialog>
+      {(() => {
+        const streamActive = obsOutputs.outputs?.stream.active === true;
+        const recordActive = obsOutputs.outputs?.record.active === true;
+        const shouldStopStream = streamActive && stopStreamOnFinish;
+        const shouldStopRecord = recordActive && stopRecordOnFinish;
+        const stoppingAnyOutput = shouldStopStream || shouldStopRecord;
+        const outputBusy = Boolean(obsOutputs.pending.stream || obsOutputs.pending.record);
+        return (
+          <Dialog
+            open={finishOpen}
+            title="结束本次制作？"
+            onClose={() => {
+              if (!busy) setFinishOpen(false);
+            }}
+            actions={
+              <>
+                <Button
+                  disabled={busy}
+                  onClick={() => {
+                    if (!busy) setFinishOpen(false);
+                  }}
+                >
+                  继续制作
+                </Button>
+                <Button
+                  className="workspace-exit-confirm"
+                  disabled={!production || busy || outputBusy}
+                  onClick={() =>
+                    production &&
+                    void action(async () => {
+                      setFinishError('');
+                      const outputsToStop: ('stream' | 'record')[] = [];
+                      if (shouldStopStream) outputsToStop.push('stream');
+                      if (shouldStopRecord) outputsToStop.push('record');
+                      for (const output of outputsToStop) {
+                        const current = obsOutputs.outputs?.[output];
+                        if (!current || current.active !== true) continue;
+                        try {
+                          const updated = await obsOutputs.execute({
+                            output,
+                            action: 'stop',
+                            expectedRevision: current.revision,
+                          });
+                          if (updated?.[output].active !== false) {
+                            setFinishError(
+                              updated?.[output].result?.message ||
+                                `未能确认${output === 'stream' ? '直播' : '录像'}已停止，已中止结束制作，请在 OBS 中核对。`,
+                            );
+                            return;
+                          }
+                        } catch (error) {
+                          setFinishError(
+                            error instanceof Error
+                              ? error.message
+                              : `停止${output === 'stream' ? '直播' : '录像'}失败，已中止结束制作。`,
+                          );
+                          return;
+                        }
+                      }
+                      await productionAction('finish', production);
+                      setFinishOpen(false);
+                    }, true)
+                  }
+                >
+                  {stoppingAnyOutput ? '下播并结束制作' : '结束本次制作'}
+                </Button>
+              </>
+            }
+          >
+            <p>
+              {isDesktopHost() ? '将关闭本次 CS2 并恢复由 Mizar 修改的设置，' : ''}
+              停止自动编排，并尝试将 OBS 切到等待画面。
+            </p>
+            <p>网站同步将收尾，已接收的比赛记录继续等待确认，之后释放本次数据源。</p>
+            {streamActive ? (
+              <Checkbox
+                label={
+                  obsOutputs.outputs?.stream.ownedBySession === true
+                    ? '同时停止当前直播'
+                    : '同时停止当前直播（由 OBS 外部启动）'
+                }
+                checked={stopStreamOnFinish}
+                disabled={busy}
+                onChange={(event) => setStopStreamOnFinish(event.target.checked)}
+              />
+            ) : null}
+            {recordActive ? (
+              <Checkbox
+                label={
+                  obsOutputs.outputs?.record.ownedBySession === true
+                    ? '同时停止当前录像'
+                    : '同时停止当前录像（由 OBS 外部启动）'
+                }
+                checked={stopRecordOnFinish}
+                disabled={busy}
+                onChange={(event) => setStopRecordOnFinish(event.target.checked)}
+              />
+            ) : null}
+            {finishError ? <StatusBanner tone="danger">{finishError}</StatusBanner> : null}
+          </Dialog>
+        );
+      })()}
       <Dialog
         open={detailsOpen}
         modal={false}

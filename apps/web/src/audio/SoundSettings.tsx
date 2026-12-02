@@ -14,7 +14,7 @@ export function SoundSettings() {
   const [message, setMessage] = useState('');
   const [routingVersion, setRoutingVersion] = useState(0);
   const obs = useObsStatus();
-  const preparation = useObsPreparation();
+  const preparation = useObsPreparation(obs?.preparationTask);
   const preparing = preparation.phase === 'running';
   const connected = obs?.connection === 'connected';
   const outputActive = connected && (obs.streaming !== false || obs.recording !== false);
