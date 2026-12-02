@@ -77,7 +77,18 @@ export function RivalHubPreparationPanel({
   }, []);
 
   const auth = useRivalHubAuth({
-    onAuthorized: () => refreshSchedule(false),
+    onAuthorized: () => {
+      scheduleRequest.current?.abort();
+      scheduleRequest.current = null;
+      setSchedule(null);
+      return refreshSchedule(false);
+    },
+    onDisconnected: () => {
+      scheduleRequest.current?.abort();
+      scheduleRequest.current = null;
+      setSchedule(null);
+      setScheduleLoadError(null);
+    },
   });
   const {
     connection,

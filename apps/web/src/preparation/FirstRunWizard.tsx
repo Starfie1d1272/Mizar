@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DesktopResult } from '@mizar/protocol/desktop-ipc';
 import { RivalHubAuthCard } from '../operator/RivalHubAuthCard';
+import type { UseRivalHubAuthReturn } from '../operator/useRivalHubAuth';
 import { Button, Dialog, Panel, StatusBanner, StatusPill } from '../ui';
 import { desktopInvoke } from '../workspace/client';
 import { isDesktopHost } from '../workspace/desktop-transport';
@@ -14,6 +15,8 @@ export interface FirstRunWizardProps {
   desktopHost?: boolean;
   /** 关闭向导后的回调 */
   onDismiss?: () => void;
+  /** 可选共享 RivalHub 授权状态 */
+  rivalHubAuth?: UseRivalHubAuthReturn;
 }
 
 type Step = 1 | 2;
@@ -39,7 +42,7 @@ function isGsiReady(gsi: DesktopResult<'gsi_status'> | null): boolean {
   return Boolean(gsi?.installed && !gsi.conflict && !gsi.readFailed);
 }
 
-export function FirstRunWizard({ desktopHost, onDismiss }: FirstRunWizardProps) {
+export function FirstRunWizard({ desktopHost, onDismiss, rivalHubAuth }: FirstRunWizardProps) {
   const isDesktop = desktopHost ?? isDesktopHost();
   const [dismissed, setDismissed] = useState<boolean>(() => !isDesktop || readDismissed());
   const [stepOverride, setStepOverride] = useState<Step | null>(null);
@@ -228,7 +231,7 @@ export function FirstRunWizard({ desktopHost, onDismiss }: FirstRunWizardProps) 
     !listenerRefused;
 
   const obsPreparing = preparation.phase === 'running';
-  const obsSceneReady = Boolean(obs?.readiness?.ready) || preparation.phase === 'completed';
+  const obsSceneReady = Boolean(obs?.readiness?.ready);
 
   return (
     <Dialog
@@ -429,7 +432,7 @@ export function FirstRunWizard({ desktopHost, onDismiss }: FirstRunWizardProps) 
       >
         <h4 id="first-run-optional-platform-heading">可选 · 在线赛事平台</h4>
         <p>如使用 RivalHub 线上赛事，可在此直接完成授权，也可稍后在首页连接。</p>
-        <RivalHubAuthCard variant="compact" />
+        <RivalHubAuthCard variant="compact" {...(rivalHubAuth ? { auth: rivalHubAuth } : {})} />
       </section>
     </Dialog>
   );

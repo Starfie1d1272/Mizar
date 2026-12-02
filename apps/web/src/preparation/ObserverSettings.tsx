@@ -77,6 +77,12 @@ export function ObserverSettingsPanel({
           <Button disabled={busy || runtime?.pending || !view} onClick={() => void save()}>
             保存昵称设置
           </Button>
+          {!showEarlyHint &&
+            (error ? (
+              <StatusBanner tone="warning">{error}</StatusBanner>
+            ) : saved ? (
+              <StatusBanner tone="success">设置已保存。</StatusBanner>
+            ) : null)}
         </Panel>
       ) : null}
       {showEarlyHint ? (

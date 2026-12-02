@@ -171,7 +171,8 @@ export function Cs2Recovery({
         <p>
           如果发生在启动过程中，请先取消启动请求并关闭 CS2 与 MulNX 启动器。
           状态重新确认后，按页面提示恢复设置；恢复完成后可在
-          <a href="/settings?tab=gsi">游戏设置</a>选择「标准启动」并保存，再打开工作台。
+          <a href="/settings?tab=advanced&section=launcher">游戏设置</a>
+          选择「标准启动」并保存，再打开工作台。
         </p>
         <Button
           onClick={() =>
@@ -281,7 +282,7 @@ export function Cs2Recovery({
       ) : null}
       {uncertain ? (
         <p>
-          恢复完成后可在<a href="/settings?tab=gsi">游戏设置</a>
+          恢复完成后可在<a href="/settings?tab=advanced&section=launcher">游戏设置</a>
           选择「标准启动」并保存，再打开工作台。
         </p>
       ) : null}

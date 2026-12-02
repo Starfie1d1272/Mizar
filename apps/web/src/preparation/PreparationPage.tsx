@@ -84,6 +84,8 @@ export function PreparationPage() {
   const requestedSection = query.get('section');
   const isCameraDeepLink =
     rawTab === 'camera' || (rawTab === 'music' && requestedSection === 'camera');
+  const expandExperimental =
+    isCameraDeepLink || (rawTab === 'advanced' && requestedSection === 'launcher');
   const legacySettingsTabMap: Record<string, string> = {
     general: 'general',
     music: 'general',
@@ -226,7 +228,7 @@ export function PreparationPage() {
     <OperatorShell active={path}>
       <main className="preparation" data-page={path}>
         <AutomaticPreparation />
-        {path === '/' ? <FirstRunWizard /> : null}
+        {path === '/' ? <FirstRunWizard rivalHubAuth={rivalHubAuth} /> : null}
         {preparation?.message ? (
           <StatusBanner tone={preparation.running ? 'info' : 'warning'}>
             {preparation.message}
@@ -341,7 +343,7 @@ export function PreparationPage() {
             {message}
             {message.includes('CS2 启动设置') ? (
               <p>
-                <a href="/settings?tab=gsi">打开游戏启动设置</a>
+                <a href="/settings?tab=advanced&section=launcher">打开游戏启动设置</a>
               </p>
             ) : null}
           </StatusBanner>
@@ -788,7 +790,7 @@ export function PreparationPage() {
             </div>
           )
         ) : (
-          <Settings tab={tab} expandExperimental={isCameraDeepLink} />
+          <Settings tab={tab} expandExperimental={expandExperimental} />
         )}
       </main>
     </OperatorShell>

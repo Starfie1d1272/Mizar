@@ -35,7 +35,7 @@ const resourceFailures: Record<string, string> = {
   resource_authorization_required: '旧缓存尚未获得当前版本授权，请重新准备素材。原缓存证据仍保留。',
   resource_trust_failed: '素材授权验证未通过，不能启用该缓存。请重新准备受信素材。',
   resource_preparation_failed:
-    '素材获取或验证未完成，请点击「重新准备素材」重试，或前往高级设置导出诊断包。',
+    '素材获取或验证未完成，请点击「重新准备素材」重试，或前往「诊断与反馈」导出诊断包。',
   resource_incompatible: '缓存与当前版本不兼容，请重新准备素材。',
   resource_integrity_failed: '缓存文件校验未通过，请重新准备素材。',
   resource_size_mismatch: '缓存文件大小不符，请重新准备素材。',
@@ -219,6 +219,12 @@ export function ResourceLibraryPage() {
                   {resource.failure ? (
                     <StatusBanner tone="warning">
                       {resourceFailures[resource.failure] ?? '独立缓存操作未完成，请重新准备素材。'}
+                      {resource.failure === 'resource_preparation_failed' ? (
+                        <>
+                          {' '}
+                          <a href="/settings?tab=support">前往诊断与反馈</a>
+                        </>
+                      ) : null}
                     </StatusBanner>
                   ) : null}
                   {resource.phase === 'downloading' || resource.phase === 'verifying' ? (

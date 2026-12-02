@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { MusicSettings } from '../music/MusicSettings';
 import { ObsAudioRouting } from '../preparation/ObsAudioRouting';
 import { ObsGameAudioPolicy } from '../preparation/ObsGameAudioPolicy';
@@ -37,24 +37,6 @@ export function SoundSettings() {
       ].includes(item.code),
     ),
   );
-  const autoPreparedRef = useRef(false);
-  useEffect(() => {
-    if (!connected) {
-      autoPreparedRef.current = false;
-      return;
-    }
-    if (preparing || outputActive || busy || autoPreparedRef.current) return;
-    if (!unchecked && findings.length === 0) return;
-    autoPreparedRef.current = true;
-    void prepareObs()
-      .then(() => {
-        setMessage('');
-        setRoutingVersion((version) => version + 1);
-      })
-      .catch((error: unknown) => {
-        setMessage(error instanceof Error ? error.message : '场景与音频准备未完成。');
-      });
-  }, [connected, preparing, outputActive, busy, unchecked, findings.length]);
   return (
     <div className="sound-settings">
       <nav className="obs-settings-tabs" aria-label="声音设置分区">
