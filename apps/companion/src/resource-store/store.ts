@@ -59,6 +59,8 @@ export class ResourceStore {
   private readonly packRoot: string;
   private readonly stagingRoot: string;
   private readonly pointerPath: string;
+  private readonly pendingPath: string;
+  private pendingPointer: CurrentPointer | null = null;
   private activeDirectory: string | null = null;
   private activeManifestDigest: string | null = null;
   private status: ResourceStatus = {
@@ -70,7 +72,7 @@ export class ResourceStore {
     failure: null,
   };
   private controller: AbortController | undefined;
-  private operation: Promise<void> | undefined;
+  private operation: Promise<void | boolean> | undefined;
   private closed = false;
 
   private constructor(private readonly options: StoreOptions) {
@@ -78,6 +80,7 @@ export class ResourceStore {
     this.packRoot = join(this.root, 'epl-default');
     this.stagingRoot = join(this.packRoot, 'staging');
     this.pointerPath = join(this.packRoot, 'current.json');
+    this.pendingPath = join(this.packRoot, 'pending.json');
   }
 
   static async open(options: StoreOptions): Promise<ResourceStore> {
@@ -96,6 +99,18 @@ export class ResourceStore {
   }
 
   private async restore(): Promise<void> {
+    try {
+      this.pendingPointer = parsePointer(
+        await readJson(this.packRoot, 'pending.json').catch(() => null),
+      );
+      if (this.pendingPointer && (await this.hasPointerDirectory(this.pendingPointer))) {
+        await this.commitPointer(this.pendingPointer);
+      } else {
+        await this.clearPending();
+      }
+    } catch (error) {
+      this.options.diagnostic?.(PACK_ID, error);
+    }
     try {
       const pointer = parsePointer(await readJson(this.packRoot, 'current.json'));
       if (!pointer) {
@@ -139,10 +154,46 @@ export class ResourceStore {
     }
   }
 
+  private async hasPointerDirectory(pointer: CurrentPointer): Promise<boolean> {
+    try {
+      return (await lstat(join(this.packRoot, pointer.directory))).isDirectory();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+
+  private async clearPending(): Promise<void> {
+    await rm(this.pendingPath, { force: true });
+    this.pendingPointer = null;
+  }
+
+  private async commitPointer(pointer: CurrentPointer): Promise<void> {
+    await atomicJson(this.pointerPath, pointer);
+    try {
+      await this.clearPending();
+    } finally {
+      this.activeDirectory = pointer.directory;
+      this.activeManifestDigest = pointer.manifestDigest;
+      this.status = {
+        ...this.status,
+        phase: 'ready',
+        activeVersion: pointer.version,
+        activeSha256: pointer.sha256,
+        failure: null,
+      };
+    }
+  }
+
   private async pruneUnusedDirectories(): Promise<void> {
     const entries = await readdir(this.packRoot, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
-      if (!VERSION_DIR_PATTERN.test(entry.name) || entry.name === this.activeDirectory) continue;
+      if (
+        !VERSION_DIR_PATTERN.test(entry.name) ||
+        entry.name === this.activeDirectory ||
+        entry.name === this.pendingPointer?.directory
+      )
+        continue;
       if (entry.isDirectory()) {
         await rm(join(this.packRoot, entry.name), { recursive: true, force: true }).catch(() => {});
       }
@@ -230,6 +281,7 @@ export class ResourceStore {
         downloadedBytes: 0,
         failure: null,
       };
+      let movedDirectory: string | undefined;
       try {
         const prepared = await prepare({
           directory: stageDir,
@@ -248,7 +300,10 @@ export class ResourceStore {
         this.status.phase = 'verifying';
 
         let targetDirName = prepared.version;
-        if (this.activeDirectory === targetDirName) {
+        if (
+          this.activeDirectory === targetDirName ||
+          this.pendingPointer?.directory === targetDirName
+        ) {
           targetDirName = `${prepared.version}-${randomUUID().slice(0, 8)}`;
         } else {
           await rm(join(this.packRoot, targetDirName), { recursive: true, force: true }).catch(
@@ -258,35 +313,38 @@ export class ResourceStore {
           if (existing) targetDirName = `${prepared.version}-${randomUUID().slice(0, 8)}`;
         }
 
-        const commit = async () => {
-          await rename(stageDir, join(this.packRoot, targetDirName));
-          await atomicJson(this.pointerPath, {
-            version: prepared.version,
-            sha256: prepared.sha256,
-            manifestDigest: prepared.manifestDigest,
-            directory: targetDirName,
-          } satisfies CurrentPointer);
-          this.activeDirectory = targetDirName;
-          this.activeManifestDigest = prepared.manifestDigest;
-          this.status = {
-            packId: PACK_ID,
-            phase: 'ready',
-            downloadedBytes: this.status.downloadedBytes,
-            activeVersion: prepared.version,
-            activeSha256: prepared.sha256,
-            failure: null,
-          };
+        await rename(stageDir, join(this.packRoot, targetDirName));
+        movedDirectory = targetDirName;
+        const nextPointer: CurrentPointer = {
+          version: prepared.version,
+          sha256: prepared.sha256,
+          manifestDigest: prepared.manifestDigest,
+          directory: targetDirName,
         };
 
+        const commit = () => this.commitPointer(nextPointer);
         if (this.options.activateWhenSafe) {
           const activated = await this.options.activateWhenSafe(commit);
-          if (!activated) throw new ResourceStoreError('resource_activation_deferred');
+          if (!activated) {
+            await atomicJson(this.pendingPath, nextPointer);
+            this.pendingPointer = nextPointer;
+            await this.pruneUnusedDirectories();
+            throw new ResourceStoreError('resource_activation_deferred');
+          }
         } else {
           await commit();
         }
         await this.pruneUnusedDirectories();
       } catch (error) {
         await rm(stageDir, { recursive: true, force: true }).catch(() => {});
+        if (
+          movedDirectory &&
+          movedDirectory !== this.activeDirectory &&
+          movedDirectory !== this.pendingPointer?.directory
+        )
+          await rm(join(this.packRoot, movedDirectory), { recursive: true, force: true }).catch(
+            () => {},
+          );
         const code = error instanceof ResourceStoreError ? error.code : 'resource_io_failed';
         this.options.diagnostic?.(PACK_ID, error);
         if (this.activeDirectory) {
@@ -309,8 +367,35 @@ export class ResourceStore {
       }
     };
 
-    this.operation = run();
-    return this.operation;
+    const operation = run();
+    this.operation = operation;
+    return operation;
+  }
+
+  async activatePending(): Promise<boolean> {
+    const pending = this.pendingPointer;
+    if (this.closed || this.operation || !pending) return false;
+    const run = async () => {
+      if (!(await this.hasPointerDirectory(pending))) {
+        await this.clearPending();
+        return false;
+      }
+      const commit = () => this.commitPointer(pending);
+      if (this.options.activateWhenSafe) {
+        if (!(await this.options.activateWhenSafe(commit))) return false;
+      } else {
+        await commit();
+      }
+      await this.pruneUnusedDirectories();
+      return true;
+    };
+    const operation = run();
+    this.operation = operation;
+    try {
+      return await operation;
+    } finally {
+      this.operation = undefined;
+    }
   }
 
   async close(): Promise<void> {

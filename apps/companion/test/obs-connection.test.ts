@@ -223,6 +223,25 @@ it('resends Reidentify when the previous attempt to close volume meters timed ou
   expect(server.masks.slice(2)).toEqual([OBS_BASE_SUBSCRIPTIONS, OBS_BASE_SUBSCRIPTIONS]);
 });
 
+it('coalesces repeated OBS connection failures in the diagnostic window', async () => {
+  const { ObsAdapter } = await import('../src/obs/adapter.js');
+  const config = await configAt(4455);
+  const diagnostic = vi.fn();
+  const adapter = new ObsAdapter(config, browserBaseUrl, diagnostic);
+  cleanup.push(() => adapter.close());
+  const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+  vi.spyOn(config.connection, 'connect').mockRejectedValue(refused);
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await expect(adapter.switchScene('waiting')).rejects.toBe(refused);
+  }
+
+  const failures = diagnostic.mock.calls.filter(([stage]) => stage === 'obs_connect');
+  expect(failures).toEqual([
+    ['obs_connect', expect.objectContaining({ kind: 'refused', occurrences: 1 })],
+  ]);
+});
+
 it.each(['stream', 'record'] as const)(
   'stops %s on the shared socket while preparation is waiting for an RPC',
   async (output) => {

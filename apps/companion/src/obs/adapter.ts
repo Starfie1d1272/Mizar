@@ -126,6 +126,9 @@ export class ObsAdapter {
   private readonly recoveryFailures = new RepeatedDiagnostic((stage, evidence) =>
     this.diagnostic(stage, evidence),
   );
+  private readonly connectFailures = new RepeatedDiagnostic((stage, evidence) =>
+    this.diagnostic(stage, evidence),
+  );
 
   constructor(
     private readonly configStore: ObsConfigStore,
@@ -543,6 +546,7 @@ export class ObsAdapter {
     await this.outputs.close();
     await this.connection.close();
     await this.settleAutomatic();
+    this.connectFailures.clear();
   }
 
   private observationWriteActive = false;
@@ -635,6 +639,7 @@ export class ObsAdapter {
       const task = async () => {
         await connection.connect();
         assertValid();
+        this.connectFailures.clear();
         const epoch = connection.epoch;
         const endpoint = connection.endpoint!;
         const collectionEvents = [
@@ -726,7 +731,13 @@ export class ObsAdapter {
         }),
       ]);
     } catch (error) {
-      this.diagnostic(diagnosticStage ?? stage, obsErrorEvidence(error, config.password));
+      const evidence = obsErrorEvidence(error, config.password);
+      if (!diagnosticStage && stage === 'obs_connect') {
+        const kind = obsFailureKind(error);
+        this.connectFailures.record(stage, kind, { kind, error: evidence });
+      } else {
+        this.diagnostic(diagnosticStage ?? stage, evidence);
+      }
       throw error;
     } finally {
       abort();
