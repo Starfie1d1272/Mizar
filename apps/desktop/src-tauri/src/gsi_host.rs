@@ -277,8 +277,16 @@ pub(crate) async fn select_installation(
                     "select-cs2-installation.ps1",
                     Some(&path),
                     Duration::from_secs(20),
-                    &app.state::<DesktopLog>(),
+                    &command_log,
                 )?;
+                // The installer migrates the recorded sender before writing the new one.
+                gsi_script(
+                    "install-gsi.ps1",
+                    Some(&path),
+                    Duration::from_secs(45),
+                    &command_log,
+                )
+                .map_err(|error| format!("已保存 CS2 安装位置，自动安装 GSI 未完成。{error}"))?;
                 Ok(true)
             }
         })
