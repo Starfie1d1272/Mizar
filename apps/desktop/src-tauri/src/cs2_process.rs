@@ -317,6 +317,7 @@ struct ProcessEntry {
 #[link(name = "kernel32")]
 extern "system" {
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+    fn TerminateProcess(handle: Handle, exit_code: u32) -> i32;
     fn CloseHandle(handle: Handle) -> i32;
     fn GetLastError() -> u32;
     fn GetProcessId(process: Handle) -> u32;
@@ -621,13 +622,29 @@ unsafe extern "system" fn close_window(window: isize, data: isize) -> i32 {
     1
 }
 
-/// Called only with a held, identity-verified process selected for this operation.
+/// Request normal closure of the verified game selected for replacement.
 pub(crate) fn close_owned_process(
     process: &Process,
     pid: u32,
     created: u64,
     log: &crate::startup_log::DesktopLog,
 ) -> Result<(), String> {
+    close_process(process, pid, created, log, false)
+}
+
+fn close_process(
+    process: &Process,
+    pid: u32,
+    created: u64,
+    log: &crate::startup_log::DesktopLog,
+    allow_terminate: bool,
+) -> Result<(), String> {
+    const GRACEFUL_CLOSE_TIMEOUT_MS: u32 = 5000;
+    let close_wait_ms = if allow_terminate {
+        GRACEFUL_CLOSE_TIMEOUT_MS
+    } else {
+        15000
+    };
     let mut request = CloseRequest {
         pid,
         windows: 0,
@@ -644,7 +661,7 @@ pub(crate) fn close_owned_process(
             break unsafe { WaitForSingleObject(process.0, 0) };
         }
         if request.windows != 0 {
-            break unsafe { WaitForSingleObject(process.0, 15000) };
+            break unsafe { WaitForSingleObject(process.0, close_wait_ms) };
         }
         // Steam can expose a verified CS2 process before it creates a window.
         // Keep the same exit request pending until it can be delivered or the game exits.
@@ -662,6 +679,16 @@ pub(crate) fn close_owned_process(
         log.event("production_finish", "failure", Some(&format!(
             "phase=game_close_request; api={api}; code={code}; pid={pid}; created={created}; windows={}; cause={}", request.windows, std::io::Error::from_raw_os_error(code as i32)
         )));
+        if allow_terminate {
+            return terminate_owned_process(
+                process,
+                pid,
+                created,
+                "game_close_request",
+                request.windows,
+                log,
+            );
+        }
         if api == "PostMessageW" && code == 5 {
             "Windows 拒绝向本次 CS2 发送正常关闭请求（PostMessageW，错误 5）。请在游戏内正常退出，再重试退出或恢复配置；备份仍保留。".into()
         } else {
@@ -676,6 +703,9 @@ pub(crate) fn close_owned_process(
         log.event("production_finish", "failure", Some(&format!(
             "phase={phase}; api=WaitForSingleObject; waitResult={waited}; pid={pid}; created={created}; windows={}", request.windows
         )));
+        if allow_terminate {
+            return terminate_owned_process(process, pid, created, phase, request.windows, log);
+        }
         if request.windows == 0 {
             "本次 CS2 仍在运行，但未找到可发送正常关闭请求的窗口。请在游戏内正常退出，再重试退出或恢复配置；备份仍保留。".into()
         } else {
@@ -689,6 +719,76 @@ pub(crate) fn close_owned_process(
         format!("无法确认本次 CS2 是否已退出（WaitForSingleObject，Windows 错误 {code}）。请确认游戏正常退出后重试退出或恢复配置；备份仍保留。")
     };
     Err(message)
+}
+
+fn terminate_owned_process(
+    process: &Process,
+    pid: u32,
+    expected_created: u64,
+    reason: &str,
+    windows: u32,
+    log: &crate::startup_log::DesktopLog,
+) -> Result<(), String> {
+    const PROCESS_TERMINATE: u32 = 0x0001;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const SYNCHRONIZE: u32 = 0x100000;
+    const TERMINATE_WAIT_TIMEOUT_MS: u32 = 5000;
+    let retry = "请在游戏内退出或在任务管理器中结束本次 CS2，再重试退出或恢复配置。备份仍保留。";
+    if process.has_exited() {
+        return Ok(());
+    }
+    let handle = unsafe {
+        OpenProcess(
+            PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+            0,
+            pid,
+        )
+    };
+    if handle == 0 {
+        let code = unsafe { GetLastError() };
+        if process.has_exited() {
+            return Ok(());
+        }
+        log.event("production_finish", "failure", Some(&format!(
+            "phase=game_close_terminate_open; api=OpenProcess; code={code}; pid={pid}; created={expected_created}; reason={reason}"
+        )));
+        return Err(format!(
+            "无法取得本次 CS2 的终止权限（Windows 错误 {code}）。{retry}"
+        ));
+    }
+    let term = Process(handle);
+    let actual_created = process_created(&term, log);
+    if process.has_exited() {
+        return Ok(());
+    }
+    if !matches!(actual_created, Ok(created) if created == expected_created) {
+        log.event("production_finish", "failure", Some(&format!(
+            "phase=game_close_terminate_identity; api=GetProcessTimes; pid={pid}; created={expected_created}; actualCreated={actual_created:?}; reason={reason}"
+        )));
+        return Err(format!("无法复核本次 CS2 的进程身份。{retry}"));
+    }
+    if unsafe { TerminateProcess(term.0, 0) } == 0 {
+        let code = unsafe { GetLastError() };
+        if process.has_exited() {
+            return Ok(());
+        }
+        log.event("production_finish", "failure", Some(&format!(
+            "phase=game_close_terminate; api=TerminateProcess; code={code}; pid={pid}; created={expected_created}; reason={reason}"
+        )));
+        return Err(format!("无法终止本次 CS2（Windows 错误 {code}）。{retry}"));
+    }
+    let waited = unsafe { WaitForSingleObject(process.0, TERMINATE_WAIT_TIMEOUT_MS) };
+    if waited == 0 {
+        log.event("production_finish", "info", Some(&format!(
+            "phase=game_close_terminated; pid={pid}; created={expected_created}; windows={windows}; reason={reason}"
+        )));
+        return Ok(());
+    }
+    let code = (waited == u32::MAX).then(|| unsafe { GetLastError() });
+    log.event("production_finish", "failure", Some(&format!(
+        "phase=game_close_terminate_wait; api=WaitForSingleObject; code={code:?}; waitResult={waited}; pid={pid}; created={expected_created}; reason={reason}"
+    )));
+    Err(format!("无法确认本次 CS2 已退出。{retry}"))
 }
 
 /// A verified, Mizar-owned session process held open during window operations. Keeping the
@@ -824,6 +924,6 @@ pub(crate) fn verified_process(
 }
 impl WorkspaceProcess {
     pub(crate) fn close(&self, log: &crate::startup_log::DesktopLog) -> Result<(), String> {
-        close_owned_process(&self.process, self.pid, self.created, log)
+        close_process(&self.process, self.pid, self.created, log, true)
     }
 }
