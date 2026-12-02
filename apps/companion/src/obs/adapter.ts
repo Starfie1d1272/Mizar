@@ -362,9 +362,7 @@ export class ObsAdapter {
     return this.configurationMutation(async () => {
       if (!valid()) throw new Error('local_obs_changed');
       const saved = await this.configStore.read();
-      const { config, stillCurrent } = await readLocalObsConnection(
-        automatic ? null : saved.executablePath,
-      );
+      const { config, stillCurrent } = await readLocalObsConnection(saved.executablePath);
       if (!valid()) throw new Error('local_obs_changed');
       const client = new OBSWebSocket();
       const authenticate = async (password: string) => {
@@ -1368,7 +1366,7 @@ export class ObsAdapter {
         { timeoutMs: 30_000 },
       );
       const prepared = { ...visualPreparation, audioReady: false };
-      if (!liveRepair) {
+      if (!liveRepair || reset) {
         if (prepared.ready && !visualPreparation.audioWarning) {
           try {
             await this.withObs(
@@ -1390,6 +1388,7 @@ export class ObsAdapter {
         this.findings = prepared.findings;
         await this.audio.prepareProgramAudio({
           prepared,
+          reset,
           current,
           checkOutput,
           preparationObs: (connection) => writePolicy(preparationObs(connection)),
@@ -1398,7 +1397,7 @@ export class ObsAdapter {
         });
         this.findings = prepared.findings;
       }
-      if (prepared.ready && !liveRepair) {
+      if (prepared.ready && (!liveRepair || reset)) {
         await this.withObs((obs) =>
           alignPreparationScene(
             writePolicy(preparationObs(obs)),

@@ -493,8 +493,8 @@ function WorkspaceDockContent() {
   const [dockDetail, setDockDetail] = useState<'notices' | 'display' | 'tools' | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [finishOpen, setFinishOpen] = useState(false);
-  const [stopStreamOnFinish, setStopStreamOnFinish] = useState(false);
-  const [stopRecordOnFinish, setStopRecordOnFinish] = useState(false);
+  const [stopStreamRevision, setStopStreamRevision] = useState<string | null>(null);
+  const [stopRecordRevision, setStopRecordRevision] = useState<string | null>(null);
   const [finishError, setFinishError] = useState('');
   const [busy, setBusy] = useState(false);
   const layoutRequest = useRef(0);
@@ -917,8 +917,13 @@ function WorkspaceDockContent() {
             disabled={!production || busy || Boolean(exit?.busy)}
             aria-busy={busy || Boolean(exit?.busy)}
             onClick={() => {
-              setStopStreamOnFinish(obsOutputs.outputs?.stream.ownedBySession === true);
-              setStopRecordOnFinish(obsOutputs.outputs?.record.ownedBySession === true);
+              const { stream, record } = obsOutputs.outputs ?? {};
+              setStopStreamRevision(
+                stream?.active === true && stream.ownedBySession === true ? stream.revision : null,
+              );
+              setStopRecordRevision(
+                record?.active === true && record.ownedBySession === true ? record.revision : null,
+              );
               setFinishError('');
               setFinishOpen(true);
             }}
@@ -929,10 +934,11 @@ function WorkspaceDockContent() {
       </footer>
 
       {(() => {
-        const streamActive = obsOutputs.outputs?.stream.active === true;
-        const recordActive = obsOutputs.outputs?.record.active === true;
-        const shouldStopStream = streamActive && stopStreamOnFinish;
-        const shouldStopRecord = recordActive && stopRecordOnFinish;
+        const { stream, record } = obsOutputs.outputs ?? {};
+        const streamActive = stream?.active === true;
+        const recordActive = record?.active === true;
+        const shouldStopStream = streamActive && stopStreamRevision === stream.revision;
+        const shouldStopRecord = recordActive && stopRecordRevision === record.revision;
         const stoppingAnyOutput = shouldStopStream || shouldStopRecord;
         const outputBusy = Boolean(obsOutputs.pending.stream || obsOutputs.pending.record);
         return (
@@ -959,17 +965,17 @@ function WorkspaceDockContent() {
                     production &&
                     void action(async () => {
                       setFinishError('');
-                      const outputsToStop: ('stream' | 'record')[] = [];
-                      if (shouldStopStream) outputsToStop.push('stream');
-                      if (shouldStopRecord) outputsToStop.push('record');
-                      for (const output of outputsToStop) {
-                        const current = obsOutputs.outputs?.[output];
-                        if (!current || current.active !== true) continue;
+                      const outputsToStop = [
+                        ['stream', shouldStopStream ? stopStreamRevision : null],
+                        ['record', shouldStopRecord ? stopRecordRevision : null],
+                      ] as const;
+                      for (const [output, expectedRevision] of outputsToStop) {
+                        if (expectedRevision === null) continue;
                         try {
                           const updated = await obsOutputs.execute({
                             output,
                             action: 'stop',
-                            expectedRevision: current.revision,
+                            expectedRevision,
                           });
                           if (updated?.[output].active !== false) {
                             setFinishError(
@@ -1005,25 +1011,29 @@ function WorkspaceDockContent() {
             {streamActive ? (
               <Checkbox
                 label={
-                  obsOutputs.outputs?.stream.ownedBySession === true
+                  stream.ownedBySession === true
                     ? '同时停止当前直播'
                     : '同时停止当前直播（由 OBS 外部启动）'
                 }
-                checked={stopStreamOnFinish}
+                checked={shouldStopStream}
                 disabled={busy}
-                onChange={(event) => setStopStreamOnFinish(event.target.checked)}
+                onChange={(event) =>
+                  setStopStreamRevision(event.target.checked ? stream.revision : null)
+                }
               />
             ) : null}
             {recordActive ? (
               <Checkbox
                 label={
-                  obsOutputs.outputs?.record.ownedBySession === true
+                  record.ownedBySession === true
                     ? '同时停止当前录像'
                     : '同时停止当前录像（由 OBS 外部启动）'
                 }
-                checked={stopRecordOnFinish}
+                checked={shouldStopRecord}
                 disabled={busy}
-                onChange={(event) => setStopRecordOnFinish(event.target.checked)}
+                onChange={(event) =>
+                  setStopRecordRevision(event.target.checked ? record.revision : null)
+                }
               />
             ) : null}
             {finishError ? <StatusBanner tone="danger">{finishError}</StatusBanner> : null}

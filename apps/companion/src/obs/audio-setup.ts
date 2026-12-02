@@ -49,7 +49,12 @@ export async function ensureAudioInput(
   return { uuid: inputUuid, created: true };
 }
 
-export async function planAudioBindings(obs: ObsRpc, endpoint: string, state: ObsAudioPreferences) {
+export async function planAudioBindings(
+  obs: ObsRpc,
+  endpoint: string,
+  state: ObsAudioPreferences,
+  reset = false,
+) {
   const inputs = obsRecordArray((await obs.call('GetInputList')).inputs);
   const binding = (inputUuid: string, inputKind: string): ObsAudioBinding => ({
     inputUuid,
@@ -67,7 +72,8 @@ export async function planAudioBindings(obs: ObsRpc, endpoint: string, state: Ob
       inputs.some((it) => it.inputUuid === managed.uuid && it.inputKind === managed.kind)
     )
       return binding(managed.uuid, managed.kind);
-    if (managed?.uuid === saved.inputUuid && managed.kind === saved.inputKind) return null;
+    if (reset || (managed?.uuid === saved.inputUuid && managed.kind === saved.inputKind))
+      return null;
     throw new Error('audio_binding_changed');
   };
   const managed = async ([name, kind]: readonly [string, string]) => {

@@ -78,8 +78,13 @@ describe('Stage 1 OBS & finish UX', () => {
     expect(el.textContent).toContain('OBS 尚未配置推流地址');
   });
 
-  it('merges stop-output checkboxes in finish dialog and aborts finish if stop fails', async () => {
+  it.each([
+    ['aborts finish if stopping the selected output fails', false],
+    ['drops stop selections when OBS restarts the outputs', true],
+  ] as const)('%s', async (_, restartOutputs) => {
     let failStop = false;
+    let restarted = false;
+    let readRestarted = false;
     const stopCalls: unknown[] = [];
     const finishCalls: unknown[] = [];
 
@@ -87,23 +92,24 @@ describe('Stage 1 OBS & finish UX', () => {
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
         if (url === '/local/v1/obs/outputs') {
+          readRestarted = restarted;
           return new Response(
             JSON.stringify({
               streamDestination: 'configured',
               preparation: null,
               stream: {
                 active: true,
-                ownedBySession: true,
+                ownedBySession: !restarted,
                 phase: 'active',
                 pending: null,
-                revision: 's1',
+                revision: restarted ? 's2' : 's1',
               },
               record: {
                 active: true,
                 ownedBySession: false,
                 phase: 'active',
                 pending: null,
-                revision: 'r1',
+                revision: restarted ? 'r2' : 'r1',
               },
             }),
             { status: 200 },
@@ -214,6 +220,21 @@ describe('Stage 1 OBS & finish UX', () => {
 
     const confirmBtn = el.querySelector('button.workspace-exit-confirm') as HTMLButtonElement;
     expect(confirmBtn.textContent).toBe('下播并结束制作');
+
+    if (restartOutputs) {
+      await act(async () => checkboxes[1]!.click());
+      expect(checkboxes[1]!.checked).toBe(true);
+      restarted = true;
+      await act(async () => {
+        await vi.waitFor(() => expect(readRestarted).toBe(true), { timeout: 2000 });
+      });
+      expect(checkboxes.map(({ checked }) => checked)).toEqual([false, false]);
+      expect(confirmBtn.textContent).toBe('结束本次制作');
+      await act(async () => confirmBtn.click());
+      expect(stopCalls).toEqual([]);
+      expect(finishCalls).toHaveLength(1);
+      return;
+    }
 
     // Case 1: stop fails -> abort finish
     failStop = true;

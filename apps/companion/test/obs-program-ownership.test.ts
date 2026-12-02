@@ -4,12 +4,15 @@ import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { ManagedObsResources } from '../src/obs/managed-resources.js';
 import { ObsConfigStore } from '../src/obs/config.js';
 import { ObsAdapter } from '../src/obs/adapter.js';
+import { ObsAudioRouting } from '../src/obs/audio-routing.js';
 import { ObsVideoTransaction } from '../src/obs/video-transaction.js';
+import { ObsMusicProvider } from '../src/obs/music-device.js';
 import { OBS_COLLECTION, obsDesiredScenes } from '../src/obs/desired-state.js';
+import { MusicStore } from '../src/music/store.js';
 import { ProgramSceneController } from '../src/program-scenes/controller.js';
 import { ProgramDirector } from '../src/program-scenes/director.js';
 import { createProduction, type ProductionDependencies } from '../src/program-scenes/production.js';
@@ -46,7 +49,13 @@ async function rig() {
     inputs: [] as { inputUuid: string; inputName: string; inputKind: string }[],
     sceneItems: new Map<
       string,
-      { sceneItemId: number; sourceUuid: string; sourceName: string; sceneItemEnabled: boolean }[]
+      {
+        sceneItemId: number;
+        sourceUuid: string;
+        sourceName: string;
+        sceneItemEnabled: boolean;
+        sceneItemTransform?: unknown;
+      }[]
     >(),
     inputSettings: new Map<string, Record<string, unknown>>(),
     calls: [] as string[],
@@ -101,6 +110,35 @@ async function rig() {
             .get(state.collection)!
             .map((sceneUuid) => ({ sceneUuid, sceneName: sceneUuid })),
         };
+      if (type === 'CreateScene') {
+        const name = String(data?.sceneName);
+        scenes.get(state.collection)!.push(name);
+        return { sceneUuid: name };
+      }
+      if (type === 'GetSceneTransitionList')
+        return { transitions: [{ transitionKind: 'cut_transition', transitionName: 'Cut' }] };
+      if (type === 'CreateInput' || type === 'CreateSceneItem') {
+        const name = String(data?.inputName ?? data?.sourceName ?? data?.sourceUuid);
+        if (type === 'CreateInput') {
+          state.inputs.push({
+            inputName: name,
+            inputUuid: name,
+            inputKind: String(data?.inputKind),
+          });
+          state.inputSettings.set(name, data?.inputSettings as Record<string, unknown>);
+        }
+        const scene = String(data?.sceneUuid ?? data?.sceneName);
+        const items = state.sceneItems.get(scene) ?? [];
+        const sceneItemId = items.length + 1;
+        items.push({
+          sceneItemId,
+          sourceUuid: name,
+          sourceName: name,
+          sceneItemEnabled: data?.sceneItemEnabled === true,
+        });
+        state.sceneItems.set(scene, items);
+        return { sceneItemId, inputUuid: name };
+      }
       if (type === 'GetInputList') {
         state.inputListReads++;
         return { inputs: state.inputs };
@@ -112,6 +150,15 @@ async function rig() {
         }
         const sceneName = String(data?.sceneName ?? data?.sceneUuid ?? '');
         return { sceneItems: state.sceneItems.get(sceneName) ?? [] };
+      }
+      if (type === 'GetSceneItemTransform' || type === 'SetSceneItemTransform') {
+        const scene = String(data?.sceneUuid ?? data?.sceneName);
+        const item = state.sceneItems
+          .get(scene)
+          ?.find((item) => item.sceneItemId === data?.sceneItemId);
+        if (item && type === 'SetSceneItemTransform')
+          item.sceneItemTransform = data?.sceneItemTransform;
+        return { sceneItemTransform: item?.sceneItemTransform };
       }
       if (type === 'SetSceneItemEnabled') {
         const sceneName = String(data?.sceneName ?? data?.sceneUuid ?? '');
@@ -890,22 +937,60 @@ it('adopts existing dedicated collection, preserves extra scenes, conflicting cu
 
 it('resets only the dedicated collection in place even while streaming or recording', async () => {
   const f = await rig();
-  const personal = f.scenes.get('个人');
-  const waiting = obsDesiredScenes('http://127.0.0.1:3000')[0]!.sceneName;
+  const personal = [...f.scenes.get('个人')!];
+  const baseUrl = 'http://127.0.0.1:3000';
+  const desired = obsDesiredScenes(baseUrl);
+  const waiting = desired[0]!.sceneName;
   f.scenes.set(OBS_COLLECTION, [waiting, '旧的自定义场景']);
   f.state.collection = OBS_COLLECTION;
-  f.state.scene = waiting;
-  f.state.inputs = [{ inputName: '用户贴片', inputUuid: 'custom', inputKind: 'image_source' }];
+  f.state.scene = '旧的自定义场景';
+  f.state.inputs = [
+    { inputName: '用户贴片', inputUuid: 'custom', inputKind: 'image_source' },
+    { inputName: '麦克风', inputUuid: 'old-mic', inputKind: 'wasapi_input_capture' },
+  ];
   f.state.sceneItems.set(waiting, [
     { sceneItemId: 1, sourceName: '用户贴片', sourceUuid: 'custom', sceneItemEnabled: true },
   ]);
   f.state.output = true;
-  const managed = await f.bind();
-  await managed.prepareManagedCollection!(true, managed);
-  await managed.resetManagedCollection!(managed);
-  expect(f.scenes.get(OBS_COLLECTION)).toEqual([waiting]);
-  expect(f.state.sceneItems.get(waiting)).toEqual([]);
-  expect(f.state.inputs).toEqual([]);
+  const routing = new ObsAudioRouting(join(dirname(f.path), 'audio-routing.json'));
+  const prefs = await routing.preferences();
+  await routing.save(prefs, {
+    ...prefs,
+    desktopMicrophone: {
+      inputUuid: 'old-mic',
+      inputKind: 'wasapi_input_capture',
+      collection: OBS_COLLECTION,
+      endpoint: `ws://127.0.0.1:${(await f.store.read()).port}`,
+    },
+  });
+  const adapter = new ObsAdapter(f.store, baseUrl, undefined, routing);
+  const provider = new ObsMusicProvider(f.store);
+  cleanups.push(
+    () => adapter.close(),
+    () => provider.close(),
+  );
+  const music = new MusicStore(dirname(f.path));
+  await music.load();
+  await adapter.ensure(
+    () => 'bp',
+    () => true,
+    (valid, guard) =>
+      provider.session((device) => device.prepareResources(music, 'bgm', valid), guard),
+    true,
+  );
+  expect(f.scenes.get(OBS_COLLECTION)).toEqual(desired.map(({ sceneName }) => sceneName));
+  expect(f.state.inputs.map(({ inputName }) => inputName)).not.toContain('用户贴片');
+  expect({
+    mic: (await routing.preferences()).desktopMicrophone?.inputUuid,
+    music: music.state.sources.bgm,
+    scene: f.state.scene,
+    stopRequests: f.writes.filter((type) => type.startsWith('Stop')),
+  }).toEqual({
+    mic: '麦克风',
+    music: '音乐',
+    scene: '地图禁选',
+    stopRequests: [],
+  });
   expect(f.scenes.get('个人')).toEqual(personal);
 });
 
