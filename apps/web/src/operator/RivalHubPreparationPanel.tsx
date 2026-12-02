@@ -1,22 +1,11 @@
-import { isDesktopHost } from '../workspace/desktop-transport';
-import { RivalHubMatchLibrary, type WebsiteSchedule } from './RivalHubMatchLibrary';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { broadcastStatsProgramSchema } from '@mizar/protocol/broadcast-stats-presentation';
 import { switchToRivalhubBp, useBpWorkspace } from '../bp/client';
 import { Button, Panel, StatusBanner, StatusPill } from '../ui/primitives';
-import { openRivalHubAuthorization } from '../preparation/client';
+import { RivalHubAuthCard } from './RivalHubAuthCard';
+import { RivalHubMatchLibrary, type WebsiteSchedule } from './RivalHubMatchLibrary';
 import { RivalHubSyncControls } from './RivalHubSyncControls';
-import { broadcastStatsProgramSchema } from '@mizar/protocol/broadcast-stats-presentation';
-
-type Connection = {
-  paired: boolean;
-  displayName: string | null;
-  authorizedUser?: { userId: string; displayName: string } | null;
-  activeMatchId: string | null;
-  activeSourceMatchId: string | null;
-  activeDeviceName: string | null;
-  pairing?: 'idle' | 'pending';
-  refreshError?: string | null;
-};
+import { useRivalHubAuth } from './useRivalHubAuth';
 
 type Schedule = WebsiteSchedule;
 
@@ -27,22 +16,133 @@ export function RivalHubPreparationPanel({
   mode?: 'matches' | 'settings';
   onLoaded?: () => void;
 }) {
-  const [connection, setConnection] = useState<Connection | null>(null);
   const [schedule, setSchedule] = useState<Schedule | null>(null);
-  const [pairing, setPairing] = useState(false);
-  const [pairingStarting, setPairingStarting] = useState(false);
-  const [authorizeUrl, setAuthorizeUrl] = useState<string | null>(null);
-  const [rePairing, setRePairing] = useState(false);
+  const [refreshingSchedule, setRefreshingSchedule] = useState(false);
+  const [scheduleLoadError, setScheduleLoadError] = useState<string | null>(null);
+  const scheduleRequest = useRef<AbortController | null>(null);
+  const scheduleManualAt = useRef(0);
+
   const [selecting, setSelecting] = useState(false);
   const selectingRef = useRef(false);
   const [confirming, setConfirming] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [statsSummary, setStatsSummary] = useState<{
     fetchedAt: string | null;
     cards: number;
   } | null>(null);
   const [statsRefreshing, setStatsRefreshing] = useState(false);
+
+  const refreshSchedule = useCallback(async (manual = false) => {
+    if (scheduleRequest.current) return;
+    if (manual) {
+      const now = Date.now();
+      if (now - scheduleManualAt.current < 1000) return;
+      scheduleManualAt.current = now;
+    }
+    const controller = new AbortController();
+    scheduleRequest.current = controller;
+    setRefreshingSchedule(true);
+    setScheduleLoadError(null);
+    const timeout = setTimeout(() => controller.abort('timeout'), 15_000);
+    try {
+      const scheduleResponse = await fetch(
+        manual ? '/operator/rivalhub/schedule/refresh' : '/local/v1/rivalhub-schedule',
+        {
+          method: manual ? 'POST' : 'GET',
+          cache: 'no-store',
+          signal: controller.signal,
+        },
+      );
+      if (!scheduleResponse.ok) throw new Error('赛事赛程暂时无法获取，请刷新重试。');
+      const nextSchedule = (await scheduleResponse.json()) as Schedule;
+      if (!controller.signal.aborted) setSchedule(nextSchedule);
+    } catch (reason) {
+      if (!controller.signal.aborted || controller.signal.reason === 'timeout') {
+        setScheduleLoadError(
+          controller.signal.aborted
+            ? '获取赛程超时，请刷新重试。'
+            : reason instanceof Error
+              ? reason.message
+              : '获取赛程失败，请刷新重试。',
+        );
+      }
+    } finally {
+      clearTimeout(timeout);
+      if (scheduleRequest.current === controller) {
+        scheduleRequest.current = null;
+        setRefreshingSchedule(false);
+      }
+    }
+  }, []);
+
+  const auth = useRivalHubAuth({
+    onAuthorized: () => {
+      scheduleRequest.current?.abort();
+      scheduleRequest.current = null;
+      setSchedule(null);
+      return refreshSchedule(false);
+    },
+    onDisconnected: () => {
+      scheduleRequest.current?.abort();
+      scheduleRequest.current = null;
+      setSchedule(null);
+      setScheduleLoadError(null);
+    },
+  });
+  const {
+    connection,
+    loading: connectionLoading,
+    pairing,
+    pairingStarting,
+    authorizeUrl,
+    rePairing,
+    disconnecting,
+    startPairing,
+    openAuthorizePage,
+    startRePairing,
+    cancelRePairing,
+    disconnect,
+    refreshConnection,
+  } = auth;
+
+  const visibleSchedule = connection?.paired ? schedule : null;
+  const visibleScheduleLoadError = connection?.paired ? scheduleLoadError : null;
+  const refreshing = connectionLoading || refreshingSchedule;
+  const loadError = auth.loadError ?? visibleScheduleLoadError;
+
+  const refreshAll = useCallback(
+    async (manual = false) => {
+      const [next] = await Promise.all([
+        refreshConnection(manual),
+        connection?.paired ? refreshSchedule(manual) : Promise.resolve(),
+      ]);
+      if (next?.paired && !connection?.paired) {
+        await refreshSchedule(manual);
+      }
+    },
+    [connection?.paired, refreshConnection, refreshSchedule],
+  );
+
+  useEffect(() => {
+    if (!connection?.paired) {
+      scheduleRequest.current?.abort();
+      scheduleRequest.current = null;
+      return;
+    }
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void refreshSchedule(false);
+    });
+    const timer = setInterval(() => void refreshSchedule(false), 10_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      scheduleRequest.current?.abort();
+      scheduleRequest.current = null;
+    };
+  }, [connection?.paired, refreshSchedule]);
+
   const readStats = useCallback(async () => {
     const [status, snapshot] = await Promise.all([
       fetch('/local/v1/broadcast-stats-status', { cache: 'no-store' }),
@@ -59,6 +159,7 @@ export function RivalHubPreparationPanel({
       cards: parsed.success ? parsed.data.pages.length : 0,
     });
   }, []);
+
   useEffect(() => {
     if (mode !== 'settings' || !connection?.paired) return;
     queueMicrotask(() => void readStats().catch(() => setStatsSummary(null)));
@@ -68,138 +169,12 @@ export function RivalHubPreparationPanel({
 
   const { workspace: bpWorkspace } = useBpWorkspace();
 
-  const [refreshing, setRefreshing] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const request = useRef<AbortController | null>(null);
-  const manualAt = useRef(0);
-  const refresh = useCallback(async (manual = false) => {
-    if (request.current) return;
-    if (manual) {
-      const now = Date.now();
-      if (now - manualAt.current < 1000) return;
-      manualAt.current = now;
-    }
-    const controller = new AbortController();
-    request.current = controller;
-    setRefreshing(true);
-    setLoadError(null);
-    const timeout = setTimeout(() => controller.abort('timeout'), 15_000);
-    try {
-      const response = await fetch('/local/v1/rivalhub-connection', {
-        cache: 'no-store',
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error('无法读取赛事连接，请刷新重试。');
-      const next = (await response.json()) as Connection;
-      if (controller.signal.aborted) return;
-      setConnection(next);
-      if (next.pairing === 'pending') setPairing(true);
-      if (next.paired) {
-        const scheduleResponse = await fetch(
-          manual ? '/operator/rivalhub/schedule/refresh' : '/local/v1/rivalhub-schedule',
-          {
-            method: manual ? 'POST' : 'GET',
-            cache: 'no-store',
-            signal: controller.signal,
-          },
-        );
-        if (!scheduleResponse.ok) throw new Error('赛事赛程暂时无法获取，请刷新重试。');
-        const nextSchedule = (await scheduleResponse.json()) as Schedule;
-        if (!controller.signal.aborted) setSchedule(nextSchedule);
-      } else setSchedule(null);
-    } catch (reason) {
-      if (!controller.signal.aborted || controller.signal.reason === 'timeout')
-        setLoadError(
-          controller.signal.aborted
-            ? '获取赛程超时，请刷新重试。'
-            : reason instanceof Error
-              ? reason.message
-              : '获取赛程失败，请刷新重试。',
-        );
-    } finally {
-      clearTimeout(timeout);
-      if (request.current === controller) {
-        request.current = null;
-        setRefreshing(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    queueMicrotask(() => {
-      if (active) void refresh();
-    });
-    const timer = setInterval(() => void refresh(), 10_000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-      request.current?.abort();
-      request.current = null;
-    };
-  }, [refresh]);
-
-  useEffect(() => {
-    if (!pairing) return;
-    let active = true;
-    const poll = async () => {
-      try {
-        const response = await fetch('/operator/rivalhub/pairing/poll', { method: 'POST' });
-        if (!response.ok) return;
-        const result = (await response.json()) as { status: string };
-        if (!active) return;
-        if (result.status === 'authorized') {
-          setPairing(false);
-          setRePairing(false);
-          setAuthorizeUrl(null);
-          setMessage('RivalHub 已连接。');
-          await refresh();
-        } else if (result.status === 'expired' || result.status === 'idle') {
-          setPairing(false);
-          setAuthorizeUrl(null);
-          setError('授权已过期，请重新连接。');
-        }
-      } catch {
-        // A brief network interruption does not cancel an open authorization.
-      }
-    };
-    void poll();
-    const timer = setInterval(() => void poll(), 1000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [pairing, refresh]);
-
-  async function handlePair() {
-    const popup = isDesktopHost() ? null : window.open('', 'mizar-rivalhub');
-    setPairingStarting(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const response = await fetch('/operator/rivalhub/pairing/start', { method: 'POST' });
-      if (!response.ok) {
-        const data = (await response.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(data?.message ?? '无法打开授权页面，请重试。');
-      }
-      const result = (await response.json()) as { authorizeUrl: string };
-      await openRivalHubAuthorization(result.authorizeUrl, popup);
-      setAuthorizeUrl(result.authorizeUrl);
-      setPairing(true);
-    } catch (err) {
-      popup?.close();
-      setError(err instanceof Error ? err.message : '连接未完成。');
-    } finally {
-      setPairingStarting(false);
-    }
-  }
-
   async function handleSelectMatch(matchId: string) {
     if (!matchId || selectingRef.current) return;
     selectingRef.current = true;
     setSelecting(true);
-    setError(null);
-    setMessage(null);
+    setActionError(null);
+    setActionMessage(null);
     try {
       const response = await fetch('/operator/rivalhub/select', {
         method: 'POST',
@@ -214,10 +189,10 @@ export function RivalHubPreparationPanel({
       const result = (await response.json()) as { loaded?: boolean; matchId?: string };
       if (result.loaded !== true || result.matchId !== matchId)
         throw new Error('比赛尚未确认载入，请刷新当前本场后重试。');
-      setMessage('本场已载入。');
+      setActionMessage('本场已载入。');
       onLoaded();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '选择比赛失败。');
+      setActionError(err instanceof Error ? err.message : '选择比赛失败。');
     } finally {
       selectingRef.current = false;
       setSelecting(false);
@@ -227,36 +202,42 @@ export function RivalHubPreparationPanel({
   async function handleConfirmCandidate() {
     if (!bpWorkspace?.pendingRivalhub) return;
     setConfirming(true);
-    setError(null);
-    setMessage(null);
+    setActionError(null);
+    setActionMessage(null);
     try {
       await switchToRivalhubBp(bpWorkspace.contextRevision, bpWorkspace.pendingRivalhub.revision);
-      setMessage('本场已载入。');
+      setActionMessage('本场已载入。');
       onLoaded();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '确认在线比赛失败。');
+      setActionError(err instanceof Error ? err.message : '确认在线比赛失败。');
     } finally {
       setConfirming(false);
     }
   }
 
   const Container = mode === 'settings' ? Panel : 'section';
+  const inlineCardActive =
+    mode === 'matches' &&
+    connection !== null &&
+    (!connection.paired || Boolean(connection.refreshError));
+  const combinedError = actionError ?? (inlineCardActive ? null : auth.error);
+  const combinedMessage = actionMessage ?? (inlineCardActive ? null : auth.message);
+
   return (
     <Container
       className={mode === 'settings' ? 'operator-rivalhub-panel' : 'rivalhub-library-source'}
       aria-label="RivalHub 赛事连接与准备"
     >
       {connection === null ? (
-        <p role="status">{loadError ? '赛事连接尚未读取' : '正在读取赛事连接…'}</p>
+        <p role="status">{auth.loadError ? '赛事连接尚未读取' : '正在读取赛事连接…'}</p>
       ) : !connection.paired || (mode === 'settings' && rePairing) ? (
         mode === 'matches' ? (
-          <Button
-            onClick={() => {
-              window.location.href = '/settings?tab=rivalhub';
-            }}
-          >
-            连接 RivalHub
-          </Button>
+          <RivalHubAuthCard
+            variant="inline"
+            auth={auth}
+            onRefreshMatches={() => void refreshAll(true)}
+            refreshingMatches={refreshing}
+          />
         ) : (
           <>
             <div className="operator-rivalhub-header">
@@ -266,22 +247,20 @@ export function RivalHubPreparationPanel({
               </div>
             </div>
             <div className="operator-rivalhub-form">
-              <div>
+              <div className="preparation-actions">
                 <Button
                   variant="primary"
                   loading={pairingStarting}
                   disabled={pairing || pairingStarting}
-                  onClick={() => void handlePair()}
+                  onClick={() => void startPairing()}
                 >
                   连接 RivalHub
                 </Button>
                 {pairing && authorizeUrl ? (
-                  <Button onClick={() => void openRivalHubAuthorization(authorizeUrl)}>
-                    重新打开授权页面
-                  </Button>
+                  <Button onClick={() => void openAuthorizePage()}>重新打开授权页面</Button>
                 ) : null}
-                {connection?.paired ? (
-                  <Button disabled={pairingStarting} onClick={() => setRePairing(false)}>
+                {connection.paired ? (
+                  <Button disabled={pairingStarting} onClick={cancelRePairing}>
                     取消
                   </Button>
                 ) : null}
@@ -296,22 +275,18 @@ export function RivalHubPreparationPanel({
             <>
               <div className="operator-rivalhub-header">
                 <div>
-                  <h2>{schedule?.competition?.name ?? '已连接赛事'}</h2>
+                  <h2>{visibleSchedule?.competition?.name ?? '已连接赛事'}</h2>
                   <p>
-                    {schedule?.viewer || connection.authorizedUser
-                      ? `授权账号：${(schedule?.viewer ?? connection.authorizedUser)!.displayName}`
+                    {visibleSchedule?.viewer || connection.authorizedUser
+                      ? `授权账号：${(visibleSchedule?.viewer ?? connection.authorizedUser)!.displayName}`
                       : '授权账号：暂未提供'}{' '}
-                    · {schedule?.competition?.name ?? '赛事已连接'}
+                    · {visibleSchedule?.competition?.name ?? '赛事已连接'}
                   </p>
                 </div>
                 <StatusPill tone={loadError || connection.refreshError ? 'warning' : 'success'}>
                   {loadError || connection.refreshError ? '已授权 · 同步异常' : '已授权'}
                 </StatusPill>
               </div>
-            </>
-          ) : null}
-          {mode === 'settings' ? (
-            <>
               <div className="preparation-actions">
                 <Button
                   variant="primary"
@@ -335,7 +310,7 @@ export function RivalHubPreparationPanel({
                   loading={statsRefreshing}
                   onClick={() => {
                     setStatsRefreshing(true);
-                    setError(null);
+                    setActionError(null);
                     void fetch('/operator/rivalhub/stats/refresh', { method: 'POST' })
                       .then(async (response) => {
                         if (!response.ok)
@@ -345,7 +320,7 @@ export function RivalHubPreparationPanel({
                           );
                         await readStats();
                       })
-                      .catch((reason: Error) => setError(reason.message))
+                      .catch((reason: Error) => setActionError(reason.message))
                       .finally(() => setStatsRefreshing(false));
                   }}
                 >
@@ -355,29 +330,24 @@ export function RivalHubPreparationPanel({
               <details>
                 <summary>连接管理</summary>
                 <div className="preparation-actions">
-                  <Button onClick={() => setRePairing(true)}>重新授权 / 更换连接</Button>
-                  <Button
-                    onClick={() => {
-                      void fetch('/operator/rivalhub/disconnect', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: '{}',
-                      })
-                        .then((response) => {
-                          if (!response.ok) throw new Error('断开未完成，请重试。');
-                          return refresh();
-                        })
-                        .catch((error: Error) => setError(error.message));
-                    }}
-                  >
+                  <Button onClick={startRePairing}>重新授权 / 更换连接</Button>
+                  <Button loading={disconnecting} onClick={() => void disconnect()}>
                     断开 RivalHub
                   </Button>
                 </div>
               </details>
             </>
-          ) : null}
-          {mode === 'matches' ? (
+          ) : (
             <>
+              {connection.refreshError ? (
+                <RivalHubAuthCard
+                  variant="inline"
+                  auth={auth}
+                  onRefreshMatches={() => void refreshAll(true)}
+                  refreshingMatches={refreshing}
+                />
+              ) : null}
+
               {!selecting && bpWorkspace?.pendingRivalhub ? (
                 <div className="operator-rivalhub-candidate">
                   <div className="operator-rivalhub-candidate-info">
@@ -402,48 +372,47 @@ export function RivalHubPreparationPanel({
                 </div>
               ) : null}
 
-              {schedule === null ? (
+              {visibleSchedule === null ? (
                 <p role="status">{loadError ? '赛程未能加载' : '正在加载近期比赛…'}</p>
               ) : (
                 <RivalHubMatchLibrary
-                  key={schedule.library?.scopeId}
-                  schedule={schedule}
+                  key={visibleSchedule.library?.scopeId}
+                  schedule={visibleSchedule}
                   selecting={selecting}
-                  actionError={error}
+                  actionError={actionError}
                   activeMatchId={connection.activeMatchId}
                   refreshing={refreshing}
-                  onRefresh={() => void refresh(true)}
+                  onRefresh={() => void refreshAll(true)}
                   onSelect={(id) => void handleSelectMatch(id)}
                 />
               )}
             </>
-          ) : null}
+          )}
         </>
       )}
 
-      {(mode === 'matches' && !schedule) || (mode === 'settings' && loadError) ? (
+      {(mode === 'matches' &&
+        ((connection?.paired && !visibleSchedule) || (connection === null && auth.loadError))) ||
+      (mode === 'settings' && loadError) ? (
         <Button
           aria-label="刷新比赛"
           disabled={refreshing}
           loading={refreshing}
-          onClick={() => void refresh(true)}
+          onClick={() => void refreshAll(true)}
         >
           刷新比赛
         </Button>
       ) : null}
-      {mode === 'matches' && connection?.refreshError ? (
-        <StatusBanner tone="warning">{connection.refreshError}</StatusBanner>
-      ) : null}
       {loadError ? (
         <StatusBanner tone="warning">
           {loadError}
-          {schedule ? ' 当前保留上次赛程。' : ''}
+          {visibleSchedule ? ' 当前保留上次赛程。' : ''}
         </StatusBanner>
       ) : null}
-      {error && !(mode === 'matches' && schedule) ? (
-        <StatusBanner tone="danger">{error}</StatusBanner>
+      {combinedError && !(mode === 'matches' && visibleSchedule && connection?.paired) ? (
+        <StatusBanner tone="danger">{combinedError}</StatusBanner>
       ) : null}
-      {message ? <StatusBanner tone="info">{message}</StatusBanner> : null}
+      {combinedMessage ? <StatusBanner tone="info">{combinedMessage}</StatusBanner> : null}
     </Container>
   );
 }

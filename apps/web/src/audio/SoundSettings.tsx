@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { MusicSettings } from '../music/MusicSettings';
 import { ObsAudioRouting } from '../preparation/ObsAudioRouting';
 import { ObsGameAudioPolicy } from '../preparation/ObsGameAudioPolicy';
@@ -37,24 +37,6 @@ export function SoundSettings() {
       ].includes(item.code),
     ),
   );
-  const autoPreparedRef = useRef(false);
-  useEffect(() => {
-    if (!connected) {
-      autoPreparedRef.current = false;
-      return;
-    }
-    if (preparing || outputActive || busy || autoPreparedRef.current) return;
-    if (!unchecked && findings.length === 0) return;
-    autoPreparedRef.current = true;
-    void prepareObs()
-      .then(() => {
-        setMessage('');
-        setRoutingVersion((version) => version + 1);
-      })
-      .catch((error: unknown) => {
-        setMessage(error instanceof Error ? error.message : '场景与音频准备未完成。');
-      });
-  }, [connected, preparing, outputActive, busy, unchecked, findings.length]);
   return (
     <div className="sound-settings">
       <nav className="obs-settings-tabs" aria-label="声音设置分区">
@@ -88,16 +70,6 @@ export function SoundSettings() {
             ) : unchecked || findings.length > 0 ? (
               <StatusBanner tone="warning">
                 {unchecked ? 'OBS 场景还未就绪。' : findings[0]?.message}
-                {findings.length > 1 && (
-                  <details>
-                    <summary>其他检查结果</summary>
-                    <ul>
-                      {findings.slice(1).map((finding) => (
-                        <li key={finding.code}>{finding.message}</li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
               </StatusBanner>
             ) : null}
             {connected && !preparing && (

@@ -7,7 +7,7 @@ import {
   type OrchestrationPreset,
   type OrchestrationView,
 } from '@mizar/protocol/orchestration';
-import { Button, Checkbox, Field, Panel, Select, StatusBanner } from '../ui';
+import { Button, Checkbox, Field, Panel, Select, StatusBanner, StatusPill } from '../ui';
 import { command, useLocalRead, type Production } from '../preparation/client';
 import { Shot } from './CameraShotField';
 import { MUSIC_LABELS, type MusicView } from '../music/MusicControls';
@@ -183,8 +183,11 @@ export function CameraSettings() {
       });
   };
   return (
-    <Panel>
-      <h2>{advanced ? '管理与编辑预设' : '运镜设置'}</h2>
+    <Panel className="settings-card">
+      <div className="preparation-check-heading">
+        <h2>{advanced ? '管理与编辑预设' : '运镜设置'}</h2>
+        <StatusPill tone="info">2.x 实验功能</StatusPill>
+      </div>
       {advanced ? <Button onClick={() => setAdvanced(false)}>返回运镜设置</Button> : null}
       {current && !current.ready ? (
         <StatusBanner tone="danger">运镜预设无法读取，请检查本机数据目录后重启服务。</StatusBanner>

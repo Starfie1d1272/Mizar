@@ -50,7 +50,7 @@ export function CameraControls({
         </div>
       ) : null}
       {workspace && (error || preparation === 'error') ? (
-        <Button onClick={() => setDetailsOpen(true)}>运镜异常 · 查看详情</Button>
+        <Button onClick={() => setDetailsOpen(true)}>运镜异常 · 检查运镜设置</Button>
       ) : !workspace || (!s.current && preparation !== 'ready') ? (
         <span
           className="music-controls__track"

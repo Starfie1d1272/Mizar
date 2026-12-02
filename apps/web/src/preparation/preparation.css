@@ -253,6 +253,9 @@
 .preparation-task-content > .preparation-actions {
   gap: var(--mizar-layout-gap);
 }
+.preparation-task-content .operator-rivalhub-form {
+  width: 100%;
+}
 .preparation-task-content > .preparation-actions .mizar-button {
   min-height: calc(var(--mizar-layout-target) + var(--mizar-layout-compact));
   padding-inline: var(--mizar-layout-padding);
@@ -725,7 +728,18 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--mizar-layout-padding);
-  align-items: start;
+  align-items: stretch;
+}
+.settings-grid > .mizar-panel {
+  display: grid;
+  gap: var(--mizar-layout-padding);
+  min-width: 0;
+  height: 100%;
+  align-content: start;
+}
+.preparation .settings-grid > .operator-rivalhub-panel,
+.preparation .advanced-settings-column > .operator-rivalhub-panel {
+  margin-top: 0;
 }
 .settings-card--wide {
   grid-column: 1 / -1;
@@ -734,6 +748,8 @@
   display: grid;
   gap: var(--mizar-layout-padding);
   min-width: 0;
+  height: 100%;
+  align-content: start;
 }
 .preparation .settings-card :is(h2, p) {
   margin: 0;
@@ -767,8 +783,12 @@
   margin: var(--mizar-layout-compact) 0 0;
   font-size: var(--mizar-type-size-readable);
 }
+@media (max-width: 900px) {
+  .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (max-width: 1100px) {
-  .settings-grid,
   .settings-fields {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1186,10 +1206,28 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.game-settings-current,
-.game-settings-preferences {
+.game-settings-current {
+  grid-column: 1 / -1;
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
   gap: var(--mizar-layout-padding);
+}
+.game-settings-preferences {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: var(--mizar-layout-padding);
+}
+.game-settings-preferences > :only-child {
+  grid-column: 1 / -1;
+}
+@media (max-width: 900px) {
+  .game-settings-current,
+  .game-settings-preferences {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .game-settings-connection section:empty {
   display: none;
@@ -1200,13 +1238,22 @@
   display: grid;
   gap: var(--mizar-layout-padding);
 }
+.obs-settings-column {
+  height: 100%;
+  grid-template-rows: minmax(0, 1fr);
+}
 .obs-settings-columns {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
   gap: var(--mizar-layout-padding);
 }
-@media (max-width: 1000px) {
+.obs-settings .mizar-status-banner {
+  display: grid;
+  gap: var(--mizar-layout-compact);
+  justify-items: start;
+}
+@media (max-width: 900px) {
   .obs-settings-columns {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1258,10 +1305,24 @@
   gap: var(--mizar-layout-compact);
 }
 
+.advanced-top-grid {
+  align-items: start;
+}
+.advanced-top-grid > .mizar-panel,
+.advanced-top-grid > .settings-card,
+.advanced-settings-column > .mizar-panel,
+.advanced-settings-column > .settings-card {
+  height: auto;
+}
 .advanced-settings-column {
   display: grid;
   gap: var(--mizar-layout-padding);
   min-width: 0;
+  height: auto;
+  align-content: start;
+}
+.advanced-settings-layout > :only-child {
+  grid-column: 1 / -1;
 }
 .advanced-settings-section {
   display: grid;
@@ -1342,6 +1403,66 @@
   background: var(--mizar-bg-selected);
   border-color: var(--mizar-accent-primary);
 }
+
+.settings-tab-stack {
+  display: grid;
+  gap: var(--mizar-space-24);
+}
+.settings-section {
+  display: grid;
+  gap: var(--mizar-layout-gap);
+}
+.settings-section + .settings-section {
+  padding-top: var(--mizar-space-24);
+  border-top: var(--mizar-line-border) solid var(--mizar-border-default);
+}
+.settings-section__title {
+  margin: 0;
+  font-size: var(--mizar-type-size-small);
+  font-weight: var(--mizar-type-weight-strong);
+  color: var(--mizar-fg-secondary);
+}
+.settings-experimental {
+  display: grid;
+  gap: var(--mizar-layout-padding);
+}
+.settings-experimental__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mizar-layout-compact);
+  font-size: var(--mizar-type-size-readable);
+  font-weight: var(--mizar-type-weight-strong);
+  cursor: pointer;
+  list-style: none;
+}
+.settings-experimental__summary::-webkit-details-marker {
+  display: none;
+}
+.settings-experimental__summary::before {
+  content: '▸';
+  display: inline-block;
+  color: var(--mizar-fg-secondary);
+  transition: transform 0.15s ease;
+}
+.settings-experimental[open] > .settings-experimental__summary::before {
+  transform: rotate(90deg);
+}
+.settings-experimental__subtitle {
+  font-size: var(--mizar-type-size-small);
+  font-weight: normal;
+  color: var(--mizar-fg-secondary);
+}
+.settings-experimental__summary > :last-child {
+  margin-inline-start: auto;
+}
+.settings-experimental__hint {
+  color: var(--mizar-fg-secondary);
+}
+.settings-experimental__content {
+  display: grid;
+  gap: var(--mizar-layout-padding);
+}
 .obs-settings-columns[hidden],
 .obs-settings > [hidden] {
   display: none;
@@ -1395,4 +1516,19 @@
 }
 .game-audio-policy .mizar-field {
   width: min(100%, 24rem);
+}
+.first-run-optional-platform {
+  display: grid;
+  gap: var(--mizar-layout-compact);
+  margin-top: var(--mizar-layout-padding);
+  padding-top: var(--mizar-layout-padding);
+  border-top: var(--mizar-line-border) solid var(--mizar-border-default);
+}
+.first-run-optional-platform h4,
+.first-run-optional-platform p {
+  margin: 0;
+}
+.first-run-optional-platform p {
+  font-size: var(--mizar-type-size-small);
+  color: var(--mizar-fg-secondary);
 }

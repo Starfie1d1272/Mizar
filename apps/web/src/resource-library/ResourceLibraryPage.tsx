@@ -4,7 +4,7 @@ import { BroadcastPresets } from './BroadcastPresets';
 import { ResourceModules, type Snapshot } from './ResourceModules';
 import { OperatorShell } from '../operator/OperatorShell';
 import { MulnxToolControls } from '../orchestration/MulnxToolControls';
-import { command, openTool, useLocalRead } from '../preparation/client';
+import { command, useLocalRead } from '../preparation/client';
 import { Button, Field, Panel, StatusBanner } from '../ui';
 import './resource-library.css';
 
@@ -34,7 +34,8 @@ const phases: Record<ResourceStatus['phase'], string> = {
 const resourceFailures: Record<string, string> = {
   resource_authorization_required: '旧缓存尚未获得当前版本授权，请重新准备素材。原缓存证据仍保留。',
   resource_trust_failed: '素材授权验证未通过，不能启用该缓存。请重新准备受信素材。',
-  resource_preparation_failed: '素材获取或验证未完成，请查看当前资源诊断后重试。',
+  resource_preparation_failed:
+    '素材获取或验证未完成，请点击「重新准备素材」重试，或前往「诊断与反馈」导出诊断包。',
   resource_incompatible: '缓存与当前版本不兼容，请重新准备素材。',
   resource_integrity_failed: '缓存文件校验未通过，请重新准备素材。',
   resource_size_mismatch: '缓存文件大小不符，请重新准备素材。',
@@ -218,13 +219,12 @@ export function ResourceLibraryPage() {
                   {resource.failure ? (
                     <StatusBanner tone="warning">
                       {resourceFailures[resource.failure] ?? '独立缓存操作未完成，请重新准备素材。'}
-                      <details>
-                        <summary>当前资源诊断</summary>
-                        <p>
-                          {resource.packId} · {resource.failure} · resource_cache_verify
-                        </p>
-                        <Button onClick={() => void openTool('diagnostics')}>打开完整诊断</Button>
-                      </details>
+                      {resource.failure === 'resource_preparation_failed' ? (
+                        <>
+                          {' '}
+                          <a href="/settings?tab=support">前往诊断与反馈</a>
+                        </>
+                      ) : null}
                     </StatusBanner>
                   ) : null}
                   {resource.phase === 'downloading' || resource.phase === 'verifying' ? (

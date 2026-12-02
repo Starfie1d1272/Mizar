@@ -3,9 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { desktopInvoke } from './client';
 import { Button, Dialog } from '../ui/primitives';
 import { syncHealthText, type SyncHealth } from './sync-health';
-import { RivalHubSyncControls } from '../operator/RivalHubSyncControls';
 import { ReviewDialog, closeReviewWindow, isReviewWindow } from './ReviewDialog';
-import { SupportExport } from '../debug/SupportExport';
 
 type Connection = {
   sourceReady?: boolean;
@@ -427,11 +425,7 @@ export function RivalHubLiveSourcePanel({
       {visibleFeedback ? (
         <p role={visibleFeedback.error ? 'alert' : 'status'}>{visibleFeedback.message}</p>
       ) : null}
-      <details>
-        <summary>比赛资料与诊断</summary>
-        <RivalHubSyncControls />
-        <SupportExport />
-      </details>
+
       <Dialog
         open={Boolean(takeover && scope(takeover) === currentScope)}
         title="接管本场网站同步"
