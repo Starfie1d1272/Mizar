@@ -186,7 +186,7 @@ export function Settings({
               </p>
               <div className="settings-experimental__content">
                 <div className="settings-grid">
-                  <Cs2LaunchSettings />
+                  <Cs2LaunchSettings section="launcher" />
                   <GameAutomationSettingsPanel />
                 </div>
                 <CameraSettings />
@@ -402,6 +402,7 @@ export function Settings({
               </Panel>
             </div>
             <div className="game-settings-preferences">
+              <Cs2LaunchSettings section="graphics" />
               <Cs2ConsoleSettings />
             </div>
           </div>
