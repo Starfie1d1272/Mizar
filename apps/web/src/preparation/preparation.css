@@ -253,6 +253,9 @@
 .preparation-task-content > .preparation-actions {
   gap: var(--mizar-layout-gap);
 }
+.preparation-task-content .operator-rivalhub-form {
+  width: 100%;
+}
 .preparation-task-content > .preparation-actions .mizar-button {
   min-height: calc(var(--mizar-layout-target) + var(--mizar-layout-compact));
   padding-inline: var(--mizar-layout-padding);
@@ -1186,10 +1189,22 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.game-settings-current,
+.game-settings-current {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--mizar-layout-padding);
+}
 .game-settings-preferences {
+  grid-column: 1 / -1;
   display: grid;
   gap: var(--mizar-layout-padding);
+}
+@media (max-width: 900px) {
+  .game-settings-current {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .game-settings-connection section:empty {
   display: none;
@@ -1341,6 +1356,52 @@
 .sound-settings .obs-settings-tabs .mizar-button[aria-pressed='true'] {
   background: var(--mizar-bg-selected);
   border-color: var(--mizar-accent-primary);
+}
+
+.settings-tab-stack {
+  display: grid;
+  gap: var(--mizar-layout-padding);
+}
+.settings-experimental {
+  display: grid;
+  gap: var(--mizar-layout-padding);
+}
+.settings-experimental__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mizar-layout-compact);
+  font-size: var(--mizar-type-size-readable);
+  font-weight: var(--mizar-type-weight-strong);
+  cursor: pointer;
+  list-style: none;
+}
+.settings-experimental__summary::-webkit-details-marker {
+  display: none;
+}
+.settings-experimental__summary::before {
+  content: '▸';
+  display: inline-block;
+  color: var(--mizar-fg-secondary);
+  transition: transform 0.15s ease;
+}
+.settings-experimental[open] > .settings-experimental__summary::before {
+  transform: rotate(90deg);
+}
+.settings-experimental__subtitle {
+  font-size: var(--mizar-type-size-small);
+  font-weight: normal;
+  color: var(--mizar-fg-secondary);
+}
+.settings-experimental__summary > :last-child {
+  margin-inline-start: auto;
+}
+.settings-experimental__hint {
+  color: var(--mizar-fg-secondary);
+}
+.settings-experimental__content {
+  display: grid;
+  gap: var(--mizar-layout-padding);
 }
 .obs-settings-columns[hidden],
 .obs-settings > [hidden] {

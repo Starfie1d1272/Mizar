@@ -285,12 +285,7 @@ export function Cs2Recovery({
           选择「标准启动」并保存，再打开工作台。
         </p>
       ) : null}
-      {status?.message ? (
-        <details>
-          <summary>上次操作详情</summary>
-          <p>{status.message}</p>
-        </details>
-      ) : null}
+      {status?.message ? <p role="status">{status.message}</p> : null}
       {preserveAction}
       <div className="preparation-actions">
         {status?.mulnxLaunchResumable && production ? (

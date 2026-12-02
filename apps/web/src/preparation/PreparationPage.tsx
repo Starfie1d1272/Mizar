@@ -32,6 +32,9 @@ import {
   useLocalRead,
   type Production,
 } from './client';
+import { FirstRunWizard } from './FirstRunWizard';
+import { RivalHubAuthCard } from '../operator/RivalHubAuthCard';
+import { useRivalHubAuth } from '../operator/useRivalHubAuth';
 import { Settings } from './Settings';
 import { Cs2Recovery } from './Cs2Recovery';
 import { useWorkspaceExitStatus } from './cs2-status';
@@ -47,13 +50,9 @@ const tabs = {
     ['overlay', '本机 HUD'],
   ],
   '/settings': [
-    ['gsi', '游戏与观战'],
-    ['obs', 'OBS'],
-    ['observer', '提前提示'],
-    ['music', '声音'],
-    ['camera', '运镜'],
-    ['rivalhub', 'RivalHub'],
-    ['advanced', '高级'],
+    ['general', '常规与声音'],
+    ['environment', 'OBS 与游戏环境'],
+    ['advanced', '高级与实验功能'],
   ],
 } as const;
 
@@ -80,8 +79,29 @@ export function PreparationPage() {
   const path = window.location.pathname === '/operator' ? '/' : window.location.pathname;
   const options = tabs[path as keyof typeof tabs];
   const query = new URLSearchParams(window.location.search);
+  const rawTab = query.get('tab');
+  const requestedSection = query.get('section');
+  const isCameraDeepLink =
+    rawTab === 'camera' || (rawTab === 'music' && requestedSection === 'camera');
+  const legacySettingsTabMap: Record<string, string> = {
+    general: 'general',
+    music: 'general',
+    environment: 'environment',
+    gsi: 'environment',
+    obs: 'environment',
+    advanced: 'advanced',
+    observer: 'advanced',
+    camera: 'advanced',
+    rivalhub: 'advanced',
+  };
   const requestedTab =
-    query.get('tab') === 'music' && query.get('section') === 'camera' ? 'camera' : query.get('tab');
+    path === '/settings'
+      ? isCameraDeepLink
+        ? 'advanced'
+        : rawTab
+          ? (legacySettingsTabMap[rawTab] ?? rawTab)
+          : null
+      : rawTab;
   const createFromServer =
     new URLSearchParams(window.location.search).get('createFromServer') === '1';
   const openMatchSelection =
@@ -126,10 +146,7 @@ export function PreparationPage() {
     local && libraryStatus === 'ready' && view?.activeLocalMatchId === match?.matchId;
   const exit = useWorkspaceExitStatus();
   const production = useLocalRead<Production>('/local/v1/production');
-  const rivalhub = useLocalRead<{
-    paired: boolean;
-    displayName?: string | null;
-  }>('/local/v1/rivalhub-connection');
+  const rivalHubAuth = useRivalHubAuth({ enabled: path === '/' });
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [obsRetrying, setObsRetrying] = useState(false);
@@ -197,19 +214,16 @@ export function PreparationPage() {
 
   const problems = (capabilities ?? []).filter((item) => item.attention && item.action);
   const settingsTitle: Record<string, string> = {
-    gsi: '游戏设置',
-    obs: 'OBS 连接',
-    music: '声音',
-    camera: '运镜',
-    observer: '提前提示',
-    rivalhub: '赛事平台',
-    advanced: '高级设置',
+    general: '常规与声音',
+    environment: 'OBS 与游戏环境',
+    advanced: '高级与实验功能',
   };
 
   return (
     <OperatorShell active={path}>
       <main className="preparation" data-page={path}>
         <AutomaticPreparation />
+        {path === '/' ? <FirstRunWizard /> : null}
         {preparation?.message ? (
           <StatusBanner tone={preparation.running ? 'info' : 'warning'}>
             {preparation.message}
@@ -315,7 +329,9 @@ export function PreparationPage() {
           </Button>
         ) : null}
 
-        {!(path === '/settings' && tab === 'gsi') ? <Cs2Recovery production={production} /> : null}
+        {!(path === '/settings' && tab === 'environment') ? (
+          <Cs2Recovery production={production} />
+        ) : null}
         {cancelError ? <StatusBanner tone="danger">{cancelError}</StatusBanner> : null}
         {message ? (
           <StatusBanner tone="danger">
@@ -362,7 +378,7 @@ export function PreparationPage() {
                       选择已有比赛
                     </Button>
 
-                    {rivalhub?.paired ? (
+                    {rivalHubAuth.connection?.paired && !rivalHubAuth.connection?.refreshError ? (
                       <Button
                         variant="secondary"
                         onClick={() => {
@@ -371,16 +387,7 @@ export function PreparationPage() {
                       >
                         从 RivalHub 选择比赛
                       </Button>
-                    ) : (
-                      <Button
-                        variant="secondary"
-                        onClick={() => {
-                          window.location.href = '/settings?tab=rivalhub';
-                        }}
-                      >
-                        连接 RivalHub
-                      </Button>
-                    )}
+                    ) : null}
 
                     <Button
                       variant="secondary"
@@ -391,6 +398,9 @@ export function PreparationPage() {
                       创建本地比赛
                     </Button>
                   </div>
+                  {!(rivalHubAuth.connection?.paired && !rivalHubAuth.connection?.refreshError) ? (
+                    <RivalHubAuthCard variant="compact" auth={rivalHubAuth} />
+                  ) : null}
                 </div>
                 <div className="preparation-task-art" aria-hidden="true">
                   <img src="/brand/mizar-mark.svg" alt="" />
@@ -775,7 +785,7 @@ export function PreparationPage() {
             </div>
           )
         ) : (
-          <Settings tab={tab} />
+          <Settings tab={tab} expandExperimental={isCameraDeepLink} />
         )}
       </main>
     </OperatorShell>

@@ -88,16 +88,6 @@ export function SoundSettings() {
             ) : unchecked || findings.length > 0 ? (
               <StatusBanner tone="warning">
                 {unchecked ? 'OBS 场景还未就绪。' : findings[0]?.message}
-                {findings.length > 1 && (
-                  <details>
-                    <summary>其他检查结果</summary>
-                    <ul>
-                      {findings.slice(1).map((finding) => (
-                        <li key={finding.code}>{finding.message}</li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
               </StatusBanner>
             ) : null}
             {connected && !preparing && (

@@ -905,10 +905,10 @@ export function ResourceModules({
                 }}
               >
                 {selected === entry.id
-                  ? '关闭详情'
+                  ? '收起管理'
                   : entry.kind === 'hud' || entry.kind === 'program'
-                    ? '预览与详情'
-                    : '查看详情'}
+                    ? '预览与管理'
+                    : '展开管理'}
               </Button>
               {previewsEnabled &&
                 selected !== entry.id &&

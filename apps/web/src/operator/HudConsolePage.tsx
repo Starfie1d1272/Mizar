@@ -1344,18 +1344,6 @@ export function HudConsolePage() {
                   </label>
                   <details className="hud-console__replay-details">
                     <summary>回放事件与序列</summary>
-                    {replayFixture ? (
-                      <p>
-                        原始回放：{replayFixture.manifest.source.sourceCaptureId}
-                        <br />
-                        SHA-256：{replayFixture.manifest.source.sourceFramesSha256}
-                        <br />
-                        Sanitizer：v{replayFixture.manifest.source.sanitizerVersion}
-                        <br />
-                        资源版本：{hudEditor.revision ?? '未知'} · 启用版本：
-                        {onAir.activeRevision ?? '未知'}
-                      </p>
-                    ) : null}
                     <div className="hud-console__replay-actions">
                       <Button
                         aria-label="上一个语义事件"

@@ -1,6 +1,6 @@
 import { isDesktopHost } from '../workspace/desktop-transport';
 import { useState } from 'react';
-import { Button, Panel, Select, StatusBanner } from '../ui';
+import { Button, Panel, Select, StatusBanner, StatusPill } from '../ui';
 import { desktopInvoke } from '../workspace/client';
 
 import { CS2_FRAME_RATE_OPTIONS, type Cs2FrameRateLimit } from './cs2-frame-rate-options';
@@ -52,7 +52,10 @@ export function Cs2LaunchSettings() {
   }
   return (
     <Panel className="settings-card">
-      <h2>下次启动设置</h2>
+      <div className="preparation-check-heading">
+        <h2>下次启动设置</h2>
+        <StatusPill tone="info">2.x 实验功能</StatusPill>
+      </div>
       <p>画质与帧率在下次启动游戏时生效，不改变当前游戏画面。</p>
       {desktop ? (
         <form

@@ -7,7 +7,7 @@ import {
   type GameAutomationSettings,
   type ObserverSettings,
 } from '@mizar/protocol/assist';
-import { Button, Checkbox, Field, Panel, StatusBanner } from '../ui';
+import { Button, Checkbox, Field, Panel, StatusBanner, StatusPill } from '../ui';
 import { command, useLocalRead, openTool } from './client';
 import { desktopInvoke } from '../workspace/client';
 import {
@@ -25,7 +25,11 @@ type ObserverView = ConnectionPreparationView & {
   connection: { earlyEndpoint: string; programEndpoint: string } | null;
 };
 
-export function ObserverSettingsPanel() {
+export function ObserverSettingsPanel({
+  section = 'all',
+}: {
+  section?: 'all' | 'nickname' | 'early-hint';
+} = {}) {
   const view = useLocalRead<ObserverView>('/local/v1/observer-assist');
   const production = useLocalRead<{ mode: string }>('/local/v1/production');
   const runtime = useLocalRead<ObserverRuntimeView>('/local/v1/observer');
@@ -56,89 +60,95 @@ export function ObserverSettingsPanel() {
       setBusy(false);
     }
   };
+  const showNickname = section === 'all' || section === 'nickname';
+  const showEarlyHint = section === 'all' || section === 'early-hint';
   return (
     <>
-      <Panel className="settings-card">
-        <h2>选手昵称</h2>
-        <Checkbox
-          label="网站比赛使用网站昵称"
-          checked={settings.nicknameSource === 'website'}
-          disabled={busy || runtime?.pending || !view}
-          onChange={(e) => edit({ nicknameSource: e.target.checked ? 'website' : 'game' })}
-          message="默认使用游戏昵称；未绑定网站时仍使用游戏昵称。MulNX 同步遵循此设置。"
-        />
-        <Button disabled={busy || runtime?.pending || !view} onClick={() => void save()}>
-          保存昵称设置
-        </Button>
-      </Panel>
-      <Panel className="settings-card">
-        <h2>提前提示</h2>
-        <p>在击杀出现在节目画面前提示，帮助提前选人和准备镜头。</p>
-        <Checkbox
-          label="启用提前提示"
-          checked={settings.enabled}
-          onChange={(e) => edit({ enabled: e.target.checked })}
-          disabled={busy || runtime?.pending || !view}
-          message="开启后，提示显示在工作台左侧雷达下方；关闭后沿用常规工作台布局。"
-        />
-        <Field
-          label="节目延迟（秒）"
-          type="number"
-          min={1}
-          max={600}
-          value={settings.delaySeconds}
-          disabled={busy || runtime?.pending || !settings.enabled}
-          onChange={(e) => edit({ delaySeconds: Number(e.target.value) })}
-          message="填写节目相对提示来源的配置延迟，默认 120 秒。倒计时按此值估算。"
-        />
-        <Field
-          label="提示提前时间（秒）"
-          type="number"
-          min={1}
-          max={30}
-          value={settings.leadSeconds}
-          disabled={busy || runtime?.pending || !settings.enabled}
-          onChange={(e) => edit({ leadSeconds: Number(e.target.value) })}
-          message="希望在击杀到达节目画面前多久看到提示。"
-        />
-        <p>收到可靠比赛数据后自动显示提示。</p>
-        <Button
-          variant="primary"
-          disabled={busy || runtime?.pending || !view}
-          aria-busy={busy}
-          onClick={() => void save()}
-        >
-          保存提示设置
-        </Button>
-        {settings.enabled &&
-        production?.mode === 'live' &&
-        isDesktopHost() &&
-        runtime?.retryAvailable &&
-        (view?.receiverPaused || needsRecovery) ? (
-          <Button
-            disabled={busy || runtime?.pending}
-            onClick={() => {
-              if (busy || runtime?.pending || !view) return;
-              setBusy(true);
-              setError('');
-              void resumeObserverReceiver(view)
-                .then((result) => setError(result?.warning ?? ''))
-                .catch((reason: unknown) =>
-                  setError(reason instanceof Error ? reason.message : '提示接收未完成，请重试。'),
-                )
-                .finally(() => setBusy(false));
-            }}
-          >
-            {view?.receiverPaused ? '恢复提前提示接收' : '重试提前提示接收'}
+      {showNickname ? (
+        <Panel className="settings-card">
+          <h2>选手昵称</h2>
+          <Checkbox
+            label="网站比赛使用网站昵称"
+            checked={settings.nicknameSource === 'website'}
+            disabled={busy || runtime?.pending || !view}
+            onChange={(e) => edit({ nicknameSource: e.target.checked ? 'website' : 'game' })}
+            message="默认使用游戏昵称；未绑定网站时仍使用游戏昵称。MulNX 同步遵循此设置。"
+          />
+          <Button disabled={busy || runtime?.pending || !view} onClick={() => void save()}>
+            保存昵称设置
           </Button>
-        ) : null}
-        {runtime?.pending ? <p role="status">正在准备提前提示…</p> : null}
-        {error || needsRecovery ? (
-          <StatusBanner tone="warning">{error || observerFailureReason(runtime!)}</StatusBanner>
-        ) : saved ? (
-          <StatusBanner tone="success">设置已保存。</StatusBanner>
-        ) : null}
-      </Panel>
+        </Panel>
+      ) : null}
+      {showEarlyHint ? (
+        <Panel className="settings-card">
+          <h2>提前提示</h2>
+          <p>在击杀出现在节目画面前提示，帮助提前选人和准备镜头。</p>
+          <Checkbox
+            label="启用提前提示"
+            checked={settings.enabled}
+            onChange={(e) => edit({ enabled: e.target.checked })}
+            disabled={busy || runtime?.pending || !view}
+            message="开启后，提示显示在工作台左侧雷达下方；关闭后沿用常规工作台布局。"
+          />
+          <Field
+            label="节目延迟（秒）"
+            type="number"
+            min={1}
+            max={600}
+            value={settings.delaySeconds}
+            disabled={busy || runtime?.pending || !settings.enabled}
+            onChange={(e) => edit({ delaySeconds: Number(e.target.value) })}
+            message="填写节目相对提示来源的配置延迟，默认 120 秒。倒计时按此值估算。"
+          />
+          <Field
+            label="提示提前时间（秒）"
+            type="number"
+            min={1}
+            max={30}
+            value={settings.leadSeconds}
+            disabled={busy || runtime?.pending || !settings.enabled}
+            onChange={(e) => edit({ leadSeconds: Number(e.target.value) })}
+            message="希望在击杀到达节目画面前多久看到提示。"
+          />
+          <p>收到可靠比赛数据后自动显示提示。</p>
+          <Button
+            variant="primary"
+            disabled={busy || runtime?.pending || !view}
+            aria-busy={busy}
+            onClick={() => void save()}
+          >
+            保存提示设置
+          </Button>
+          {settings.enabled &&
+          production?.mode === 'live' &&
+          isDesktopHost() &&
+          runtime?.retryAvailable &&
+          (view?.receiverPaused || needsRecovery) ? (
+            <Button
+              disabled={busy || runtime?.pending}
+              onClick={() => {
+                if (busy || runtime?.pending || !view) return;
+                setBusy(true);
+                setError('');
+                void resumeObserverReceiver(view)
+                  .then((result) => setError(result?.warning ?? ''))
+                  .catch((reason: unknown) =>
+                    setError(reason instanceof Error ? reason.message : '提示接收未完成，请重试。'),
+                  )
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {view?.receiverPaused ? '恢复提前提示接收' : '重试提前提示接收'}
+            </Button>
+          ) : null}
+          {runtime?.pending ? <p role="status">正在准备提前提示…</p> : null}
+          {error || needsRecovery ? (
+            <StatusBanner tone="warning">{error || observerFailureReason(runtime!)}</StatusBanner>
+          ) : saved ? (
+            <StatusBanner tone="success">设置已保存。</StatusBanner>
+          ) : null}
+        </Panel>
+      ) : null}
     </>
   );
 }
@@ -165,7 +175,10 @@ export function GameAutomationSettingsPanel() {
 
   return (
     <Panel className="settings-card">
-      <h2>游戏连接与画面准备</h2>
+      <div className="preparation-check-heading">
+        <h2>游戏连接与画面准备</h2>
+        <StatusPill tone="info">2.x 实验功能</StatusPill>
+      </div>
       {cs2.status?.running ? (
         <Button disabled={busy} onClick={() => void changeConnection()}>
           切换本图观战连接

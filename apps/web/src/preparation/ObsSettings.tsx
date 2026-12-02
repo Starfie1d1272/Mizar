@@ -1,7 +1,6 @@
 import { isDesktopHost } from '../workspace/desktop-transport';
 import { prepareObs, resetObs, useObsPreparation } from '../workspace/obs-preparation';
 import { useEffect, useRef, useState } from 'react';
-import type { ProgramSceneState } from '@mizar/protocol/program-scenes';
 import { Button, Dialog, Field, Panel, StatusBanner, StatusPill } from '../ui';
 import { ObsCaptureGuidance } from '../workspace/ObsCaptureGuidance';
 import {
@@ -11,19 +10,15 @@ import {
   useObsStatus,
 } from '../workspace/obs-client';
 import { desktopInvoke } from '../workspace/client';
-import { useLocalRead } from './client';
 
 export function ObsSettings() {
   const obs = useObsStatus();
   const versionFinding = obs?.findings.find((item) => item.code.startsWith('obs_version_'));
-  const program = useLocalRead<ProgramSceneState>('/local/v1/program-scenes', 3000);
   const evidence = obs?.programEvidence;
   const programIssue =
     obs?.captureDiagnostic?.state === 'needs_attention' ||
     obs?.sceneAligned === false ||
     (evidence?.state === 'measured' && evidence.capture?.targetAvailable === false);
-  const signal = (value: boolean | null | undefined) =>
-    value === true ? '是' : value === false ? '否' : '待确认';
   const sceneRepairNeeded = obs?.findings.some((item) =>
     [
       'capture_warmup_pending',
@@ -389,70 +384,7 @@ export function ObsSettings() {
                       捕获目标已不可选。请确认 CS2 已打开，再在 OBS 核对目标窗口。
                     </StatusBanner>
                   ) : null}
-                  <details className="obs-setup__help">
-                    <summary>节目与捕获诊断</summary>
-                    <p>
-                      Mizar 选择 · {obs.expectedScene ?? '待确认'}；编排 ·{' '}
-                      {program?.director
-                        ? {
-                            auto: '自动',
-                            manual: '手动保持',
-                            blocked: '已暂停',
-                            preparation: '准备中',
-                          }[program.director.mode]
-                        : '待确认'}
-                      {program?.director?.reason ? ` · ${program.director.reason}` : ''}
-                    </p>
-                    <p>
-                      场景集合 ·{' '}
-                      {evidence ? (evidence.collection === 'mizar' ? 'Mizar' : '其他') : '待确认'}
-                    </p>
-                    {!evidence || evidence.state !== 'measured' ? (
-                      <p>
-                        {evidence?.state === 'changed'
-                          ? '场景正在变化，等待复查。'
-                          : '来源状态待确认，失败原因见诊断包。'}
-                      </p>
-                    ) : evidence.composition === 'full_screen_graphic' ? (
-                      <p>当前节目为全屏包装，不使用游戏采集。</p>
-                    ) : null}
-                    {evidence?.state === 'measured'
-                      ? evidence.sources.map((source) => (
-                          <p key={source.role}>
-                            {source.role === 'capture' ? '游戏采集' : '播出网页'} · 已添加{' '}
-                            {signal(source.present)} · 已启用 {signal(source.enabled)}
-                          </p>
-                        ))
-                      : null}
-                    {evidence?.state === 'measured' && evidence.capture ? (
-                      <>
-                        <p>
-                          捕获类型 ·{' '}
-                          {
-                            { game_capture: '游戏捕获', other: '其他来源', missing: '来源缺失' }[
-                              evidence.capture.kind
-                            ]
-                          }
-                          ；目标程序 · {evidence.capture.target ?? '待确认'}；目标可选 ·{' '}
-                          {signal(evidence.capture.targetAvailable)}；CS2 可选窗口 ·{' '}
-                          {evidence.capture.cs2WindowCount}
-                        </p>
-                        <p>
-                          OBS 报告节目活动 · {signal(evidence.capture.videoActive)}；界面显示 ·{' '}
-                          {signal(evidence.capture.videoShowing)}；来源尺寸 ·{' '}
-                          {evidence.capture.width ?? '?'} × {evidence.capture.height ?? '?'}
-                        </p>
-                        <p>状态用于定位来源，实际画面与捕获进程请在 OBS 核对。</p>
-                        <a
-                          href="https://obsproject.com/kb/game-capture-troubleshooting"
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          OBS 游戏捕获排查说明
-                        </a>
-                      </>
-                    ) : null}
-                  </details>
+
                   {versionFinding || preparing || (programIssue && !obs.findings.length) ? null : (
                     <StatusBanner tone={obs.findings.length ? 'warning' : 'success'}>
                       {obs.findings.some((item) => item.code === 'collection_inactive')

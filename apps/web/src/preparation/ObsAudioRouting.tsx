@@ -376,25 +376,6 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
           完成切换后请让其他解说说话并录制试听，同时在 OBS 核对直播音轨和实际播放设备。
           停用独立解说后，桌面混音仍会采集语音应用的声音。
         </p>
-        <details className="obs-audio-advanced">
-          <summary>来源详情</summary>
-          <p>
-            游戏声音、其他解说和麦克风使用专用集合内的固定来源。解说应用在上方选择，游戏目标沿用
-            Mizar 的游戏准备。
-          </p>
-          {status && (
-            <>
-              <p>
-                当前 OBS：{status.endpoint}；场景集合：{status.collection}
-              </p>
-              <ul>
-                {status.findings.map((finding) => (
-                  <li key={finding}>{finding}</li>
-                ))}
-              </ul>
-            </>
-          )}
-        </details>
       </details>
     </div>
   );
