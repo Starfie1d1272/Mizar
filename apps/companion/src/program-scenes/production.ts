@@ -29,7 +29,7 @@ export type ProductionDependencies = {
   > &
     Partial<Pick<ProgramSceneController, 'resumeAutomatic'>>;
   obs?:
-    | Pick<
+    | (Pick<
         ObsAdapter,
         | 'settleAutomatic'
         | 'restoreVideo'
@@ -37,7 +37,8 @@ export type ProductionDependencies = {
         | 'pauseAutomatic'
         | 'resumeAutomatic'
         | 'startRecovery'
-      >
+      > &
+        Partial<Pick<ObsAdapter, 'clearOutputOwnership'>>)
     | undefined;
   camera: () => Pick<CameraDirector, 'beginProduction' | 'finishProduction'> | undefined;
   demo: () => Pick<DemoTestController, 'openFormalBoundary' | 'finish'> | undefined;
@@ -315,6 +316,7 @@ export function createProduction(options: ProductionDependencies) {
         obsExitTask = undefined;
         exitFrozen = false;
         if (mode === 'preparation') {
+          options.obs?.clearOutputOwnership?.();
           sessionId = randomUUID();
           options.obs?.resumeAutomatic();
           options.camera()?.beginProduction();
@@ -375,6 +377,7 @@ export function createProduction(options: ProductionDependencies) {
             }
           }
           scheduleObsExit(controlValid, sceneRequired);
+          options.obs?.clearOutputOwnership?.();
           mode = 'preparation';
           options.onModeChange?.('preparation');
           if (!obsOnlyRetry) {
@@ -424,6 +427,7 @@ export function createProduction(options: ProductionDependencies) {
               );
             }
           }
+          options.obs?.clearOutputOwnership?.();
           mode = 'preparation';
           options.onModeChange?.('preparation');
           statsActive = false;
@@ -617,12 +621,14 @@ export function createProduction(options: ProductionDependencies) {
       obsExitGeneration++;
       obsExitTask = undefined;
       exitFrozen = false;
+      options.obs?.clearOutputOwnership?.();
       sessionId = randomUUID();
       mode = 'live';
       options.onModeChange?.('live');
       revision = randomUUID();
     },
     setTrialPreparation: () => {
+      options.obs?.clearOutputOwnership?.();
       mode = 'preparation';
       options.onModeChange?.('preparation');
       revision = randomUUID();

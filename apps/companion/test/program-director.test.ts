@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { MatchContext } from '@mizar/core/match-context';
-import { projectSeries, type ProgramProjection } from '@mizar/core/projection';
+import { projectSeries, type BpProjection, type ProgramProjection } from '@mizar/core/projection';
 import { createSeriesProgress, syncSeriesProgress } from '@mizar/core/series-progress';
 import type { ProgramSceneId } from '@mizar/protocol/program-scenes';
 import { BpSession } from '../src/bp/controller.js';
@@ -79,6 +79,7 @@ function loadBaseFixtures() {
 function createDirectorRig(
   switchObs: (scene: ProgramSceneId) => Promise<void>,
   presentation?: ProgramPresentationStore,
+  isOutputLive?: () => boolean,
 ) {
   const { base, context, baseProjection } = loadBaseFixtures();
   const state = {
@@ -88,6 +89,7 @@ function createDirectorRig(
     } as ProgramProjection,
     telemetryFreshness: 'fresh' as 'fresh' | 'stale',
     now: 1000,
+    bp: null as BpProjection | null,
   };
   const coordinator = {
     getCurrent: () => ({
@@ -98,9 +100,9 @@ function createDirectorRig(
         identity: { state: 'matched' },
       },
     }),
-    getBpAssessment: () => ({ readiness: 'unavailable' as const }),
+    getBpAssessment: () => ({ readiness: state.bp ? 'ready' : 'unavailable' }),
   };
-  const bp = new BpSession(() => null);
+  const bp = new BpSession(() => state.bp);
   const controller = new ProgramSceneController(coordinator as never, bp, switchObs);
   const director = new ProgramDirector(
     coordinator as never,
@@ -110,12 +112,54 @@ function createDirectorRig(
     () => state.now,
     DEFAULT_PROGRAM_TIMINGS,
     () => presentation?.get(),
+    isOutputLive,
   );
   controller.attachDirector(director);
   return { base, context, baseProjection, state, controller, director };
 }
 
 describe('program director results, recovery, and OBS transition readback', () => {
+  it('holds the warmup BP premiere until OBS starts output', async () => {
+    let onAir = false;
+    const switched: ProgramSceneId[] = [];
+    const rig = createDirectorRig(
+      async (scene) => {
+        switched.push(scene);
+      },
+      undefined,
+      () => onAir,
+    );
+    const maps = [
+      'de_ancient',
+      'de_anubis',
+      'de_dust2',
+      'de_inferno',
+      'de_mirage',
+      'de_nuke',
+      'de_train',
+    ];
+    rig.state.bp = {
+      matchId: rig.context.matchId,
+      competition: 'Test Cup',
+      stage: '',
+      format: 'bo1',
+      entrants: rig.context.entrants,
+      cards: maps.map((mapName, index) => ({
+        mapName,
+        kind: index === 6 ? 'decider' : 'ban',
+        entrant: index === 6 ? null : 'a',
+        sideChoice: null,
+      })),
+      steps: maps.map((_, cardIndex) => ({ cardIndex, kind: 'card' })),
+    };
+    await rig.director.tick();
+    expect(switched).toEqual([]);
+    expect(rig.director.get().nextReason).toBe('开播后自动播放 BP。');
+    onAir = true;
+    await rig.director.tick();
+    expect(switched).toEqual(['bp']);
+  });
+
   it('transitions gameplay -> map_result -> match_result after real series completion clears currentMapOrder', async () => {
     const presentationStore = new ProgramPresentationStore();
     const switched: ProgramSceneId[] = [];

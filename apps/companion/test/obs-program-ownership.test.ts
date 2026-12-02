@@ -144,6 +144,17 @@ async function rig() {
           list.filter((uuid) => uuid !== data?.sceneUuid),
         );
       }
+      if (type === 'RemoveSceneItem') {
+        const sceneUuid = String(data?.sceneUuid);
+        state.sceneItems.set(
+          sceneUuid,
+          (state.sceneItems.get(sceneUuid) ?? []).filter(
+            (item) => item.sceneItemId !== data?.sceneItemId,
+          ),
+        );
+      }
+      if (type === 'RemoveInput')
+        state.inputs = state.inputs.filter((input) => input.inputUuid !== data?.inputUuid);
       if (type === 'GetInputSettings') {
         return {
           inputSettings:
@@ -224,7 +235,12 @@ it('confirms an output already started on the observed connection without a seco
     action: 'start',
     expectedRevision: before.record.revision,
   });
-  expect(after.record).toMatchObject({ phase: 'active', active: true, pending: null });
+  expect(after.record).toMatchObject({
+    phase: 'active',
+    active: true,
+    pending: null,
+    ownedBySession: false,
+  });
   expect(f.writes).toEqual([]);
 });
 
@@ -870,6 +886,39 @@ it('adopts existing dedicated collection, preserves extra scenes, conflicting cu
   expect(f.writes).not.toContain('RemoveInput');
   expect(f.writes).not.toContain('RemoveScene');
   expect(f.writes).not.toContain('RemoveSourceFilter');
+});
+
+it('resets only the dedicated collection and rejects reset while streaming or recording', async () => {
+  const f = await rig();
+  const personal = f.scenes.get('个人');
+  const waiting = obsDesiredScenes('http://127.0.0.1:3000')[0]!.sceneName;
+  f.scenes.set(OBS_COLLECTION, [waiting, '旧的自定义场景']);
+  f.state.collection = OBS_COLLECTION;
+  f.state.scene = waiting;
+  f.state.inputs = [{ inputName: '用户贴片', inputUuid: 'custom', inputKind: 'image_source' }];
+  f.state.sceneItems.set(waiting, [
+    { sceneItemId: 1, sourceName: '用户贴片', sourceUuid: 'custom', sceneItemEnabled: true },
+  ]);
+  const adapter = new ObsAdapter(f.store, 'http://127.0.0.1:3000');
+  cleanups.push(() => adapter.close());
+  f.state.output = true;
+  await expect(
+    adapter.ensure(
+      () => 'waiting',
+      () => true,
+      undefined,
+      true,
+    ),
+  ).rejects.toMatchObject({ code: 'video_output_active' });
+  expect(f.state.sceneItems.get(waiting)).toHaveLength(1);
+  f.state.output = false;
+  const managed = await f.bind();
+  await managed.prepareManagedCollection!(true, managed);
+  await managed.resetManagedCollection!(managed);
+  expect(f.scenes.get(OBS_COLLECTION)).toEqual([waiting]);
+  expect(f.state.sceneItems.get(waiting)).toEqual([]);
+  expect(f.state.inputs).toEqual([]);
+  expect(f.scenes.get('个人')).toEqual(personal);
 });
 
 it('refuses switching collection while streaming or recording is active, but allows live repair inside verified collection', async () => {

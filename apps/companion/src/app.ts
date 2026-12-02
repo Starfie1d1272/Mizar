@@ -382,6 +382,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     undefined,
     undefined,
     () => presentation.get(),
+    () => obsAdapter?.hasActiveStreamOrRecord() ?? true,
   );
   const media =
     obsConfigStore && options.obsConfigPath

@@ -7,6 +7,8 @@ import {
   obsGameAudioPolicyCommandSchema,
   obsGameAudioReleaseSchema,
   obsOutputCommandSchema,
+  type ObsPreparationResult,
+  type ObsPreparationTaskStatus,
 } from '@mizar/protocol/obs';
 import type { GameAudioController } from './audio-policy-controller.js';
 import { ObsOutputError } from './outputs.js';
@@ -62,6 +64,8 @@ export function registerObsRoutes(
     readonly readCaptureEvidence?: () => Promise<ObsNativeEvidence>;
   },
 ) {
+  let preparationTask: Promise<ObsPreparationResult> | undefined;
+  let preparation: ObsPreparationTaskStatus | null = null;
   const captureDiagnostic = createObsCaptureDiagnosticReader(options.readCaptureEvidence);
   const allowed = (origin: string | undefined) =>
     options.originPolicy.mode === 'loopback' &&
@@ -395,11 +399,14 @@ export function registerObsRoutes(
       return null;
     });
     if (!status)
-      return reply
-        .code(409)
-        .send({ error: 'obs_observation_changed', message: 'OBS 状态已变化，请重新检查。' });
+      return reply.code(409).send({
+        error: 'obs_observation_changed',
+        message: 'OBS 状态已变化，请重新检查。',
+        preparationTask: preparation,
+      });
     return reply.header('cache-control', 'no-store').send({
       ...status,
+      preparationTask: preparation,
       readiness: obsReadiness(status, options.activeScene()),
       captureDiagnostic: await diagnostic,
       expectedScene: obsSceneName(options.activeScene()),
@@ -648,12 +655,107 @@ export function registerObsRoutes(
       }
     });
   }
+  const actionFailure = async (request: FastifyRequest, action: string, error: unknown) => {
+    if (error instanceof ObsOutputError) return outputFailure(error);
+    if (error instanceof ObsVideoError || error instanceof ObsCaptureWarmupError)
+      return { error: error.code, message: error.message };
+    if (error instanceof ObsActionError)
+      return {
+        error: 'obs_action_failed',
+        message: obsActionMessage(error.code) ?? 'OBS 操作失败，请查看诊断后处理。',
+      };
+    const password = (await options.configStore.read().catch(() => undefined))?.password;
+    request.log.error(
+      {
+        event: 'obs',
+        stage: 'obs_operator_action',
+        action,
+        diagnostic: { error: obsErrorEvidence(error, password) },
+      },
+      'OBS operation failed',
+    );
+    const kind = obsFailureKind(error);
+    const message =
+      kind === 'authentication'
+        ? 'OBS 密码验证失败，尚未连接。请重新复制 WebSocket 密码，粘贴后保存并测试连接。'
+        : kind === 'refused'
+          ? 'OBS 拒绝连接。请打开 OBS，启用 WebSocket 服务器并核对端口，再保存并测试连接。'
+          : kind === 'timeout'
+            ? '等待 OBS 响应超时。请确认 OBS 正常响应并核对 WebSocket 设置，再测试连接。'
+            : action === 'check'
+              ? 'OBS 场景检查失败，具体原因未确认。请查看诊断后重新检查。'
+              : 'OBS 操作失败，具体原因未确认。请查看诊断后处理。';
+    return { error: 'obs_action_failed', message };
+  };
+  for (const action of ['ensure', 'repair', 'reset'] as const) {
+    app.post(`/operator/obs/${action}`, { bodyLimit: 2048 }, async (request, reply) => {
+      if (!allowed(request.headers.origin))
+        return reply.code(403).send({ error: 'operator_origin_forbidden' });
+      const body = request.body as { expectedRevision?: unknown; preparationId?: unknown } | null;
+      const entry = z.string().uuid().optional().safeParse(body?.preparationId);
+      if (!entry.success) return reply.code(400).send({ error: 'preparation_invalid' });
+      const productionValid = options.preparationValid(body?.expectedRevision);
+      const valid = () => productionValid() && (!entry.data || !preparationCancelled(entry.data));
+      if (!valid())
+        return reply
+          .code(409)
+          .send({ error: 'preparation_changed', message: '制作状态已变化，请刷新后重试。' });
+      if (preparationTask && (preparation?.action === 'reset') !== (action === 'reset'))
+        return reply
+          .code(409)
+          .send(
+            outputFailure(new ObsOutputError('obs_output_busy', outputMessages.obs_output_busy)),
+          );
+      if (!preparationTask) {
+        request.log.info(
+          { event: 'obs', stage: 'obs_preparation_start', action },
+          'OBS preparation started',
+        );
+        preparation = { action, running: true, result: null };
+        preparationTask = options.adapter
+          .ensure(options.activeScene, valid, options.prepareMusic, action === 'reset')
+          .then((findings): ObsPreparationResult => {
+            request.log.info(
+              {
+                event: 'obs',
+                stage: 'obs_preparation_result',
+                action,
+                findings: findings.map((item) => item.code.split(':')[0]),
+              },
+              'OBS preparation checked',
+            );
+            return {
+              ok: true,
+              findings,
+              ready: obsFindingReadiness(findings).blockingFindings.length === 0,
+            };
+          })
+          .catch(async (error: unknown): Promise<ObsPreparationResult> => ({
+            ok: false,
+            ...(await actionFailure(request, action, error)),
+          }))
+          .then((result) => {
+            preparation = { action, running: false, result };
+            return result;
+          })
+          .finally(() => {
+            preparationTask = undefined;
+          });
+      }
+      const result = await preparationTask;
+      if (!result.ok) return reply.code(409).send(result);
+      return {
+        ...result,
+        ...obsFindingReadiness(result.findings),
+        captureDiagnostic: await captureDiagnostic(true),
+      };
+    });
+  }
+
   for (const action of [
     'check',
     'capture-recover',
-    'ensure',
     'audio-setup',
-    'repair',
     'open',
     'launch-target',
   ] as const) {
@@ -661,7 +763,7 @@ export function registerObsRoutes(
       if (!allowed(request.headers.origin))
         return reply.code(403).send({ error: 'operator_origin_forbidden' });
       try {
-        if (['ensure', 'repair', 'check', 'capture-recover'].includes(action)) {
+        if (action === 'check' || action === 'capture-recover') {
           request.log.info(
             { event: 'obs', stage: 'obs_preparation_start', action },
             'OBS preparation started',
@@ -682,20 +784,10 @@ export function registerObsRoutes(
           const connected = () => !request.raw.aborted && !reply.raw.destroyed;
           if (action !== 'check' && (!valid() || !connected()))
             return reply.code(409).send({ message: '制作状态已变化，请刷新后重试。' });
-          const prepareMusic = options.prepareMusic
-            ? (current: () => boolean, guard: (obs: ObsRpc) => ObsRpc) =>
-                options.prepareMusic!(() => current() && valid() && connected(), guard)
-            : undefined;
           const findings =
-            action === 'ensure' || action === 'repair'
-              ? await options.adapter.ensure(
-                  options.activeScene,
-                  () => valid() && connected(),
-                  prepareMusic,
-                )
-              : action === 'capture-recover'
-                ? await options.adapter.recoverCaptureWarmup(() => valid() && connected())
-                : await options.adapter.check();
+            action === 'capture-recover'
+              ? await options.adapter.recoverCaptureWarmup(() => valid() && connected())
+              : await options.adapter.check();
           request.log.info(
             {
               event: 'obs',
@@ -731,36 +823,7 @@ export function registerObsRoutes(
           return { ok: true, executablePath: await options.adapter.launchTarget() };
         }
       } catch (error: unknown) {
-        if (error instanceof ObsOutputError) return reply.code(409).send(outputFailure(error));
-        if (error instanceof ObsVideoError || error instanceof ObsCaptureWarmupError)
-          return reply.code(409).send({ error: error.code, message: error.message });
-        if (error instanceof ObsActionError)
-          return reply.code(409).send({
-            error: 'obs_action_failed',
-            message: obsActionMessage(error.code) ?? 'OBS 操作失败，请查看诊断后处理。',
-          });
-        const password = (await options.configStore.read().catch(() => undefined))?.password;
-        request.log.error(
-          {
-            event: 'obs',
-            stage: 'obs_operator_action',
-            action,
-            diagnostic: { error: obsErrorEvidence(error, password) },
-          },
-          'OBS operation failed',
-        );
-        const kind = obsFailureKind(error);
-        const message =
-          kind === 'authentication'
-            ? 'OBS 密码验证失败，尚未连接。请重新复制 WebSocket 密码，粘贴后保存并测试连接。'
-            : kind === 'refused'
-              ? 'OBS 拒绝连接。请打开 OBS，启用 WebSocket 服务器并核对端口，再保存并测试连接。'
-              : kind === 'timeout'
-                ? '等待 OBS 响应超时。请确认 OBS 正常响应并核对 WebSocket 设置，再测试连接。'
-                : action === 'check'
-                  ? 'OBS 场景检查失败，具体原因未确认。请查看诊断后重新检查。'
-                  : 'OBS 操作失败，具体原因未确认。请查看诊断后处理。';
-        return reply.code(409).send({ error: 'obs_action_failed', message });
+        return reply.code(409).send(await actionFailure(request, action, error));
       }
     });
   }
