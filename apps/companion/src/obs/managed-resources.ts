@@ -257,7 +257,6 @@ export class ManagedObsResources {
     ) => {
       await verify();
       const protectedSources = new Set(protection.sourceUuids);
-      const globals = visualsOnly ? [] : await globalInputs();
       const { inputs, scenes } = await inventory();
       const roles = registry?.roles ?? {};
       const managedRoleUuids = new Set(Object.values(roles).map((r) => r.uuid));
@@ -315,9 +314,9 @@ export class ManagedObsResources {
             managedRoleUuids.has(String(item.sourceUuid)) && seen.has(item.sourceUuid);
           if (
             duplicateManaged ||
-            (specs.has(String(item.sourceName)) &&
-              !allowedItem(wanted.id, String(item.sourceName))) ||
-            globals.some((input) => input.inputUuid === item.sourceUuid)
+            (role &&
+              role.uuid === item.sourceUuid &&
+              !allowedItem(wanted.id, String(item.sourceName)))
           )
             await writer.call('RemoveSceneItem', {
               sceneUuid: scene.sceneUuid,
@@ -370,6 +369,40 @@ export class ManagedObsResources {
           const task = this.initialization.then(() => prepare(allowChange, writer, dispatch));
           this.initialization = task.catch(() => undefined);
           return task;
+        },
+        resetManagedCollection: async (writer) => {
+          await verify();
+          const { scenes } = await inventory();
+          const waiting = desired[0]!.sceneName;
+          const kept = scenes.find((scene) => scene.sceneName === waiting);
+          const sceneUuid =
+            kept?.sceneUuid ?? (await writer.call('CreateScene', { sceneName: waiting })).sceneUuid;
+          if (typeof sceneUuid !== 'string') throw unconfirmed();
+          if ((await raw.call('GetCurrentProgramScene')).currentProgramSceneUuid !== sceneUuid)
+            await writer.call('SetCurrentProgramScene', { sceneUuid });
+          for (const scene of scenes)
+            if (scene.sceneUuid !== sceneUuid)
+              await writer.call('RemoveScene', { sceneUuid: scene.sceneUuid });
+          for (const item of rows((await raw.call('GetSceneItemList', { sceneUuid })).sceneItems))
+            await writer.call('RemoveSceneItem', { sceneUuid, sceneItemId: item.sceneItemId });
+          for (const filter of rows(
+            (await raw.call('GetSourceFilterList', { sourceUuid: sceneUuid })).filters,
+          ))
+            await writer.call('RemoveSourceFilter', {
+              sourceUuid: sceneUuid,
+              filterName: filter.filterName,
+            });
+          const globals = new Set(Object.values(await raw.call('GetSpecialInputs')));
+          for (const input of rows((await raw.call('GetInputList')).inputs))
+            if (!globals.has(input.inputName))
+              await writer.call('RemoveInput', { inputUuid: input.inputUuid });
+          const remaining = await inventory();
+          registry = {
+            endpoint,
+            returnTo: registry?.returnTo,
+            roles: scanRoles(remaining.inputs, remaining.scenes),
+          };
+          await this.save(registry);
         },
         activateManagedCollection: async () => {
           registry = (await this.load())[endpoint];

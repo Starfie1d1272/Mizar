@@ -31,7 +31,7 @@ const mediaSettings = (path: string) => ({
   close_when_inactive: false,
 });
 
-export function createMusicDevice(obs: ObsRpc): MusicDevice {
+export function createMusicDevice(obs: ObsRpc, guardedPreparation = false): MusicDevice {
   return {
     async mediaStatus({ sourceId }) {
       const status = await obs.call('GetMediaInputStatus', { inputUuid: sourceId });
@@ -90,25 +90,30 @@ export function createMusicDevice(obs: ObsRpc): MusicDevice {
       });
     },
     reportsDispatch: Boolean(obs.reportsDispatch),
-    guardWrites: (guard) => createMusicDevice(obs.withMutationGuard?.(guard) ?? obs),
+    guardWrites: (guard) =>
+      createMusicDevice(obs.withMutationGuard?.(guard) ?? obs, guardedPreparation),
     checkCalls: (guard, checkAfter) =>
-      createMusicDevice({
-        ...obs,
-        call: (...args) => {
-          guard();
-          const result = obs.call(...args);
-          return checkAfter
-            ? result.then((value) => {
-                guard();
-                return value;
-              })
-            : result;
+      createMusicDevice(
+        {
+          ...obs,
+          call: (...args) => {
+            guard();
+            const result = obs.call(...args);
+            return checkAfter
+              ? result.then((value) => {
+                  guard();
+                  return value;
+                })
+              : result;
+          },
         },
-      }),
+        guardedPreparation,
+      ),
     ownershipScope: async () => obs.ownershipScope?.(),
     hasSource: async (store, layer, valid) =>
       Boolean(await findMusicInput(obs, store, layer, valid)),
-    prepareResources: (store, layer, valid) => prepareMusicResources(obs, store, layer, valid),
+    prepareResources: (store, layer, valid) =>
+      prepareMusicResources(obs, store, layer, valid, guardedPreparation),
     async outputsStopped() {
       const stream = await obs.call('GetStreamStatus');
       const record = await obs.call('GetRecordStatus');
@@ -146,7 +151,7 @@ export class ObsMusicProvider implements MusicDeviceProvider {
 
   async session<T>(
     run: (device: MusicDevice, epoch: number) => Promise<T>,
-    guard: (rpc: ObsRpc) => ObsRpc = (rpc) => rpc,
+    guard?: (rpc: ObsRpc) => ObsRpc,
   ): Promise<T> {
     const { connection } = this.config;
     try {
@@ -197,7 +202,7 @@ export class ObsMusicProvider implements MusicDeviceProvider {
       endpoint,
       'http://127.0.0.1:3000',
     );
-    return run(createMusicDevice(guard(rpc)), epoch);
+    return run(createMusicDevice(guard?.(rpc) ?? rpc, guard !== undefined), epoch);
   }
 
   async close() {
@@ -250,15 +255,17 @@ async function prepareMusicResources(
   store: MusicSourceSetup,
   layer: MusicLayer,
   valid: () => boolean,
+  guardedPreparation: boolean,
 ): Promise<void> {
   const assertCurrent = () => {
     if (!valid()) throw new Error('music_cancelled');
   };
-  const writer = obs.withMutationGuard?.(assertCurrent) ?? obs;
+  // The preparation session supplies the write policy for an in-place reset.
+  const writer = guardedPreparation ? obs : (obs.withMutationGuard?.(assertCurrent) ?? obs);
   const write: ObsRpc['call'] = async (type, data) => {
-    await assertNoVideoOutput(obs);
+    if (!guardedPreparation) await assertNoVideoOutput(obs);
     assertCurrent();
-    return writer.call(type, data);
+    return writer.call(type, data, assertCurrent);
   };
   assertCurrent();
   if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)

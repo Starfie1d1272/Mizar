@@ -50,13 +50,16 @@ export function ObsOutputControls({
   startWarning,
   microphone,
   onUnmuteMicrophone,
+  obsOutputs,
 }: {
   onError: (message: string) => void;
   connected: boolean;
   startWarning: string | null;
   microphone?: MixerChannelStatus | null;
   onUnmuteMicrophone?: () => Promise<MixerUpdateResult>;
+  obsOutputs?: ReturnType<typeof useObsOutputs>;
 }) {
+  const localObsOutputs = useObsOutputs(!obsOutputs);
   const {
     outputs,
     pending,
@@ -65,7 +68,7 @@ export function ObsOutputControls({
     execute,
     recoverCapture,
     cancelStreamStart,
-  } = useObsOutputs();
+  } = obsOutputs ?? localObsOutputs;
   const [confirmation, setConfirmation] = useState<ObsOutputCommand | null>(null);
   const [streamMicPrompt, setStreamMicPrompt] = useState<{
     command: ObsOutputCommand;
@@ -110,6 +113,14 @@ export function ObsOutputControls({
     !pending[confirmation.output];
   return (
     <>
+      {connected &&
+      outputs?.streamDestination === 'unconfigured' &&
+      outputs?.stream.active !== true ? (
+        <StatusBanner tone="warning">
+          OBS 尚未配置推流地址，请先在 OBS「设置 →
+          推流」填写推流码后再开播；若只需本地试播，可直接点击「开始录像」。
+        </StatusBanner>
+      ) : null}
       {showStartWarning ? <StatusBanner tone="warning">{startWarning}</StatusBanner> : null}
       {micUnavailable ? (
         <StatusBanner tone="info">当前麦克风状态未确认，请在现场控制调音台核对。</StatusBanner>

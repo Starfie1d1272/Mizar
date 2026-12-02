@@ -3,6 +3,7 @@ vi.mock('obs-websocket-js', async () => await import('obs-websocket-js/json'));
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ObsAdapter } from '../src/obs/adapter.js';
@@ -269,6 +270,8 @@ async function rig(scenario: 'normal' | 'starting' | 'takeover' | 'cancel' = 'no
   const post = (path: string, payload: object) =>
     app.inject({ method: 'POST', url: `/operator/obs/${path}`, headers: { origin }, payload });
   return {
+    app,
+    adapter,
     config,
     cancelWarmup: () => adapter.pauseAutomatic(),
     cancelStartOnCleanup: () => {
@@ -461,4 +464,45 @@ it('cleans its disabled item when the preparation revision changes mid-transform
   expect(result.statusCode).toBe(409);
   expect(r.calls).not.toContain('SetSceneItemEnabled');
   expect(r.item()).toBeNull();
+});
+
+it('finishes preparation after HTTP disconnect and joins retries to the same task', async () => {
+  const r = await rig();
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const ensure = vi.spyOn(r.adapter, 'ensure').mockImplementation(async (_scene, valid) => {
+    await gate;
+    expect(valid?.()).toBe(true);
+    return [];
+  });
+  const address = await r.app.listen({ host: '127.0.0.1', port: 0 });
+  const payload = { expectedRevision: 'revision', preparationId: prep };
+  const first = request(address + '/operator/obs/ensure', {
+    method: 'POST',
+    headers: { origin, 'content-type': 'application/json' },
+  });
+  first.on('error', () => {});
+  first.end(JSON.stringify(payload));
+  const status = async () => (await r.app.inject('/local/v1/obs')).json().preparationTask;
+  try {
+    await vi.waitFor(() => expect(ensure).toHaveBeenCalledOnce());
+    const disconnected = new Promise<void>((resolve) => first.once('close', resolve));
+    first.destroy();
+    await disconnected;
+    expect(await status()).toEqual({ action: 'ensure', running: true, result: null });
+    const retry = r.post('repair', payload).then((response) => response);
+    expect((await r.post('reset', payload)).statusCode).toBe(409);
+    release();
+    expect((await retry).json()).toMatchObject({ ok: true, ready: true });
+    expect(ensure).toHaveBeenCalledOnce();
+    expect(await status()).toEqual({
+      action: 'ensure',
+      running: false,
+      result: { ok: true, ready: true, findings: [] },
+    });
+  } finally {
+    release();
+  }
 });

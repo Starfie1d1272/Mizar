@@ -258,6 +258,20 @@ export class ObsAdapter {
     this.outputs.setOnOutputActivity(handler);
   }
 
+  hasActiveStreamOrRecord(): boolean {
+    const { stream, record } = this.outputs.snapshot();
+    return (
+      stream.phase === 'active' ||
+      stream.phase === 'reconnecting' ||
+      record.phase === 'active' ||
+      record.phase === 'paused'
+    );
+  }
+
+  clearOutputOwnership(): void {
+    this.outputs.clearSessionOwnership();
+  }
+
   async outputStatus(includePreparation = true): Promise<ObsOutputsStatus> {
     const outputs = await this.outputs.read().catch(() => this.outputs.snapshot());
     return includePreparation
@@ -346,7 +360,6 @@ export class ObsAdapter {
 
   useLocalConnection(valid: () => boolean, automatic = false): Promise<void> {
     return this.configurationMutation(async () => {
-      if (automatic && !(await this.configStore.isUnconfigured())) return;
       if (!valid()) throw new Error('local_obs_changed');
       const saved = await this.configStore.read();
       const { config, stillCurrent } = await readLocalObsConnection(saved.executablePath);
@@ -373,6 +386,7 @@ export class ObsAdapter {
         }
       };
       const savedVerified =
+        !automatic &&
         saved.port === config.port &&
         saved.password !== config.password &&
         (await authenticate(saved.password));
@@ -1198,6 +1212,7 @@ export class ObsAdapter {
     activeScene: () => ProgramSceneId = () => 'waiting',
     valid: () => boolean = () => false,
     prepareMusic?: (valid: () => boolean, guard: (obs: ObsRpc) => ObsRpc) => Promise<void>,
+    reset = false,
   ): Promise<readonly ObsFinding[]> {
     const program = this.programContext.signal;
     const controller = new AbortController();
@@ -1271,18 +1286,19 @@ export class ObsAdapter {
         this.audio.setWarning('setup', warning);
         return warning;
       };
-      const writePolicy = (obs: ObsRpc) => (liveRepair ? obs : guardedPreparationWrites(obs));
+      const writePolicy = (obs: ObsRpc) =>
+        liveRepair || reset ? obs : guardedPreparationWrites(obs);
       const visualPreparation = await this.withObs(
         async (connection, endpoint) => {
           const obs = preparationObs(connection);
           await requireSupportedObs(obs);
           await obs.prepareManagedCollection?.(true, writePolicy(obs));
-          if (!liveRepair) {
+          if (reset) await obs.resetManagedCollection?.(obs);
+          else if (!liveRepair)
             await this.captureWarmup?.recoverCurrentCollection(
               obs,
               () => current() && this.outputs.outputEpoch === outputEpoch,
             );
-          }
           let audioWarning: ObsFinding | undefined;
           const state = await this.audioRouting?.preferences().catch((error: unknown) => {
             audioWarning = audioFailure(error, 'obs_audio_preferences');
@@ -1350,7 +1366,7 @@ export class ObsAdapter {
         { timeoutMs: 30_000 },
       );
       const prepared = { ...visualPreparation, audioReady: false };
-      if (!liveRepair) {
+      if (!liveRepair || reset) {
         if (prepared.ready && !visualPreparation.audioWarning) {
           try {
             await this.withObs(
@@ -1372,6 +1388,7 @@ export class ObsAdapter {
         this.findings = prepared.findings;
         await this.audio.prepareProgramAudio({
           prepared,
+          reset,
           current,
           checkOutput,
           preparationObs: (connection) => writePolicy(preparationObs(connection)),
@@ -1380,7 +1397,7 @@ export class ObsAdapter {
         });
         this.findings = prepared.findings;
       }
-      if (prepared.ready && !liveRepair) {
+      if (prepared.ready && (!liveRepair || reset)) {
         await this.withObs((obs) =>
           alignPreparationScene(
             writePolicy(preparationObs(obs)),

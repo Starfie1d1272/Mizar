@@ -1,3 +1,4 @@
+import type { ObsFinding } from '@mizar/protocol/obs';
 import {
   OBS_CAPTURE_INPUT,
   OBS_COLLECTION,
@@ -54,6 +55,7 @@ export interface ObsRpc {
   managedInputIdentity?(name: string): Promise<{ uuid: string; kind: string } | null>;
   observeManagedResources?(): Promise<boolean>;
   prepareManagedCollection?(allowChange: boolean, writer: ObsRpc): Promise<void>;
+  resetManagedCollection?(writer: ObsRpc): Promise<void>;
   activateManagedCollection?(): Promise<void>;
   restoreManagedCollection?(): Promise<void>;
   managedResourcesDrift?(): Promise<boolean>;
@@ -82,11 +84,7 @@ export interface ObsSceneSwitchOptions {
   readonly valid?: () => boolean;
 }
 
-export interface ObsFinding {
-  readonly code: string;
-  readonly scene?: string;
-  readonly message: string;
-}
+export type { ObsFinding } from '@mizar/protocol/obs';
 
 function names(value: unknown, key: string): string[] {
   return objects(value)

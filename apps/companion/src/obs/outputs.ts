@@ -87,6 +87,9 @@ function nonnegative(value: unknown): number | null {
 /** One observed output state for all operator windows. Never retries a mutation. */
 export class ObsOutputController {
   private values: Record<ObsOutputKind, ObsOutputStatus> = { stream: unknown(), record: unknown() };
+  private ownedBySession = { stream: false, record: false };
+  private sessionGeneration = 0;
+  private streamDestination: NonNullable<ObsOutputsStatus['streamDestination']> = 'unknown';
   private events = { stream: 0, record: 0 };
   private unconfirmedStart = { stream: false, record: false };
   private transitionAt = { stream: 0, record: 0 };
@@ -268,7 +271,16 @@ export class ObsOutputController {
   }
 
   snapshot(): ObsOutputsStatus {
-    return { stream: { ...this.values.stream }, record: { ...this.values.record } };
+    return {
+      stream: { ...this.values.stream, ownedBySession: this.ownedBySession.stream },
+      record: { ...this.values.record, ownedBySession: this.ownedBySession.record },
+      streamDestination: this.streamDestination,
+    };
+  }
+
+  clearSessionOwnership(): void {
+    this.sessionGeneration++;
+    this.ownedBySession = { stream: false, record: false };
   }
 
   waitForAutomaticAudioConnection(): boolean {
@@ -292,6 +304,7 @@ export class ObsOutputController {
     active: boolean | null,
     suppressIdleNotice = false,
   ): void {
+    if (phase === 'idle') this.ownedBySession[kind] = false;
     const previous = this.values[kind];
     if (previous.phase === phase && previous.active === active) return;
     const wasIdle = this.hasConfirmedIdleOutputs();
@@ -306,6 +319,8 @@ export class ObsOutputController {
   }
 
   private invalidate(): void {
+    this.clearSessionOwnership();
+    this.streamDestination = 'unknown';
     this.mediaInputUuids.clear();
     this.outputVersion++;
     this.configurationVersion++;
@@ -331,6 +346,7 @@ export class ObsOutputController {
   private event(kind: ObsOutputKind, event: { outputState: string; outputActive: boolean }): void {
     const starting = this.unconfirmedStart[kind];
     if (event.outputState === 'OBS_WEBSOCKET_OUTPUT_STARTING' && !starting) {
+      this.ownedBySession[kind] = false;
       const current = { ...this.values[kind] };
       delete current.result;
       this.values[kind] = current;
@@ -342,6 +358,7 @@ export class ObsOutputController {
       this.unconfirmedStart[kind] = false;
       if (starting) this.result(kind, { action: 'start', state: 'started' });
     } else if (event.outputState === 'OBS_WEBSOCKET_OUTPUT_STOPPED') {
+      this.ownedBySession[kind] = false;
       this.unconfirmedStart[kind] = false;
       if (starting)
         this.result(kind, {
@@ -575,11 +592,37 @@ export class ObsOutputController {
     }
   }
 
+  private async readStreamDestination(
+    epoch: number,
+  ): Promise<NonNullable<ObsOutputsStatus['streamDestination']>> {
+    try {
+      const { streamServiceType, streamServiceSettings } = await this.connection.call(
+        'GetStreamServiceSettings',
+        undefined,
+        { epoch, timeoutMs: REQUEST_MS },
+      );
+      const present = (key: string) => {
+        const value = streamServiceSettings?.[key];
+        return typeof value === 'string' && value.trim().length > 0;
+      };
+      if (streamServiceType === 'rtmp_custom')
+        return present('server') ? 'configured' : 'unconfigured';
+      if (streamServiceType === 'rtmp_common')
+        return present('service') && (present('key') || present('server'))
+          ? 'configured'
+          : 'unconfigured';
+    } catch {
+      // A service response or failure can contain credentials.
+    }
+    return 'unknown';
+  }
+
   private async refresh(epoch: number): Promise<void> {
     const wasIdle = this.hasConfirmedIdleOutputs();
     const versions = { ...this.events };
     const extraVersion = this.outputEpoch;
-    const [stream, record, replay, virtual] = await Promise.all([
+    const [destination, stream, record, replay, virtual] = await Promise.all([
+      this.readStreamDestination(epoch),
       this.query(
         this.connection.call('GetStreamStatus', undefined, { epoch, timeoutMs: REQUEST_MS }),
       ),
@@ -606,6 +649,7 @@ export class ObsOutputController {
     ]);
     if (this.connection.epoch !== epoch || this.closed)
       throw new Error('OBS connection superseded');
+    this.streamDestination = destination;
     const extrasCurrent = extraVersion === this.outputEpoch;
     for (const [kind, value] of [
       ['replay', replay],
@@ -677,6 +721,7 @@ export class ObsOutputController {
           Date.now() - this.transitionAt[kind] < CONFIRM_MS)
       )
         continue;
+      if (!value.outputActive) this.ownedBySession[kind] = false;
       if ((this.unconfirmedStart[kind] || previous === 'starting') && !value.outputActive)
         this.update(kind, 'unknown', null, true);
       else {
@@ -776,6 +821,7 @@ export class ObsOutputController {
     if (!this.ready || state.active === null) throw missingOutputObservation();
     const epoch = this.connection.epoch;
     const revision = state.revision;
+    const sessionGeneration = this.sessionGeneration;
     this.values[output] = { ...state, pending: action };
     this.outputVersion++;
     const reached = () => {
@@ -809,6 +855,14 @@ export class ObsOutputController {
           epoch,
           timeoutMs: REQUEST_MS,
         });
+        if (
+          action === 'start' &&
+          sessionGeneration === this.sessionGeneration &&
+          this.values[output].result?.action === 'start' &&
+          this.values[output].result?.state !== 'failed' &&
+          (this.unconfirmedStart[output] || reached())
+        )
+          this.ownedBySession[output] = true;
         // A terminal event can arrive before the RPC acknowledgement.
         if (this.values[output].result?.state === 'pending')
           this.result(output, { action, state: 'accepted' });

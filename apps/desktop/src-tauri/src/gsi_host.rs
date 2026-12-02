@@ -52,7 +52,7 @@ pub(crate) fn gsi_script(
     }
     let operation = match name {
         "gsi-status.ps1" => "CS2 与 GSI 检测",
-        "install-gsi.ps1" => "安装 GSI",
+        "install-gsi.ps1" | "ensure-gsi.ps1" => "安装 GSI",
         "restore-gsi.ps1" => "恢复 GSI",
         "select-cs2-installation.ps1" => "保存 CS2 安装位置",
         _ => "CS2 配置",
@@ -277,8 +277,16 @@ pub(crate) async fn select_installation(
                     "select-cs2-installation.ps1",
                     Some(&path),
                     Duration::from_secs(20),
-                    &app.state::<DesktopLog>(),
+                    &command_log,
                 )?;
+                // The installer migrates the recorded sender before writing the new one.
+                gsi_script(
+                    "ensure-gsi.ps1",
+                    Some(&path),
+                    Duration::from_secs(45),
+                    &command_log,
+                )
+                .map_err(|error| format!("已保存 CS2 安装位置，自动安装 GSI 未完成。{error}"))?;
                 Ok(true)
             }
         })

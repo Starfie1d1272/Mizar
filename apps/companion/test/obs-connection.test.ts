@@ -68,8 +68,13 @@ async function obsServer(password?: string) {
       requests.push({ socket: id, type: d.requestType });
       if (d.requestType === 'StopStream') stream = false;
       if (d.requestType === 'StopRecord') record = false;
+      if (d.requestType === 'StartRecord') record = true;
       const responses: Record<string, object> = {
         GetVersion: { obsVersion: '33.0.1' },
+        GetStreamServiceSettings: {
+          streamServiceType: 'rtmp_common',
+          streamServiceSettings: { service: 'service', key: 'test-secret' },
+        },
         GetStreamStatus: { outputActive: stream, outputReconnecting: false },
         GetRecordStatus: { outputActive: record },
         GetReplayBufferStatus: { outputActive: false },
@@ -251,42 +256,74 @@ it.each(['stream', 'record'] as const)(
   },
 );
 
-it('isolates failed local credential probes and adopts a verified new port and password', async () => {
-  const { ObsAdapter } = await import('../src/obs/adapter.js');
-  const current = await obsServer();
-  const candidate = await obsServer('new-password');
-  const store = await configAt(current.port);
-  const adapter = new ObsAdapter(store, browserBaseUrl);
-  cleanup.push(() => adapter.close());
-  const { connection } = store;
-  await connection.connect();
-  const epoch = connection.epoch;
-  const next = {
-    executablePath: null,
-    host: '127.0.0.1',
-    port: candidate.port,
-    password: 'new-password',
-  };
-  const stillCurrent = async () => true;
-  vi.mocked(readLocalObsConnection).mockResolvedValueOnce({
-    config: { ...next, executablePath: '/fake/obs64.exe', password: 'incorrect-password' },
-    stillCurrent,
-  });
-  await expect(adapter.useLocalConnection(() => true)).rejects.toThrow('authentication_failed');
-  expect(connection.epoch).toBe(epoch);
-  expect(connection.connected).toBe(true);
-  expect((await store.read()).port).toBe(current.port);
-  expect(current.connections).toBe(1);
-  expect(candidate.masks).toEqual([0]);
-  expect(await connection.call('GetVersion')).toMatchObject({ obsVersion: '33.0.1' });
+it.each([null, '/selected/obs64.exe'])(
+  'refreshes verified local credentials for OBS path %s',
+  async (selected) => {
+    const { ObsAdapter } = await import('../src/obs/adapter.js');
+    const current = await obsServer();
+    const candidate = await obsServer('new-password');
+    const store = await configAt(current.port);
+    const adapter = new ObsAdapter(store, browserBaseUrl);
+    cleanup.push(() => adapter.close());
+    await store.save({ ...(await store.read()), executablePath: selected });
+    const { connection } = store;
+    await connection.connect();
+    const epoch = connection.epoch;
+    const next = {
+      executablePath: selected ?? '/fake/obs64.exe',
+      host: '127.0.0.1',
+      port: candidate.port,
+      password: 'new-password',
+    };
+    const stillCurrent = async () => true;
+    vi.mocked(readLocalObsConnection).mockResolvedValueOnce({
+      config: { ...next, password: 'incorrect-password' },
+      stillCurrent,
+    });
+    await expect(adapter.useLocalConnection(() => true)).rejects.toThrow('authentication_failed');
+    expect(connection.epoch).toBe(epoch);
+    expect(connection.connected).toBe(true);
+    expect((await store.read()).port).toBe(current.port);
+    expect(current.connections).toBe(1);
+    expect(candidate.masks).toEqual([0]);
+    expect(await connection.call('GetVersion')).toMatchObject({ obsVersion: '33.0.1' });
 
-  vi.mocked(readLocalObsConnection).mockResolvedValueOnce({
-    config: { ...next, executablePath: '/fake/obs64.exe' },
-    stillCurrent,
-  });
-  await adapter.useLocalConnection(() => true);
-  expect(await store.read()).toMatchObject({ port: candidate.port, password: next.password });
-  expect(await connection.call('GetVersion')).toMatchObject({ obsVersion: '33.0.1' });
-  expect(connection.epoch).toBeGreaterThan(epoch);
-  expect(candidate.masks).toEqual([0, 0, OBS_BASE_SUBSCRIPTIONS]);
+    vi.mocked(readLocalObsConnection).mockResolvedValueOnce({ config: next, stillCurrent });
+    await adapter.useLocalConnection(() => true, true);
+    expect(readLocalObsConnection).toHaveBeenLastCalledWith(selected);
+    expect(await store.read()).toMatchObject(next);
+    expect(await connection.call('GetVersion')).toMatchObject({ obsVersion: '33.0.1' });
+    expect(connection.epoch).toBeGreaterThan(epoch);
+    expect(candidate.masks).toEqual([0, 0, OBS_BASE_SUBSCRIPTIONS]);
+  },
+);
+
+it('returns only destination readiness and tracks output ownership through start, stop and session boundaries', async () => {
+  const { ObsOutputController } = await import('../src/obs/outputs.js');
+  const server = await obsServer();
+  const store = await configAt(server.port);
+  const outputs = new ObsOutputController(store, () => {});
+  cleanup.push(() => outputs.close());
+  const initial = await outputs.read();
+  expect(initial.streamDestination).toBe('configured');
+  expect(JSON.stringify(initial)).not.toContain('test-secret');
+  expect(initial.record.ownedBySession).toBe(false);
+  const stop = () =>
+    outputs.command({
+      output: 'record',
+      action: 'stop',
+      expectedRevision: outputs.snapshot().record.revision,
+    });
+  const start = () =>
+    outputs.command({
+      output: 'record',
+      action: 'start',
+      expectedRevision: outputs.snapshot().record.revision,
+    });
+  await stop();
+  expect((await start()).record.ownedBySession).toBe(true);
+  expect((await stop()).record.ownedBySession).toBe(false);
+  await start();
+  outputs.clearSessionOwnership();
+  expect(outputs.snapshot().record).toMatchObject({ active: true, ownedBySession: false });
 });

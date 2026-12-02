@@ -64,6 +64,7 @@ export interface ObsOutputResult {
   readonly message?: string;
 }
 export interface ObsOutputStatus {
+  readonly ownedBySession?: boolean;
   readonly result?: ObsOutputResult;
   readonly phase: ObsOutputPhase;
   readonly active: boolean | null;
@@ -76,9 +77,27 @@ export interface ObsOutputStatus {
   };
 }
 export interface ObsOutputsStatus {
+  readonly streamDestination?: 'configured' | 'unconfigured' | 'unknown';
   readonly preparation?: 'checking' | 'cleanup_pending' | null;
   readonly stream: ObsOutputStatus;
   readonly record: ObsOutputStatus;
+}
+
+export interface ObsFinding {
+  readonly code: string;
+  readonly scene?: string;
+  readonly message: string;
+}
+
+export type ObsPreparationResult =
+  | { readonly ok: true; readonly findings: readonly ObsFinding[]; readonly ready: boolean }
+  | { readonly ok: false; readonly error: string; readonly message: string };
+
+/** The current or most recent preparation task on GET /local/v1/obs. */
+export interface ObsPreparationTaskStatus {
+  readonly action: 'ensure' | 'repair' | 'reset';
+  readonly running: boolean;
+  readonly result: ObsPreparationResult | null;
 }
 
 /** OBS log evidence, never a proof of current visible frames or a black-screen root cause. */

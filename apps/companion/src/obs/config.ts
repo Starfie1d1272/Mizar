@@ -2,7 +2,7 @@ import { ObsConnection } from './connection.js';
 
 import { ManagedObsResources } from './managed-resources.js';
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { ObsActionError } from './action-error.js';
@@ -89,22 +89,16 @@ export class ObsConfigStore {
       return DEFAULT_OBS_CONFIG;
     }
   }
-  async isUnconfigured(): Promise<boolean> {
-    try {
-      await lstat(this.filePath);
-      return false;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === 'ENOENT';
-    }
-  }
   async save(config: ObsConfig): Promise<void> {
     const value = validateObsConfig(config);
+    const previous = await this.read();
     await mkdir(dirname(this.filePath), { recursive: true });
     const temp = `${this.filePath}.${randomUUID()}.tmp`;
     try {
       await writeFile(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 });
       await rename(temp, this.filePath);
-      for (const listener of this.listeners) listener();
+      if (previous.port !== value.port || previous.password !== value.password)
+        for (const listener of this.listeners) listener();
     } finally {
       await rm(temp, { force: true });
     }

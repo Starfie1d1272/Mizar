@@ -82,6 +82,7 @@ export class ProgramDirector {
     private readonly now = () => performance.now(),
     private readonly timings = DEFAULT_PROGRAM_TIMINGS,
     private readonly presentation: () => ProgramPresentation | undefined = () => undefined,
+    private readonly isOutputLive: () => boolean = () => true,
   ) {}
   get(): DirectorView {
     return { ...this.view, warmupScene: this.warmupChoice, sceneElapsedMs: this.elapsed };
@@ -224,9 +225,10 @@ export class ProgramDirector {
       else next = 'gameplay';
     } else if (p.map.phase === 'warmup') {
       if (active === 'bp') next = this.warmupChoice;
-      else if (!this.warmupPlayed && this.projections.getBpAssessment().readiness === 'ready')
-        next = 'bp';
-      else next = 'matchup';
+      else if (!this.warmupPlayed && this.projections.getBpAssessment().readiness === 'ready') {
+        if (this.isOutputLive()) next = 'bp';
+        else this.view.nextReason = '开播后自动播放 BP。';
+      } else next = 'matchup';
     }
     if (next) this.setPrediction(next);
   }
@@ -336,12 +338,22 @@ export class ProgramDirector {
     let finalBp = false;
     const cueMap = sceneResultScope(p);
     if (this.safe(p) && p.map.phase === 'live') this.observedLiveMap = cueMap;
+    const warmup = p.map.phase === 'warmup';
+    const firstBpReady =
+      (prematch || warmup) &&
+      !this.warmupPlayed &&
+      this.projections.getBpAssessment().readiness === 'ready';
+    if (firstBpReady && !this.isOutputLive() && (prematch || (!resultProgression && !halftime))) {
+      this.view.next = null;
+      this.view.nextStatus = 'awaiting';
+      this.view.nextReason = '开播后自动播放 BP。';
+      return;
+    }
     if (prematch) {
-      const bpReady = this.projections.getBpAssessment().readiness === 'ready';
       this.view.next = null;
       this.view.nextStatus = 'awaiting';
       this.view.nextReason = '等待有效 BP 资料；赛前资料轮播继续。';
-      if (bpReady && !this.warmupPlayed) target = 'bp';
+      if (firstBpReady) target = 'bp';
       else if (active === 'bp' && this.bp.get().state === 'shown') {
         if (!this.manual) this.warmupFinalElapsed += delta;
         this.setPrediction('waiting');
@@ -385,8 +397,7 @@ export class ProgramDirector {
       )
         target = 'gameplay';
     } else if (p.map.phase === 'warmup') {
-      if (!this.warmupPlayed && this.projections.getBpAssessment().readiness === 'ready')
-        target = 'bp';
+      if (firstBpReady) target = 'bp';
       else if (active === 'bp') {
         if (this.bp.get().state === 'shown') {
           if (!this.manual) this.warmupFinalElapsed += delta;
@@ -509,6 +520,7 @@ export class ProgramDirector {
     const scopeOk = (current: ProgramProjection) =>
       this.production() &&
       key === sceneRequestScope(current) &&
+      (target !== 'bp' || !firstBpReady || this.isOutputLive()) &&
       (prematchAction
         ? this.prematch(current) &&
           (target !== 'bp' || this.projections.getBpAssessment().readiness === 'ready')

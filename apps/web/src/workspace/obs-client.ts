@@ -5,6 +5,7 @@ import type {
   ObsOutputCommand,
   ObsOutputPhase,
   ObsOutputsStatus,
+  ObsPreparationTaskStatus,
   ObsCaptureDiagnostic,
   ObsConnectionFacts,
 } from '@mizar/protocol/obs';
@@ -58,6 +59,7 @@ export interface ObsStatus {
   readonly passwordConfigured: boolean;
   readonly video: null | { canvas: string; output: string; fps: number };
   readonly findings: readonly { code: string; message: string }[];
+  readonly preparationTask?: ObsPreparationTaskStatus | null;
 }
 
 export function obsStreamLabel(status: ObsStatus | null): string {
@@ -128,7 +130,14 @@ export function useObsStatus(): ObsStatus | null {
 }
 
 type ObsAction =
-  'open' | 'check' | 'capture-recover' | 'ensure' | 'repair' | 'configure' | 'use-local-connection';
+  | 'open'
+  | 'check'
+  | 'capture-recover'
+  | 'ensure'
+  | 'repair'
+  | 'reset'
+  | 'configure'
+  | 'use-local-connection';
 let opening: Promise<unknown> | null = null;
 export function obsCommand(
   action: ObsAction,
@@ -155,13 +164,15 @@ async function performObsCommand(
     signal: AbortSignal.any([
       ...(signal ? [signal] : []),
       AbortSignal.timeout(
-        action === 'ensure' || action === 'capture-recover'
-          ? 40_000
-          : action === 'use-local-connection'
-            ? 20_000
-            : ['repair', 'check'].includes(action)
-              ? 15_000
-              : 6000,
+        action === 'ensure' || action === 'repair' || action === 'reset'
+          ? 240_000
+          : action === 'capture-recover'
+            ? 40_000
+            : action === 'use-local-connection'
+              ? 20_000
+              : action === 'check'
+                ? 15_000
+                : 6000,
       ),
     ]),
   });
@@ -262,7 +273,7 @@ export class ObsOutputCommandError extends Error {
   }
 }
 
-export function useObsOutputs() {
+export function useObsOutputs(enabled = true) {
   const [outputs, setOutputs] = useState<ObsOutputsStatus | null>(null);
   const [pending, setPending] = useState<
     Partial<Record<ObsOutputCommand['output'], ObsOutputCommand>>
@@ -274,6 +285,7 @@ export function useObsOutputs() {
   const captureInFlight = useRef(false);
   const streamStart = useRef<AbortController | null>(null);
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -301,7 +313,7 @@ export function useObsOutputs() {
       clearTimeout(timer);
       streamStart.current?.abort();
     };
-  }, []);
+  }, [enabled]);
   async function execute(command: ObsOutputCommand) {
     if (inFlight.current.has(command.output)) return;
     inFlight.current.add(command.output);
@@ -328,6 +340,9 @@ export function useObsOutputs() {
             ? {
                 ...current,
                 preparation: observed.preparation ?? null,
+                ...(observed.streamDestination
+                  ? { streamDestination: observed.streamDestination }
+                  : {}),
                 [command.output]: observed[command.output],
               }
             : observed,
@@ -339,6 +354,7 @@ export function useObsOutputs() {
           result.outputs?.[command.output].result?.message === result.message &&
             result.outputs?.[command.output].phase !== 'active',
         );
+      return observed;
     } catch (error) {
       revision.current++;
       if (controller?.signal.aborted) return;

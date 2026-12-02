@@ -122,12 +122,19 @@ export class ObsAudioCoordinator {
           async (obs, endpoint) => {
             const current = await this.routing.preferences();
             if (current.revision !== revision) throw new Error('audio_revision_changed');
-            const findings = await this.converge(obs, endpoint, { ...current, mode }, async () => {
-              const intended = await this.routing.save(current, { ...current, mode });
-              saved = true;
-              recover();
-              return intended;
-            });
+            const findings = await this.converge(
+              obs,
+              endpoint,
+              { ...current, mode },
+              {
+                saveIntent: async () => {
+                  const intended = await this.routing.save(current, { ...current, mode });
+                  saved = true;
+                  recover();
+                  return intended;
+                },
+              },
+            );
             return { findings };
           },
           { timeoutMs: 45_000, diagnosticStage: 'audio_mode_switch', observe: 'collection' },
@@ -144,7 +151,13 @@ export class ObsAudioCoordinator {
     obs: ObsRpc,
     endpoint: string,
     requested: ObsAudioPreferences,
-    saveIntent?: () => Promise<ObsAudioPreferences>,
+    {
+      reset = false,
+      saveIntent,
+    }: {
+      reset?: boolean;
+      saveIntent?: () => Promise<ObsAudioPreferences>;
+    } = {},
   ): Promise<ObsFinding[]> {
     const { browserBaseUrl } = this.host;
     const { mode } = requested;
@@ -172,7 +185,7 @@ export class ObsAudioCoordinator {
       return [pending];
     }
 
-    const plan = await planAudioBindings(obs, endpoint, requested);
+    const plan = await planAudioBindings(obs, endpoint, requested, reset);
     let intended = requested;
     if (saveIntent) {
       await preflightManagedAudio(
@@ -398,6 +411,7 @@ export class ObsAudioCoordinator {
 
   async prepareProgramAudio(options: {
     prepared: { ready: boolean; audioReady: boolean; findings: ObsFinding[] };
+    reset: boolean;
     current: () => boolean;
     checkOutput: () => void;
     preparationObs: (connection: ObsRpc) => ObsRpc;
@@ -405,12 +419,15 @@ export class ObsAudioCoordinator {
     prepareMusic?:
       ((valid: () => boolean, guard: (obs: ObsRpc) => ObsRpc) => Promise<void>) | undefined;
   }): Promise<void> {
-    const { prepared, current, checkOutput, preparationObs, audioFailure, prepareMusic } = options;
+    const { prepared, reset, current, checkOutput, preparationObs, audioFailure, prepareMusic } =
+      options;
     if (prepared.ready && prepared.audioReady && this.host.audioRouting) {
       try {
         const findings = await this.host.withObs(
           async (connection, endpoint) =>
-            this.converge(preparationObs(connection), endpoint, await this.routing.preferences()),
+            this.converge(preparationObs(connection), endpoint, await this.routing.preferences(), {
+              reset,
+            }),
           { timeoutMs: 45_000, observe: 'collection' },
         );
         prepared.findings.push(...findings);
