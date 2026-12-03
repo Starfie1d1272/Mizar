@@ -73,7 +73,7 @@
     "typescript-eslint": "catalog:",
     "miniflare": "4.20260730.0",
     "esbuild": "0.28.2",
-    "jsdom": "30.1.2",
+    "jsdom": "30.1.3",
     "vitest": "catalog:"
   }
 }
