@@ -34,13 +34,18 @@ export function verifySourceCi(repository, sourceSha, api = githubApi) {
     )
     .sort((a, b) => b.id - a.id);
   const run = runs[0];
+  const retryHint = `请通过 ci.yml 的 workflow_dispatch 为 main 上的源码 SHA ${sourceSha} 运行完整 CI，通过后再重试发布`;
   if (!run || run.status !== 'completed' || run.conclusion !== 'success') {
-    throw new Error('该源码 SHA 在 main 上的最新 CI 未成功，请在 CI 通过后重试发布');
+    throw new Error(`最新 CI 未成功。${retryHint}`);
   }
   const jobs = api(
     `repos/${repository}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
   ).flatMap((page) => page.jobs);
-  assertSourceJobs(jobs, run);
+  try {
+    assertSourceJobs(jobs, run);
+  } catch (error) {
+    throw new Error(`${error.message}。${retryHint}`, { cause: error });
+  }
   return { gitSha: sourceSha, runId: run.id, runAttempt: run.run_attempt, url: run.html_url };
 }
 

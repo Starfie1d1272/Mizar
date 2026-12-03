@@ -38,35 +38,36 @@ function sourceCiApi({ conclusion = 'success', jobs = {} } = {}) {
   };
 }
 
-test('verifySourceCi accepts successful and skipped build jobs on the latest passing main run', () => {
-  for (const conclusion of ['success', 'skipped']) {
-    const api = sourceCiApi({ jobs: { build: conclusion, 'native build / Windows': conclusion } });
-    const result = verifySourceCi(repo, sha, api);
-    assert.equal(result.gitSha, sha);
-    assert.equal(result.runId, 42);
-  }
+test('verifySourceCi accepts the latest main run when all required jobs succeed', () => {
+  const result = verifySourceCi(repo, sha, sourceCiApi());
+  assert.equal(result.gitSha, sha);
+  assert.equal(result.runId, 42);
 });
 
 test('verifySourceCi rejects a failed latest main run even when an older run passed', () => {
   assert.throws(
     () => verifySourceCi(repo, sha, sourceCiApi({ conclusion: 'failure' })),
-    /最新 CI 未成功/,
+    /最新 CI 未成功.*ci\.yml.*workflow_dispatch.*完整 CI.*重试发布/,
   );
 });
 
-test('verifySourceCi requires success for the gate and quality and rejects failed build jobs', () => {
+test('verifySourceCi rejects skipped or failed required jobs', () => {
   for (const [name, conclusion] of [
     ['ci-gate', 'skipped'],
     ['quality', 'skipped'],
+    ['build', 'skipped'],
     ['build', 'failure'],
     ['build', 'cancelled'],
+    ['native build / Windows', 'skipped'],
     ['native build / Windows', 'failure'],
     ['native build / Windows', 'cancelled'],
   ]) {
     const api = sourceCiApi({ jobs: { [name]: conclusion } });
     assert.throws(
       () => verifySourceCi(repo, sha, api),
-      new RegExp(`CI 任务缺失或结果不符合要求：${name}`),
+      new RegExp(
+        `CI 任务缺失或结果不符合要求：${name}.*ci\\.yml.*workflow_dispatch.*完整 CI.*重试发布`,
+      ),
     );
   }
 });

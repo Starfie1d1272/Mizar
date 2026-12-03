@@ -70,7 +70,7 @@ pnpm local-web:production-smoke
 
 PR 与 `main` 推送按 [CI 计划](../../scripts/ci/plan.mjs) 的文件差异选择构建任务。纯文档、发布与 PR 元数据工作流、Rust 和 WebInstaller 的独立改动可跳过 JS 构建。跨语言 IPC 和生命周期契约变更同时触发 JS 构建与 Windows Rust 检查。手动运行或无法取得有效差异时执行全量常规检查。`verify-update-recovery.mjs` 通过 `workflow_dispatch`（`update_recovery=true`）显式执行。
 
-发布校验指定源码 SHA 在 `main` 上的最新 CI 运行，要求整体结论及 `ci-gate`、`quality` 成功。由 CI 计划控制的 `build` 和 `native build / Windows` 可以成功或跳过。
+发布校验要求指定源码 SHA 在 `main` 上的最新 CI 运行及其 `ci-gate`、`quality`、`build` 和 `native build / Windows` 任务均为 `success`。如果校验失败（包括构建任务为 `skipped`），通过 `ci.yml` 的 `workflow_dispatch` 为该 SHA 运行完整 CI，成功后再重试发布。
 
 ## 桌面 IPC 与可靠输出
 

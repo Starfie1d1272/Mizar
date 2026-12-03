@@ -1,8 +1,8 @@
 const sourceJobConclusions = {
   'ci-gate': ['success'],
   quality: ['success'],
-  build: ['success', 'skipped'],
-  'native build / Windows': ['success', 'skipped'],
+  build: ['success'],
+  'native build / Windows': ['success'],
 };
 
 export function assertSourceJobs(jobs, run) {
