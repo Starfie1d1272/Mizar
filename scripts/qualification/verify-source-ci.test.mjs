@@ -2,47 +2,74 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { verifySourceCi } from './verify-source-ci.mjs';
-import { fullSourceJobs } from '../ci/source-contract.mjs';
 
-test('verifySourceCi accepts passing main CI run with all required jobs', () => {
-  const sha = 'a'.repeat(40);
-  const repo = 'Starfie1d1272/Mizar';
-  const fakeApi = (endpoint) => {
+const sha = 'a'.repeat(40);
+const repo = 'Starfie1d1272/Mizar';
+
+function sourceCiApi({ conclusion = 'success', jobs = {} } = {}) {
+  const run = {
+    id: 42,
+    run_attempt: 1,
+    head_sha: sha,
+    head_repository: { full_name: repo },
+    head_branch: 'main',
+    path: '.github/workflows/ci.yml',
+    event: 'push',
+    status: 'completed',
+    conclusion,
+    html_url: 'https://github.com/Starfie1d1272/Mizar/actions/runs/42',
+  };
+  return (endpoint) => {
     if (endpoint.includes('/workflows/ci.yml/runs')) {
-      return [
-        {
-          workflow_runs: [
-            {
-              id: 42,
-              run_attempt: 1,
-              head_sha: sha,
-              head_repository: { full_name: repo },
-              head_branch: 'main',
-              path: '.github/workflows/ci.yml',
-              event: 'push',
-              status: 'completed',
-              conclusion: 'success',
-              html_url: 'https://github.com/Starfie1d1272/Mizar/actions/runs/42',
-            },
-          ],
-        },
-      ];
+      return [{ workflow_runs: [{ ...run, id: 41, conclusion: 'success' }, run] }];
     }
+    assert.equal(endpoint, `repos/${repo}/actions/runs/42/attempts/1/jobs?per_page=100`);
     return [
       {
-        jobs: fullSourceJobs.map((name) => ({
+        jobs: ['ci-gate', 'quality', 'build', 'native build / Windows'].map((name) => ({
           name,
           status: 'completed',
-          conclusion: 'success',
+          conclusion: jobs[name] ?? 'success',
           run_id: 42,
           head_sha: sha,
         })),
       },
     ];
   };
-  const result = verifySourceCi(repo, sha, fakeApi);
+}
+
+test('verifySourceCi accepts the latest main run when all required jobs succeed', () => {
+  const result = verifySourceCi(repo, sha, sourceCiApi());
   assert.equal(result.gitSha, sha);
   assert.equal(result.runId, 42);
+});
+
+test('verifySourceCi rejects a failed latest main run even when an older run passed', () => {
+  assert.throws(
+    () => verifySourceCi(repo, sha, sourceCiApi({ conclusion: 'failure' })),
+    /最新 CI 未成功.*ci\.yml.*workflow_dispatch.*完整 CI.*重试发布/,
+  );
+});
+
+test('verifySourceCi rejects skipped or failed required jobs', () => {
+  for (const [name, conclusion] of [
+    ['ci-gate', 'skipped'],
+    ['quality', 'skipped'],
+    ['build', 'skipped'],
+    ['build', 'failure'],
+    ['build', 'cancelled'],
+    ['native build / Windows', 'skipped'],
+    ['native build / Windows', 'failure'],
+    ['native build / Windows', 'cancelled'],
+  ]) {
+    const api = sourceCiApi({ jobs: { [name]: conclusion } });
+    assert.throws(
+      () => verifySourceCi(repo, sha, api),
+      new RegExp(
+        `CI 任务缺失或结果不符合要求：${name}.*ci\\.yml.*workflow_dispatch.*完整 CI.*重试发布`,
+      ),
+    );
+  }
 });
 
 test('verify-source-ci CLI --sha rejects invalid sha without creating manifest', () => {

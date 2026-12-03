@@ -1,22 +1,22 @@
-// One contract for source validation; release artifacts remain exact-main-SHA.
-export const fullSourceJobs = Object.freeze([
-  'build',
-  'quality',
-  'native build / Windows',
-  'ci-gate',
-]);
+const sourceJobConclusions = {
+  'ci-gate': ['success'],
+  quality: ['success'],
+  build: ['success'],
+  'native build / Windows': ['success'],
+};
 
-export function assertSuccessfulJobs(jobs, names, run) {
-  for (const name of names) {
+export function assertSourceJobs(jobs, run) {
+  for (const [name, conclusions] of Object.entries(sourceJobConclusions)) {
     const matches = jobs.filter((job) => job.name === name);
+    const [job] = matches;
     if (
       matches.length !== 1 ||
-      matches[0].status !== 'completed' ||
-      matches[0].conclusion !== 'success' ||
-      matches[0].run_id !== run.id ||
-      matches[0].head_sha !== run.head_sha
+      job.status !== 'completed' ||
+      !conclusions.includes(job.conclusion) ||
+      job.run_id !== run.id ||
+      job.head_sha !== run.head_sha
     ) {
-      throw new Error(`缺少完整 CI 成功证据：${name}`);
+      throw new Error(`CI 任务缺失或结果不符合要求：${name}`);
     }
   }
 }
