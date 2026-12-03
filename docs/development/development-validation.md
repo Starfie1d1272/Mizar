@@ -68,7 +68,9 @@ pnpm local-web:production-smoke
 
 如需核对便携包结构，先生成产品构建输出，再运行 `pnpm qualification:offline`。该命令复用现有构建输出、跳过 Windows Node 下载，并检查应用文件、GSI 脚本、元数据和说明。
 
-涉及桌面宿主、安装器或工作流的 PR 会触发 `native build / Windows` 编译与 clippy 检查。`verify-update-recovery.mjs` 为显式 `workflow_dispatch`（`update_recovery=true`）受控验证，不在常规 PR CI 中运行。
+PR 与 `main` 推送按 [CI 计划](../../scripts/ci/plan.mjs) 的文件差异选择构建任务。纯文档、发布与 PR 元数据工作流、Rust 和 WebInstaller 的独立改动可跳过 JS 构建。跨语言 IPC 和生命周期契约变更同时触发 JS 构建与 Windows Rust 检查。手动运行或无法取得有效差异时执行全量常规检查。`verify-update-recovery.mjs` 通过 `workflow_dispatch`（`update_recovery=true`）显式执行。
+
+发布校验要求指定源码 SHA 在 `main` 上的最新 CI 运行及其 `ci-gate`、`quality`、`build` 和 `native build / Windows` 任务均为 `success`。如果校验失败（包括构建任务为 `skipped`），通过 `ci.yml` 的 `workflow_dispatch` 为该 SHA 运行完整 CI，成功后再重试发布。
 
 ## 桌面 IPC 与可靠输出
 
