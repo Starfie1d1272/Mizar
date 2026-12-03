@@ -8,9 +8,9 @@
 | ---------------------------------------- | -------: | -------------------------------- | -------------------------------------- |
 | `@eslint/js`                             |   10.0.1 | ESLint 基础规则                  | MIT                                    |
 | `@fastify/static`                        |   10.1.5 | Companion 静态文件服务           | MIT                                    |
-| `@fastify/websocket`                     |   11.3.3 | Companion WebSocket 承载         | MIT                                    |
+| `@fastify/websocket`                     |   11.3.8 | Companion WebSocket 承载         | MIT                                    |
 | `@fontsource/inter`                      |    5.3.0 | Program/Web 本地字体             | OFL-1.1                                |
-| `@types/node`                            |   26.6.4 | Node 类型声明                    | MIT                                    |
+| `@types/node`                            |  26.6.11 | Node 类型声明                    | MIT                                    |
 | `@types/react`                           |   19.3.0 | React 类型声明                   | MIT                                    |
 | `@types/react-dom`                       |   19.3.0 | React DOM 类型声明               | MIT                                    |
 | `@types/ws`                              |   8.18.2 | WebSocket 类型声明               | MIT                                    |

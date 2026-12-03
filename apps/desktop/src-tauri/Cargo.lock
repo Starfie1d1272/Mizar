@@ -1892,11 +1892,7 @@ dependencies = [
  "sha2 0.10.9",
  "tauri",
  "tauri-build",
- "tauri-macros",
  "tauri-plugin-dialog",
- "tauri-runtime",
- "tauri-runtime-wry",
- "tauri-utils",
  "webview2-com",
  "windows",
 ]
