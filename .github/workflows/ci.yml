@@ -34,6 +34,9 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /scripts/ci/plan.mjs
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.14.0
       - id: plan
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -53,9 +56,9 @@ jobs:
           sparse-checkout: |
             /*
             !/docs/screenshots/
-      - uses: pnpm/setup@fbda4c85fc2e1e08721cd8763afea8f48d60f024 # v3.0.0
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          runtime: node@24
+          runtime: node@26.14.0
           install: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
@@ -77,9 +80,9 @@ jobs:
           sparse-checkout: |
             /*
             !/docs/screenshots/
-      - uses: pnpm/setup@fbda4c85fc2e1e08721cd8763afea8f48d60f024 # v3.0.0
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          runtime: node@24
+          runtime: node@26.14.0
           install: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm release-notes:check
@@ -125,6 +128,10 @@ jobs:
           $output = Join-Path $env:RUNNER_TEMP 'Mizar-WebInstaller-compile.exe'
           & $compiler /nologo /target:winexe /optimize+ /platform:anycpu "/out:$output" "/resource:$distConfig,distribution.json" /r:System.Net.Http.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll @sources
           if ($LASTEXITCODE -ne 0) { throw 'WebInstaller C# compilation failed' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: needs.plan.outputs.run_native_rust == 'true'
+        with:
+          node-version: 26.14.0
       - name: Verify GSI recovery and discovery regressions
         if: needs.plan.outputs.run_native_rust == 'true'
         run: node --test scripts/qualification/gsi-recovery-and-discovery.test.mjs
@@ -153,6 +160,24 @@ jobs:
         run: cargo clippy --locked --profile ci --manifest-path apps/desktop/installer/Cargo.toml -- -D clippy::correctness -D clippy::suspicious
       - if: needs.plan.outputs.run_native_rust == 'true'
         run: cargo check --locked --profile ci --manifest-path apps/desktop/installer/Cargo.toml --workspace --features mizar-applier/ui-preview
+  rust-audit:
+    name: rust-audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /apps/desktop/src-tauri/Cargo.lock
+            /apps/desktop/installer/Cargo.lock
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-audit@0.23.0
+      - run: |
+          cargo audit --file apps/desktop/src-tauri/Cargo.lock
+          cargo audit --file apps/desktop/installer/Cargo.lock
   update-recovery:
     name: explicit update recovery / Windows
     if: github.event_name == 'workflow_dispatch' && inputs.update_recovery
@@ -162,9 +187,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/setup@fbda4c85fc2e1e08721cd8763afea8f48d60f024 # v3.0.0
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          runtime: node@24
+          runtime: node@26.14.0
           install: false
       - name: Build installer binaries
         run: cargo build --locked --profile ci --manifest-path apps/desktop/installer/Cargo.toml --workspace --features mizar-applier/ui-preview
@@ -176,7 +201,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native update recovery verification failed' }
       - name: Preserve native verification evidence
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: update-recovery-evidence
           path: |
@@ -186,7 +211,7 @@ jobs:
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [plan, build, quality, native, update-recovery]
+    needs: [plan, build, quality, native, rust-audit, update-recovery]
     runs-on: ubuntu-24.04
     steps:
       - name: Require successful checks and report elapsed time
@@ -198,6 +223,7 @@ jobs:
           BUILD: ${{ needs.build.result }}
           NATIVE: ${{ needs.native.result }}
           QUALITY: ${{ needs.quality.result }}
+          RUST_AUDIT: ${{ needs.rust-audit.result }}
           UPDATE_RECOVERY: ${{ needs.update-recovery.result }}
         run: |
           elapsed=
@@ -222,8 +248,8 @@ jobs:
           if [ "${elapsed:-0}" -gt 180 ]; then
             echo "::warning::CI feedback took ${elapsed}s; inspect runner wait and job duration."
           fi
-          if [ "$PLAN" != success ] || [ "$QUALITY" != success ]; then
-            echo "::error::Required jobs must succeed (plan=$PLAN, quality=$QUALITY)"
+          if [ "$PLAN" != success ] || [ "$QUALITY" != success ] || [ "$RUST_AUDIT" != success ]; then
+            echo "::error::Required jobs must succeed (plan=$PLAN, quality=$QUALITY, rust-audit=$RUST_AUDIT)"
             exit 1
           fi
           if [ "$RUN_BUILD" = true ] && [ "$BUILD" != success ]; then
