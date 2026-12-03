@@ -94,7 +94,7 @@ jobs:
     if: needs.plan.outputs.run_native_rust == 'true' || needs.plan.outputs.run_web_installer == 'true'
     runs-on: windows-2025
     # Keep the 180 s feedback objective in ci-gate; cold toolchain builds must still finish.
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
