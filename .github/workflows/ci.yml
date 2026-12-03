@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -37,6 +37,7 @@ jobs:
       - id: plan
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: node scripts/ci/plan.mjs
   build:
     name: build
@@ -105,9 +106,6 @@ jobs:
             /.cargo/
             /rust-toolchain
             /rust-toolchain.toml
-            /.github/actions/cargo-cache/
-            /.github/actions/save-cargo-cache/
-            /scripts/ci/cargo-cache-key.mjs
             /scripts/qualification/
             /scripts/architecture/windows-ipc-acl.mjs
             /scripts/web-installer/
@@ -130,11 +128,14 @@ jobs:
       - name: Verify GSI recovery and discovery regressions
         if: needs.plan.outputs.run_native_rust == 'true'
         run: node --test scripts/qualification/gsi-recovery-and-discovery.test.mjs
-      - uses: ./.github/actions/cargo-cache
-        id: cargo-cache
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: needs.plan.outputs.run_native_rust == 'true'
         with:
-          profile: ci
+          workspaces: |
+            apps/desktop/src-tauri
+            apps/desktop/installer
+          key: ci
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Build Host and check generated Windows IPC capabilities
         if: needs.plan.outputs.run_native_rust == 'true'
         shell: pwsh
@@ -152,15 +153,6 @@ jobs:
         run: cargo clippy --locked --profile ci --manifest-path apps/desktop/installer/Cargo.toml -- -D clippy::correctness -D clippy::suspicious
       - if: needs.plan.outputs.run_native_rust == 'true'
         run: cargo check --locked --profile ci --manifest-path apps/desktop/installer/Cargo.toml --workspace --features mizar-applier/ui-preview
-      - name: Save Cargo caches on main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.run_native_rust == 'true'
-        uses: ./.github/actions/save-cargo-cache
-        with:
-          profile: ci
-          registry-key: ${{ steps.cargo-cache.outputs.registry-key }}
-          registry-hit: ${{ steps.cargo-cache.outputs.registry-hit }}
-          target-key: ${{ steps.cargo-cache.outputs.target-key }}
-          target-hit: ${{ steps.cargo-cache.outputs.target-hit }}
   update-recovery:
     name: explicit update recovery / Windows
     if: github.event_name == 'workflow_dispatch' && inputs.update_recovery

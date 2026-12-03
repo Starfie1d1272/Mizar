@@ -59,7 +59,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Validate tag, source identity, and full CI
+      - name: Validate tag, source identity, and source CI
         shell: pwsh
         run: |
           node scripts/qualification/app-version.mjs "$env:RELEASE_TAG"
@@ -91,11 +91,12 @@ jobs:
           require-lockfile: true
           install: false
 
-      - name: Restore Cargo dependency and profile caches
-        id: cargo-cache
-        uses: ./.github/actions/cargo-cache
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          profile: release
+          workspaces: |
+            apps/desktop/src-tauri
+            apps/desktop/installer
+          key: release
 
       - name: Install dependencies
         shell: pwsh
@@ -121,8 +122,6 @@ jobs:
       - name: Build Full, Core, NSIS installers, WebInstaller, and update-manifest.json
         shell: pwsh
         env:
-          MIZAR_CARGO_REGISTRY_CACHE_HIT: ${{ steps.cargo-cache.outputs.registry-hit }}
-          MIZAR_CARGO_TARGET_CACHE_HIT: ${{ steps.cargo-cache.outputs.target-hit }}
           MIZAR_OFFICIAL_RESOURCE_MANIFEST: ${{ github.workspace }}/.agent-tmp/release-resources/official-resource-manifest.json
         run: |
           node scripts/qualification/build.mjs --output "$env:RELEASE_BUILD_ROOT" --label "$env:RELEASE_TAG"
