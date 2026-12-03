@@ -18,7 +18,7 @@
     "@mizar/telemetry-gsi": "workspace:*",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "socket.io-client": "4.8.1"
+    "socket.io-client": "4.8.4"
   },
   "devDependencies": {
     "@types/node": "catalog:",
