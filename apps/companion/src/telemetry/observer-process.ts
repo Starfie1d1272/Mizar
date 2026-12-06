@@ -520,9 +520,6 @@ export function startObserverProcess<R extends GameEventSourceRole>(
     getSnapshot: () => manager.getSnapshot(),
     subscribe: (listener) => manager.subscribe(listener),
     subscribeLiveGameEvents: (listener) => manager.subscribeLiveGameEvents(listener),
-    ...(manager.subscribeTimelineReset
-      ? { subscribeTimelineReset: (listener) => manager.subscribeTimelineReset!(listener) }
-      : {}),
   };
   return { ...owner, source, health: diagnostics.health };
 }

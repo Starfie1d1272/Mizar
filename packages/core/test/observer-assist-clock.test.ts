@@ -33,7 +33,8 @@ function program(
     clock: {
       phase: (options.phase ?? 'live') as NonNullable<ObserverProgramView['clock']>['phase'],
     },
-    coverage: { allPlayers: 'present' },
+    round: { phase: 'live', winnerSide: 'unknown' },
+    coverage: { allPlayers: 'present', round: 'present' },
     players,
   };
 }
@@ -144,7 +145,7 @@ it('relaxes 10-player requirement when attacker and victim are matched', () => {
   const timeline = new ObserverHintTimeline();
   const partialProgram: ObserverProgramView = {
     ...program(0),
-    coverage: { allPlayers: 'degraded' },
+    coverage: { allPlayers: 'degraded', round: 'present' },
     players: [
       { ...players[0]!, observerSlot: 1 },
       { ...players[1]!, observerSlot: 1 }, // conflicting slot -> null
@@ -169,48 +170,17 @@ it('relaxes 10-player requirement when attacker and victim are matched', () => {
   ]);
 });
 
-it('clears buffered kills on resetForMap', () => {
-  const timeline = new ObserverHintTimeline();
-  timeline.project(program(0, { roundNumber: 6 }), settings, 0, early);
-  timeline.consume(death(1, 1, 1000, { roundsCompleted: 6 }));
-  expect(timeline.getDiagnostics().pending).toBe(1);
-
-  timeline.resetForMap(2000);
-  expect(timeline.getDiagnostics().pending).toBe(0);
-});
-
-it('retains kill when player is temporarily missing and accepts lower generation after resetForMap', () => {
+it('clears buffered kills only when switching between valid matches', () => {
   const timeline = new ObserverHintTimeline();
   timeline.project(program(0), settings, 0, early);
-  timeline.consume(death(5, 20, 1000));
-
-  // Temporarily missing victim: skipped this frame, NOT permanently dropped
-  const missingVictim: ObserverProgramView = {
-    ...program(116500),
-    players: players.filter((p) => p.sourcePlayerId !== 'player-1'),
-  };
-  expect(timeline.project(missingVictim, settings, 116500, early).observer?.hints).toEqual([]);
+  timeline.consume(death(1, 1, 1000));
+  timeline.project({ ...program(2000), match: null }, settings, 2000, early);
   expect(timeline.getDiagnostics().pending).toBe(1);
-
-  // Player reappears on next frame -> hint is displayed
-  expect(timeline.project(program(116600), settings, 116600, early).observer?.hints).toMatchObject([
-    { id: '1' },
-  ]);
-
-  // Switch to map 2 with a fresh observer process starting at generation 1, sequence 1
-  timeline.resetForMap(117000);
-  timeline.consume(death(1, 1, 117500, { mapName: 'de_mirage', roundsCompleted: 0 }));
-  expect(
-    timeline.project(
-      program(233000, { mapEpoch: 2, mapName: 'de_mirage', roundNumber: 0 }),
-      settings,
-      233000,
-      { connected: true, fresh: true, sameMap: true, generation: 1 },
-    ).observer?.hints,
-  ).toMatchObject([{ id: '2' }]);
+  timeline.project({ ...program(3000), match: { matchId: 'another' } }, settings, 3000, early);
+  expect(timeline.getDiagnostics()).toMatchObject({ pending: 0, evictions: { contextReset: 1 } });
 });
 
-it('hides hints when disabled or when program match is paused', () => {
+it('keeps hints while paused and clears them when disabled', () => {
   const timeline = new ObserverHintTimeline();
   timeline.project(program(0), settings, 0, early);
   timeline.consume(death(1, 1, 1000));
@@ -218,8 +188,8 @@ it('hides hints when disabled or when program match is paused', () => {
   expect(
     timeline.project(program(116500, { phase: 'paused' }), settings, 116500, early).observer,
   ).toMatchObject({
-    state: 'paused',
-    hints: [],
+    state: 'ready',
+    hints: [{ id: '1' }],
   });
 
   expect(
@@ -257,33 +227,19 @@ it('reports source-ended when queue is empty and source state is ended', () => {
   });
   expect(afterExpired.availability).toBe('unavailable');
   expect(afterExpired.observer?.waitingReason).toBe('source-ended');
-  expect(timeline.getDiagnostics().evictions.expired).toBe(1);
+  expect(timeline.getDiagnostics().evictions.expiredBeforeWindow).toBe(1);
 });
 
-it('tracks low-cardinality eviction reasons and lastEarlyEviction without leaking player names', () => {
+it('retains future kills and mismatched maps without reporting early evictions', () => {
   const timeline = new ObserverHintTimeline();
-  timeline.project(program(0, { roundNumber: 6 }), settings, 0, early);
-  timeline.consume(death(1, 1, 1000, { roundsCompleted: 6 }));
-  timeline.consume(death(1, 2, 1500, { mapName: 'de_other', roundsCompleted: 6 }));
-
-  // Round advanced to 7 before due time -> roundPassed + lastEarlyEviction
+  timeline.project(program(0), settings, 0, early);
+  timeline.consume(death(1, 1, 1000));
+  timeline.consume(death(1, 2, 1500, { mapName: 'de_other' }));
   timeline.project(program(5000, { roundNumber: 7 }), settings, 5000, early);
-  const diag = timeline.getDiagnostics();
-  expect(diag.evictions).toMatchObject({
-    mapMismatch: 1,
-    roundPassed: 1,
-    victimDead: 0,
+  expect(timeline.getDiagnostics()).toMatchObject({
+    pending: 2,
+    evictions: { occurredBeforeWindow: 0, contextReset: 0 },
   });
-  expect(diag.lastEarlyEviction).toEqual({
-    reason: 'roundPassed',
-    dueRemainingMs: 116000,
-    roundDelta: 1,
-  });
-  expect(JSON.stringify(diag)).not.toContain('Player');
-
-  // resetForMap clears lastEarlyEviction
-  timeline.resetForMap(6000);
-  expect(timeline.getDiagnostics().lastEarlyEviction).toBeNull();
 });
 
 it('excludes published hints from unpublished evictions so acceptedDeaths reconciles', () => {
@@ -301,11 +257,139 @@ it('excludes published hints from unpublished evictions so acceptedDeaths reconc
   expect(diag.acceptedDeaths).toBe(1);
   expect(diag.publishedHints).toBe(1);
   expect(diag.evictions).toEqual({
-    expired: 0,
-    mapMismatch: 0,
-    roundPassed: 0,
-    victimDead: 0,
+    occurredBeforeWindow: 0,
+    occurredDuringWindow: 0,
+    expiredBeforeWindow: 0,
+    protocolCapHit: 0,
     contextReset: 0,
     capacityOverflow: 0,
   });
+});
+
+it('preserves round 16 kills through the five-second round-over transition', () => {
+  const timeline = new ObserverHintTimeline();
+  timeline.project(program(0, { roundNumber: 15 }), settings, 0, early);
+  timeline.consume(death(1, 1, 0, { roundsCompleted: 16 }));
+  const dead = players.map((player, index) => ({
+    ...player,
+    lifeState: index < 7 ? ('dead' as const) : ('alive' as const),
+  }));
+  for (const now of [1000, 3000, 6000]) {
+    const current = program(now, { roundNumber: 16 });
+    timeline.project(
+      { ...current, players: dead, round: { phase: 'over', winnerSide: 'unknown' } },
+      settings,
+      now,
+      early,
+    );
+  }
+  const current = program(7000, { roundNumber: 16 });
+  timeline.project(
+    { ...current, round: { phase: 'freezetime', winnerSide: 'unknown' } },
+    settings,
+    7000,
+    early,
+  );
+  expect(
+    timeline.project(program(115000, { roundNumber: 16 }), settings, 115000, early).observer?.hints,
+  ).toHaveLength(1);
+});
+
+it('requires fresh positive evidence inside the display window before removing a kill', () => {
+  const timeline = new ObserverHintTimeline();
+  timeline.project(program(0), settings, 0, early);
+  timeline.consume(death(1, 1, 0));
+  const dead = {
+    ...program(1000),
+    players: players.map((p, i) => (i === 1 ? { ...p, lifeState: 'dead' as const } : p)),
+  };
+  timeline.project(dead, settings, 1000, early);
+  expect(timeline.getDiagnostics().pending).toBe(1);
+  for (const variant of [
+    { ...dead, round: null },
+    { ...dead, round: { phase: 'over' as const, winnerSide: 'unknown' as const } },
+    { ...dead, round: { phase: 'freezetime' as const, winnerSide: 'unknown' as const } },
+    { ...dead, status: { ...dead.status, telemetry: 'stale' as const } },
+    {
+      ...dead,
+      match: null,
+      status: { ...dead.status, identity: 'mismatch' as const, telemetry: 'stale' as const },
+    },
+  ])
+    expect(timeline.project(variant, settings, 115000, early).observer?.hints).toHaveLength(1);
+  timeline.recordPublished(timeline.project(dead, settings, 114999, early).observer?.hints ?? []);
+  expect(timeline.project(dead, settings, 115000, early).observer?.hints).toHaveLength(0);
+  expect(timeline.getDiagnostics()).toMatchObject({
+    evictions: { occurredBeforeWindow: 1 },
+    matchedTimingSummary: { count: 1, lastDueRemainingMs: 5000 },
+  });
+});
+
+it('ends a published hint when the death becomes reliable', () => {
+  const timeline = new ObserverHintTimeline();
+  timeline.project(program(0), settings, 0, early);
+  timeline.consume(death(1, 1, 0));
+  const hints = timeline.project(program(115000), settings, 115000, early).observer!.hints;
+  timeline.recordPublished(hints);
+  const view = program(116000);
+  timeline.project(
+    {
+      ...view,
+      players: players.map((p, i) => (i === 1 ? { ...p, lifeState: 'dead' as const } : p)),
+    },
+    settings,
+    116000,
+    early,
+  );
+  expect(timeline.getDiagnostics().evictions.occurredDuringWindow).toBe(1);
+});
+
+it('plays the old map tail and queues the next map across reconnect and source end', () => {
+  const timeline = new ObserverHintTimeline();
+  timeline.project(program(0), settings, 0, early);
+  timeline.consume(death(1, 1, 0));
+  timeline.consume(death(2, 1, 1000, { mapName: 'de_next' }));
+  const ended = { ...early, connected: false, fresh: false, state: 'ended' };
+  const reconnected = {
+    ...program(115000, { mapEpoch: 2 }),
+    cursor: { ...program(115000).cursor, liveSessionId: 'reconnected', mapEpoch: 2 },
+  };
+  expect(timeline.project(reconnected, settings, 115000, ended).observer?.hints).toMatchObject([
+    { id: '1' },
+  ]);
+  expect(timeline.getDiagnostics()).toMatchObject({ pending: 2, evictions: { contextReset: 0 } });
+  expect(
+    timeline.project(program(116000, { mapName: 'de_next', mapEpoch: 3 }), settings, 116000, ended)
+      .observer?.hints,
+  ).toMatchObject([{ id: '2' }]);
+});
+
+it('delivers ten simultaneous kills and falls back to event names without tick rate', () => {
+  const timeline = new ObserverHintTimeline();
+  timeline.project(program(0), settings, 0, early);
+  for (let i = 0; i < 10; i++) {
+    const event = death(1, i + 1, i * 100);
+    const cursor = { ...event.cursor };
+    delete cursor.ticksPerSecond;
+    timeline.consume({
+      ...event,
+      cursor,
+      attacker: { sourcePlayerId: 'missing', displayName: 'Early' },
+    });
+  }
+  const hints = timeline.project({ ...program(116000), players: [] }, settings, 116000, early)
+    .observer!.hints;
+  expect(hints).toHaveLength(10);
+  expect(hints[0]?.attacker).toEqual({ name: 'Early', observerSlot: null });
+  expect(hints[0]?.victim).toEqual({ name: '选手', observerSlot: null });
+});
+
+it('limits abnormal protocol output to 128 and records the cap', () => {
+  const timeline = new ObserverHintTimeline();
+  timeline.project(program(0), settings, 0, early);
+  for (let i = 0; i < 129; i++) timeline.consume(death(1, i + 1, 0));
+  expect(timeline.project(program(115000), settings, 115000, early).observer?.hints).toHaveLength(
+    128,
+  );
+  expect(timeline.getDiagnostics().evictions.protocolCapHit).toBe(1);
 });

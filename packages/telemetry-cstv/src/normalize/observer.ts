@@ -87,7 +87,8 @@ export function normalizeObserverGameEvent(
     )
       continue;
     fields[key] = identity.userId;
-    fields[playerKey] = { steamId: identity.steamId };
+    const name = typeof identity.name === 'string' ? identity.name.trim().slice(0, 256) : '';
+    fields[playerKey] = { steamId: identity.steamId, ...(name ? { name } : {}) };
   }
   const round = row.round;
   return normalizeGameEvent(row.name as CstvGameEventName, fields, {

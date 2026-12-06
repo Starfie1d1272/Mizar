@@ -52,7 +52,7 @@ export function ObserverHints() {
     observer?.hints
       .map((hint) => ({ ...hint, remainingSeconds: hint.remainingSeconds - elapsed }))
       .filter((hint) => hint.remainingSeconds > 0)
-      .sort((a, b) => b.remainingSeconds - a.remainingSeconds) ?? [];
+      .sort((a, b) => a.remainingSeconds - b.remainingSeconds) ?? [];
   const assistStatus = deriveObserverAssistStatus(configuration, runtime, observer, hints.length);
   const paused = assistStatus === 'paused';
   const reconnecting = assistStatus === 'connecting' && runtime?.health?.state === 'reconnecting';
@@ -83,7 +83,8 @@ export function ObserverHints() {
       </Button>
     ) : null;
   const showPanel = assistStatus !== 'disabled';
-  const visibleHints = assistStatus === 'active' ? hints : [];
+  const visibleHints =
+    configuration?.settings.enabled && !configuration.receiverPaused ? hints : [];
   const cursor = state.state === 'live' ? state.current?.cursor : undefined;
   useObserverHintEvidence(
     cursor
@@ -175,8 +176,6 @@ export function ObserverHints() {
           <StatusPill tone="warning">GoTV 数据中断，暂未收到新数据</StatusPill>
           {renderResumeButton('重新连接', '正在重试…', '提前提示重试未完成，请重试。')}
         </>
-      ) : assistStatus === 'paused_match' ? (
-        <StatusPill tone="info">比赛暂停</StatusPill>
       ) : assistStatus === 'waiting_event' ? (
         <StatusPill tone="info">提前提示已连接 · 等待比赛事件</StatusPill>
       ) : assistStatus === 'buffering' ? (

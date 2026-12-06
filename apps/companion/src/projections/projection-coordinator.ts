@@ -240,14 +240,6 @@ export class ProjectionCoordinator {
         this.observerTimeline.consume(event);
         this.refreshAssist();
       }),
-      ...(this.cstvSources.lookahead.subscribeTimelineReset
-        ? [
-            this.cstvSources.lookahead.subscribeTimelineReset(() => {
-              if (!this.observerSettings?.().enabled) return;
-              this.resetObserverAssist();
-            }),
-          ]
-        : []),
     ];
   }
 
@@ -261,7 +253,6 @@ export class ProjectionCoordinator {
     if (!binding || (previousMatch !== undefined && previousMatch !== binding.context.matchId)) {
       const runtime = committed.current;
       this.activeLineup = emptyActiveLineup(runtime.programSource.generation, runtime.map.epoch);
-      this.resetObserverAssist();
     }
     return this.refresh(committed, true);
   }
@@ -585,10 +576,6 @@ export class ProjectionCoordinator {
     } catch {
       report(this.onDiagnostic, 'observer-assist-diagnostic-sink-failed');
     }
-  }
-  resetObserverAssist(): void {
-    this.observerTimeline.resetForMap(this.nowMonotonicMs());
-    this.refreshAssist();
   }
   private refreshOperator(): ProjectionBundle {
     if (this.closed || this.refreshing) return this.current;

@@ -93,7 +93,7 @@ it('derives mutually exclusive observer assist states and trusts Core source-end
     leadSeconds: 5,
     hints: [],
   });
-  expect(pausedMatch).toBe('paused_match');
+  expect(pausedMatch).toBe('connecting');
   expect(['paused', 'stopped_inactive', 'failed'].includes(pausedMatch)).toBe(false);
 
   const connecting = deriveObserverAssistStatus(baseConfig, baseRuntime, undefined);

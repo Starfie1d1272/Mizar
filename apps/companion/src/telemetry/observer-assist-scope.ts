@@ -11,7 +11,7 @@ export function createObserverAssistScope(
   return {
     projectionSettings: () => ({
       ...settings.settings,
-      enabled: settings.settings.enabled && !settings.receiverPaused && eligible(),
+      enabled: settings.settings.enabled && eligible(),
     }),
     observe(program: ProgramProjection) {
       const map = observerMapScope(program);
@@ -26,7 +26,6 @@ export function createObserverAssistScope(
       program(): ProgramProjection;
       refresh(): void;
       refreshAssist(): void;
-      resetAssist(): void;
       mapConnectionChanged(): void;
     }) {
       return settings.subscribe((kind) => {
@@ -34,7 +33,6 @@ export function createObserverAssistScope(
           input.refresh();
         } else if (kind === 'map') {
           input.mapConnectionChanged();
-          input.resetAssist();
         } else if (kind !== 'game') {
           input.refreshAssist();
         }

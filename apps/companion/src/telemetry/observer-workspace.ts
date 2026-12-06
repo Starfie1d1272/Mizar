@@ -68,7 +68,6 @@ export class WorkspaceObserver {
   private events = new Set<
     Parameters<CstvSourceManager<'lookahead'>['subscribeLiveGameEvents']>[0]
   >();
-  private timelineResets = new Set<() => void>();
   private unsubscribe: (() => void)[] = [];
   private queue = Promise.resolve();
   private lease = 0;
@@ -133,12 +132,6 @@ export class WorkspaceObserver {
         this.events.add(listener);
         return () => {
           this.events.delete(listener);
-        };
-      },
-      subscribeTimelineReset: (listener) => {
-        this.timelineResets.add(listener);
-        return () => {
-          this.timelineResets.delete(listener);
         };
       },
     };
@@ -264,9 +257,6 @@ export class WorkspaceObserver {
       this.unsubscribe = [
         this.current.subscribe(() => this.listeners.forEach((f) => f())),
         this.current.subscribeLiveGameEvents((event) => this.events.forEach((f) => f(event))),
-        ...(this.current.subscribeTimelineReset
-          ? [this.current.subscribeTimelineReset(() => this.timelineResets.forEach((f) => f()))]
-          : []),
       ];
       this.listeners.forEach((f) => f());
     });

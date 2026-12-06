@@ -33,7 +33,8 @@ export type ObserverProgramView = Pick<ProgramProjection, 'cursor' | 'status'> &
     readonly phase?: ProgramProjection['map']['phase'];
   };
   readonly clock: Pick<NonNullable<ProgramProjection['clock']>, 'phase'> | null;
-  readonly coverage: Pick<ProgramProjection['coverage'], 'allPlayers'>;
+  readonly round: ProgramProjection['round'];
+  readonly coverage: Pick<ProgramProjection['coverage'], 'allPlayers' | 'round'>;
   readonly players: readonly Pick<
     ProgramPlayerProjection,
     'sourcePlayerId' | 'lineupEvidence' | 'lifeState' | 'displayName' | 'observerSlot'
@@ -51,12 +52,7 @@ interface BufferedKill {
 export class ObserverHintTimeline {
   private kills: BufferedKill[] = [];
   private nextHintId = 0;
-  private currentContext: {
-    key: string;
-    match: string;
-    session: string | null;
-    map: string;
-  } | null = null;
+  private currentMatch: string | null = null;
   private lastNow = 0;
   private programSource = { generation: 0, mapEpoch: 0, receiveSequence: null as number | null };
   private configuration: ObserverHintSettings | null = null;
@@ -70,17 +66,18 @@ export class ObserverHintTimeline {
   private nextDueMs: number | null = null;
   private nextWindowMs: number | null = null;
   private evictions = {
-    expired: 0,
-    mapMismatch: 0,
-    roundPassed: 0,
-    victimDead: 0,
+    occurredBeforeWindow: 0,
+    occurredDuringWindow: 0,
+    expiredBeforeWindow: 0,
     contextReset: 0,
     capacityOverflow: 0,
+    protocolCapHit: 0,
   };
-  private lastEarlyEviction: {
-    reason: 'roundPassed' | 'victimDead';
-    dueRemainingMs: number;
-    roundDelta: number;
+  private matchedTimingSummary: {
+    count: number;
+    minDueRemainingMs: number;
+    maxDueRemainingMs: number;
+    lastDueRemainingMs: number;
   } | null = null;
   private sourceHealth: {
     connected: boolean;
@@ -115,7 +112,7 @@ export class ObserverHintTimeline {
       lastReset: { ...this.lastReset },
       blocked: this.blocked,
       evictions: { ...this.evictions },
-      lastEarlyEviction: this.lastEarlyEviction ? { ...this.lastEarlyEviction } : null,
+      matchedTimingSummary: this.matchedTimingSummary ? { ...this.matchedTimingSummary } : null,
     };
   }
 
@@ -135,20 +132,6 @@ export class ObserverHintTimeline {
     if (!kill.published) this.evictions[reason]++;
   }
 
-  private evictBeforeShown(
-    kill: BufferedKill,
-    reason: 'roundPassed' | 'victimDead',
-    roundDelta: number,
-    now: number,
-    delayMs: number,
-  ) {
-    this.recordUnpublishedEviction(kill, reason);
-    const due = kill.shownDueMs ?? kill.sourceMs + delayMs;
-    if (!kill.published && now < due) {
-      this.lastEarlyEviction = { reason, dueRemainingMs: due - now, roundDelta };
-    }
-  }
-
   private reset(reason: string, now: number) {
     if (this.lastReset.reason !== reason || this.kills.length)
       this.lastReset = { reason, atMonotonicMs: now };
@@ -156,12 +139,6 @@ export class ObserverHintTimeline {
     this.kills = [];
     this.nextDueMs = null;
     this.nextWindowMs = null;
-    this.lastEarlyEviction = null;
-  }
-
-  resetForMap(now: number) {
-    this.currentContext = null;
-    this.reset('map-connection', now);
   }
 
   consume(event: GameEventObservation) {
@@ -170,7 +147,6 @@ export class ObserverHintTimeline {
     this.lastReceivedMs = event.cursor.observedMonotonicMs;
     if (event.kind !== 'player-death') return;
     if (!event.attacker?.sourcePlayerId || !event.victim.sourcePlayerId) return;
-    if (!event.cursor.ticksPerSecond) return;
     this.acceptedDeaths++;
     if (event.cursor.sourceArrivalMonotonicMs !== undefined) this.compensatedDeaths++;
     this.kills.push({
@@ -194,13 +170,12 @@ export class ObserverHintTimeline {
   ): ObserverAssistProjection {
     this.lastNow = now;
     const delayMs = settings.delaySeconds * 1000;
-    const previousDelayMs = (this.configuration?.delaySeconds ?? settings.delaySeconds) * 1000;
     const unexpired: BufferedKill[] = [];
     for (const kill of this.kills) {
-      if (now < (kill.shownDueMs ?? kill.sourceMs + Math.min(previousDelayMs, delayMs))) {
+      if (now < (kill.shownDueMs ?? kill.sourceMs + delayMs)) {
         unexpired.push(kill);
       } else {
-        this.recordUnpublishedEviction(kill, 'expired');
+        this.recordUnpublishedEviction(kill, 'expiredBeforeWindow');
       }
     }
     this.kills = unexpired;
@@ -231,102 +206,91 @@ export class ObserverHintTimeline {
       this.blocked = 'disabled';
       return { cursor: program.cursor, availability: 'unavailable' };
     }
-    const contextKey = [
-      program.match?.matchId,
-      program.cursor.liveSessionId,
-      program.cursor.mapEpoch,
-      program.map.name,
-    ].join(':');
-    if (program.match && program.map.name && contextKey !== this.currentContext?.key) {
-      if (this.currentContext !== null) this.reset('program-context', now);
-      this.currentContext = {
-        key: contextKey,
-        match: program.match.matchId,
-        session: program.cursor.liveSessionId,
-        map: program.map.name,
-      };
-    }
-    if (
-      program.status.telemetry !== 'fresh' ||
-      !program.map.name ||
-      !program.match ||
-      program.status.identity === 'mismatch'
-    ) {
-      this.blocked =
-        program.status.telemetry !== 'fresh'
-          ? 'program-stale'
-          : !program.map.name
-            ? 'map-missing'
-            : 'identity-unavailable';
-      return empty('unavailable');
+    const matchId = program.match?.matchId;
+    if (matchId) {
+      if (this.currentMatch && this.currentMatch !== matchId) this.reset('program-context', now);
+      this.currentMatch = matchId;
     }
 
-    const paused = ['paused', 'timeout_ct', 'timeout_t'].includes(program.clock?.phase ?? '');
     const leadMs = settings.leadSeconds * 1000;
     const players = program.players;
-    const ref = (player: ObserverProgramView['players'][number]) => ({
-      name: (player.displayName ?? '选手').slice(0, 256),
-      observerSlot:
-        player.observerSlot !== null &&
-        players.filter((p) => p.observerSlot === player.observerSlot).length === 1 &&
-        Number.isInteger(player.observerSlot) &&
-        player.observerSlot >= 0 &&
-        player.observerSlot <= 9
-          ? player.observerSlot
-          : null,
-    });
+    const ref = (id: string | undefined, fallback: string | undefined) => {
+      const player = players.find((p) => p.sourcePlayerId === id);
+      const slot = player?.observerSlot;
+      return {
+        name: (player?.displayName || fallback || '选手').slice(0, 256),
+        observerSlot:
+          slot != null &&
+          Number.isInteger(slot) &&
+          slot >= 0 &&
+          slot <= 9 &&
+          players.filter((p) => p.observerSlot === slot).length === 1
+            ? slot
+            : null,
+      };
+    };
 
     const kept: BufferedKill[] = [];
     const hints: ObserverHint[] = [];
     for (const kill of this.kills) {
-      if (kill.event.cursor.mapName !== program.map.name) {
-        this.recordUnpublishedEviction(kill, 'mapMismatch');
-        continue;
-      }
-      const attacker = players.find(
-        (p) => p.sourcePlayerId === kill.event.attacker!.sourcePlayerId,
-      );
+      const due = kill.shownDueMs ?? kill.sourceMs + delayMs;
+      const window = Math.max(kill.event.cursor.observedMonotonicMs, due - leadMs);
+      const sameMap = !!program.map.name && kill.event.cursor.mapName === program.map.name;
       const victim = players.find((p) => p.sourcePlayerId === kill.event.victim.sourcePlayerId);
-      if (!attacker || !victim) {
-        kept.push(kill);
-        continue;
-      }
       const eventRound = kill.event.cursor.roundsCompleted;
       const programRound = program.map.roundNumber;
-      if (eventRound === undefined || programRound === null) {
-        kept.push(kill);
-        continue;
-      }
-      if (eventRound < programRound) {
-        this.evictBeforeShown(kill, 'roundPassed', programRound - eventRound, now, delayMs);
-        continue;
-      }
-      if (eventRound === programRound && victim.lifeState === 'dead') {
-        this.evictBeforeShown(kill, 'victimDead', 0, now, delayMs);
+      const phase = program.round?.phase;
+      const occurred =
+        now >= window &&
+        program.status.telemetry === 'fresh' &&
+        sameMap &&
+        program.coverage.round === 'present' &&
+        programRound !== null &&
+        eventRound !== undefined &&
+        ((eventRound === programRound &&
+          phase === 'live' &&
+          victim?.lineupEvidence === 'current' &&
+          victim.lifeState === 'dead') ||
+          (eventRound < programRound && (phase === 'freezetime' || phase === 'live')));
+      if (occurred) {
+        this.evictions[kill.published ? 'occurredDuringWindow' : 'occurredBeforeWindow']++;
+        const remaining = due - now;
+        const summary = this.matchedTimingSummary;
+        this.matchedTimingSummary = summary
+          ? {
+              count: summary.count + 1,
+              minDueRemainingMs: Math.min(summary.minDueRemainingMs, remaining),
+              maxDueRemainingMs: Math.max(summary.maxDueRemainingMs, remaining),
+              lastDueRemainingMs: remaining,
+            }
+          : {
+              count: 1,
+              minDueRemainingMs: remaining,
+              maxDueRemainingMs: remaining,
+              lastDueRemainingMs: remaining,
+            };
         continue;
       }
       kept.push(kill);
-      if (paused || eventRound !== programRound || victim.lifeState !== 'alive') continue;
-      const due = kill.shownDueMs ?? kill.sourceMs + delayMs;
-      const window = Math.max(kill.event.cursor.observedMonotonicMs, due - leadMs);
+      if (program.map.name && !sameMap) continue;
       if (this.nextDueMs === null || due < this.nextDueMs) {
         this.nextDueMs = due;
         this.nextWindowMs = window;
       }
-      if (now < window || hints.length >= 6) continue;
+      if (now < window) continue;
       if (kill.shownDueMs === null) kill.shownDueMs = due;
       hints.push({
         id: kill.id,
         remainingSeconds: Math.max(0, (due - now) / 1000),
-        attacker: ref(attacker),
-        victim: ref(victim),
+        attacker: ref(kill.event.attacker?.sourcePlayerId, kill.event.attacker?.displayName),
+        victim: ref(kill.event.victim.sourcePlayerId, kill.event.victim.displayName),
       });
     }
     this.kills = kept;
-
-    if (paused) {
-      this.blocked = 'program-paused';
-      return empty('paused');
+    if (hints.length > 128) {
+      this.evictions.protocolCapHit++;
+      hints.sort((a, b) => a.remainingSeconds - b.remainingSeconds);
+      hints.length = 128;
     }
 
     if (this.kills.length === 0) {

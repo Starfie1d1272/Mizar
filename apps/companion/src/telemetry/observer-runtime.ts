@@ -27,7 +27,7 @@ export function createObserverRuntime(app: FastifyInstance, settingsPath: string
       originPolicy: LocalWebOriginPolicy;
       projectionCoordinator: Pick<
         ProjectionCoordinator,
-        'getCurrent' | 'refresh' | 'refreshAssist' | 'resetObserverAssist'
+        'getCurrent' | 'refresh' | 'refreshAssist'
       >;
       workspaceObserver: WorkspaceObserver | undefined;
       controlToken: string | undefined;
@@ -51,7 +51,6 @@ export function createObserverRuntime(app: FastifyInstance, settingsPath: string
         program: () => projectionCoordinator.getCurrent().program,
         refresh: () => projectionCoordinator.refresh(),
         refreshAssist: () => projectionCoordinator.refreshAssist(),
-        resetAssist: () => projectionCoordinator.resetObserverAssist(),
         mapConnectionChanged: options.mapConnectionChanged,
       });
       app.addHook('onClose', () => {
