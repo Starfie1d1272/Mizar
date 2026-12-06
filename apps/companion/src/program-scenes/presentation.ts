@@ -187,15 +187,7 @@ export class ProgramPresentationStore {
       this.value.halftime?.boundary !== boundary
     ) {
       const snapshot = summarizeMap(p, currentMap.mapOrder);
-      if (snapshot) {
-        const frozen = { ...snapshot, boundary };
-        this.value.halftime = frozen;
-        try {
-          this.onBreakStatistics?.(frozen, boundary === 'halftime' ? 12 : 24);
-        } catch {
-          // Diagnostics cannot affect the frozen program summary.
-        }
-      }
+      if (snapshot) this.value.halftime = { ...snapshot, boundary };
     }
     const completed = completedMapResult(p);
     if (!completed?.finalScore) return;

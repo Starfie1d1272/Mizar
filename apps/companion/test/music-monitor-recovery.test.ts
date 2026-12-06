@@ -274,11 +274,12 @@ test('default device, custom scene items, auto-prepare stinger, audition lifecyc
   let failStingerWrite = true;
   let failBgmRead = false;
   let outputsIdle = true;
+  let phase: MusicTruth['phase'] = 'warmup';
   const rig = await createMusicRig(
     t,
     () => ({
       active: 'waiting',
-      phase: 'warmup',
+      phase,
       production: true,
       program: {
         map: { name: 'de_test', phase: 'warmup', roundNumber: 0, score: { ct: 0, t: 0 } },
@@ -402,7 +403,8 @@ test('default device, custom scene items, auto-prepare stinger, audition lifecyc
   await rig.director.previewRequest(makeReq(6, 'stop'));
   outputsIdle = true;
 
-  // Active opening blocks preview with music_preview_opening_busy.
+  // The actual opening Take starts after the Director enters gameplay.
+  phase = 'gameplay';
   rig.director.opening('opening:active', track);
   await assert.rejects(
     rig.director.previewRequest(makeReq(7, 'start')),

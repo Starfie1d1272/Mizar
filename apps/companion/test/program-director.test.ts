@@ -213,6 +213,46 @@ describe('program director results, recovery, and OBS transition readback', () =
     },
   );
 
+  it('keeps a manual Take through telemetry loss and ordinary round changes on a later map', async () => {
+    const switched: ProgramSceneId[] = [];
+    const rig = createDirectorRig(async (scene) => {
+      switched.push(scene);
+    });
+    const original = rig.baseProjection.series!;
+    const current = original.maps[0]!;
+    rig.state.program = {
+      ...rig.baseProjection,
+      series: {
+        ...original,
+        currentMapOrder: 2,
+        maps: [
+          { ...current, mapName: 'de_nuke', status: 'completed', finalScore: { a: 13, b: 6 } },
+          { ...current, mapOrder: 2, status: 'current' },
+        ],
+      },
+      map: { ...rig.baseProjection.map, phase: 'live', roundNumber: 1 },
+      round: { phase: 'live', winnerSide: 'unknown' },
+    };
+    await rig.director.tick();
+    rig.controller.obsProgramChanged('manual', 'waiting');
+    const beforeGap = rig.state.program;
+    rig.state.program = {
+      ...beforeGap,
+      status: { ...beforeGap.status, telemetry: 'stale' },
+      map: { ...beforeGap.map, name: null },
+    };
+    await rig.director.tick();
+    expect(rig.director.get()).toMatchObject({ phase: 'gameplay', temporaryTakeover: true });
+    rig.state.program = {
+      ...beforeGap,
+      round: { phase: 'freezetime', winnerSide: 'unknown' },
+      clock: { phase: 'timeout_ct', endsInSeconds: 15 },
+    };
+    await rig.director.tick();
+    expect(rig.director.get()).toMatchObject({ phase: 'gameplay', temporaryTakeover: true });
+    expect(switched).toEqual(['gameplay']);
+  });
+
   it('transitions gameplay -> map_result -> match_result after real series completion clears currentMapOrder', async () => {
     const presentationStore = new ProgramPresentationStore();
     const switched: ProgramSceneId[] = [];

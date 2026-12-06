@@ -166,9 +166,18 @@ export class OutputService {
       }
     };
 
+    const { program } = bundle;
+    const liveEligible = liveSnapshotBlockedReason(bundle, activeBinding) === null;
+    const warmupForSelectedMap =
+      program.map.phase === 'warmup' &&
+      program.series?.maps.some(
+        (map) =>
+          map.mapOrder === program.series?.currentMapOrder && map.mapName === program.map.name,
+      );
     if (
-      bundle.program.series?.status === 'live' &&
-      bundle.program.status.identity === 'matched' &&
+      program.series?.status === 'live' &&
+      program.status.identity === 'matched' &&
+      (liveEligible || warmupForSelectedMap) &&
       this.lastMatchStartedScope !== matchScope &&
       enqueueKind('match_started')
     ) {
@@ -179,9 +188,10 @@ export class OutputService {
     const lineupReady =
       bundle.operator.activeLineup.ctCount === 5 && bundle.operator.activeLineup.tCount === 5;
     if (
-      bundle.program.map.phase === 'live' &&
+      program.map.phase === 'live' &&
       lineupReady &&
-      bundle.program.status.identity === 'matched' &&
+      liveEligible &&
+      program.status.identity === 'matched' &&
       this.lastMapStartedScope !== scope &&
       enqueueKind('map_started')
     ) {
@@ -304,7 +314,7 @@ export class OutputService {
     if (bundle.program.match?.matchId !== binding.context.matchId) return false;
     if (bundle.program.status.telemetry !== 'fresh') return false;
     if (bundle.program.status.identity === 'mismatch') return false;
-    if (liveSnapshotBlockedReason(bundle, binding) !== null) return false;
+    if (!bundle.telemetryEligibleForMatch) return false;
     if (this.options.isActiveOnlineBinding && !this.options.isActiveOnlineBinding(binding))
       return false;
     return true;

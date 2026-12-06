@@ -264,13 +264,12 @@ export class ProgramDirector {
       p,
       this.timings.halftimeLeadMs + this.takeBudget('halftime', 'gameplay'),
     );
+    const activeMap = p.series?.maps.some((map) => map.status === 'current') ?? false;
     if (
       sceneMatchScope(p) === this.matchKey &&
       phase !== 'postmatch' &&
-      ((p.status.telemetry !== 'fresh' && phase !== 'intermap') ||
-        (p.status.identity === 'mismatch' &&
-          p.series?.maps.some((map) => map.status === 'current' && map.mapName === p.map.name) &&
-          phase !== 'warmup'))
+      ((p.status.telemetry !== 'fresh' && (phase !== 'intermap' || activeMap)) ||
+        (p.status.identity === 'mismatch' && activeMap && phase !== 'warmup'))
     )
       return this.phase;
     return phase;
