@@ -35,27 +35,35 @@ export function registerProgramPresentation(
     getBinding: readBinding,
     getProjection: () => projections.getCurrent(),
   });
-  const presentation = new ProgramPresentationStore((halftime, settledRounds) => {
-    const summary = (side: 'a' | 'b') =>
-      halftime.players[side].map(({ kills, assists, deaths, statistics }) => ({
-        kills,
-        assists,
-        deaths,
-        completed: statistics.completed,
-      }));
-    options.record?.('program_break_statistics_generated', {
-      matchId: halftime.matchId,
-      cursor: halftime.cursor,
-      mapName: halftime.mapName,
-      mapOrder: halftime.mapOrder,
-      settledRounds,
-      score: halftime.score,
-      summary: { a: summary('a'), b: summary('b') },
-    });
-  });
+  const presentation = new ProgramPresentationStore();
   const unsubscribe = projections.subscribePresentation((bundle) => {
     const binding = readBinding();
+    const previousBreak = presentation.getBreakStatistics();
     presentation.update(bundle.program, binding?.manifest.revision ?? 'initial');
+    const halftime = presentation.getBreakStatistics();
+    if (options.record && halftime && halftime !== previousBreak) {
+      try {
+        const summary = (side: 'a' | 'b') =>
+          halftime.players[side].map(({ kills, assists, deaths, statistics }) => ({
+            kills,
+            assists,
+            deaths,
+            completed: statistics.completed,
+          }));
+        const { ct, t } = bundle.program.map.score;
+        options.record('program_break_statistics_generated', {
+          matchId: halftime.matchId,
+          cursor: halftime.cursor,
+          mapName: halftime.mapName,
+          mapOrder: halftime.mapOrder,
+          settledRounds: ct === 12 && t === 12 ? 24 : 12,
+          score: halftime.score,
+          summary: { a: summary('a'), b: summary('b') },
+        });
+      } catch {
+        // Evidence is read after the frozen summary has committed.
+      }
+    }
     try {
       guidance.update(bundle, binding);
     } catch (err) {
