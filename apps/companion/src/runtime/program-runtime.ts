@@ -141,7 +141,7 @@ export class ProgramRuntime {
     const observation = this.state.programTelemetry;
     if (!context) this.identity = this.identityResolver.unbind();
     else if (!observation || !cursor || cursor.generation !== generation) {
-      this.identityResolver.bind(context);
+      if (this.identity.mapEpoch !== this.state.map.epoch) this.identityResolver.bind(context);
       this.identity = this.identityResolver.getResolution();
     } else {
       const isNew =
@@ -416,6 +416,13 @@ export class ProgramRuntime {
       return this.seriesProgress;
     }
     const observation = this.seriesObservation();
+    const executionKnown = before.maps.some(
+      (map) => map.executionMapEpoch === observation.mapEpoch,
+    );
+    if (!executionKnown && !sideProof && effectiveOrigin !== 'fixture') {
+      if (shouldPersist && !this.transientSession) this.persistSeriesProgress();
+      return this.seriesProgress;
+    }
     const restoring = this.restorePending && observation.mapName !== null;
     const reduced = reduceSeriesProgress(before, {
       allowMapCreation: context.status !== 'finished' && context.status !== 'cancelled',

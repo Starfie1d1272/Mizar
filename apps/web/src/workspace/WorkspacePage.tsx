@@ -557,6 +557,8 @@ function WorkspaceDockContent() {
   const micChannel = mixer.state?.channels.microphone ?? null;
   const micMuted = micChannel?.control === 'available' && micChannel.muted === true;
   const mode = sceneState?.director?.mode;
+  const director = sceneState?.director;
+  const manual = director?.intent === 'manual';
   const connected = obs?.connection === 'connected';
   const obsNeedsRepair = Boolean(connected && (obs.readiness?.blockingFindings?.length ?? 0) > 0);
   const obsRepairReason =
@@ -604,15 +606,33 @@ function WorkspaceDockContent() {
             data-mode={mode}
             data-tone={mode === 'blocked' ? 'warning' : undefined}
           >
-            {mode === 'auto'
-              ? '自动编排'
-              : mode === 'manual'
+            {director?.temporaryTakeover
+              ? '临时接管'
+              : manual
                 ? '手动编排'
-                : mode === 'blocked'
-                  ? '自动暂停'
-                  : '准备中'}
+                : mode === 'auto'
+                  ? '自动编排'
+                  : mode === 'blocked'
+                    ? '等待自动切换'
+                    : '准备中'}
           </span>
-          {mode === 'manual' || mode === 'blocked' ? (
+          {director && sceneState ? (
+            <Checkbox
+              label="自动编排"
+              checked={!manual}
+              disabled={busy}
+              onChange={(event) => {
+                const actionName = event.currentTarget.checked ? 'resume' : 'manual';
+                void action(() =>
+                  command('/operator/program-director', {
+                    action: actionName,
+                    expectedRevision: sceneState.revision,
+                  }),
+                );
+              }}
+            />
+          ) : null}
+          {director?.temporaryTakeover ? (
             <Button
               disabled={busy || !sceneState}
               onClick={() =>
@@ -625,7 +645,7 @@ function WorkspaceDockContent() {
                 )
               }
             >
-              恢复自动
+              立即恢复自动
             </Button>
           ) : null}
         </div>
@@ -634,7 +654,11 @@ function WorkspaceDockContent() {
             <Button
               key={scene.id}
               disabled={busy || !sceneState || !sceneState.available.includes(scene.id)}
-              aria-pressed={sceneState?.active === scene.id}
+              aria-pressed={
+                (sceneState?.observedActive === undefined
+                  ? sceneState?.active
+                  : sceneState.observedActive) === scene.id
+              }
               title={sceneState?.blocked?.[scene.id] ?? `手动切换到${scene.title}`}
               onClick={() =>
                 sceneState && void action(() => selectProgramScene(scene.id, sceneState.revision))

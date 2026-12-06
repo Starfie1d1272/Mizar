@@ -372,17 +372,14 @@ export function resolveIdentity(
 
   const evidence = normalizeIdentityEvidence(input);
   const issues: IdentityIssue[] = [];
-  const compatiblePrevious =
-    previous !== undefined &&
-    previous.sourceGeneration === evidence.sourceGeneration &&
-    previous.mapEpoch === evidence.mapEpoch;
+  const compatiblePrevious = previous !== undefined && previous.mapEpoch === evidence.mapEpoch;
 
   if (previous !== undefined && previous.sourceGeneration !== evidence.sourceGeneration) {
     issues.push(
       issue(
         'source_generation_changed',
         'info',
-        'source generation 已变化；旧 identity proof 不作为新 baseline。',
+        'source generation 已变化；仅保留同一地图已确认的阵容。',
       ),
     );
   }
@@ -571,6 +568,13 @@ export function resolveIdentity(
   let state: IdentityState;
   if (currentPositiveContradiction) {
     state = 'mismatch';
+  } else if (
+    compatiblePrevious &&
+    previous?.state === 'matched' &&
+    !currentObservedFiveVsFiveEvidence &&
+    !resolved.unexpectedHuman
+  ) {
+    state = 'matched';
   } else if (
     canonicalRosterComplete &&
     canonicalFiveSteam64Ready &&

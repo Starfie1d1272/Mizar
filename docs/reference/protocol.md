@@ -118,7 +118,7 @@ LAN 仅开放 `program/radar/program-cue`，协议发现也只列可访问通道
 
 RivalHub 另有业务确认：
 
-- LIVE 必须 `accepted:true` 才表示网站接受。约定丢帧原因不等于失败恢复；只有新的成功回执清除持续未接收状态。不缓存或重发旧 LIVE。
+- LIVE 必须 `accepted:true` 才表示网站接受。`delivery_dropped`、`frame_expired` 和 `contended` 属于正常丢帧。新的成功回执清除持续未接收状态。授权或来源权威拒绝后通过来源续租重新验证，只发送当前最新帧。
 - LIVE 先等待当前认领、生产实例、会话、代际和地图执行的可靠 `map_started` ACK。认领成功、HTTP 200 或 `needs_attention` 均不替代该门槛和实际 LIVE 接收。
 - 可靠拒收只接纳约定的原因/恢复动作/合法请求 ID，未知正文不回显。`context_stale` 仅在原范围和名单仍匹配时合并刷新，兼容激活后等待新遥测；`reconcile` 不授权抬升游标或重放事件。
 - 超时传递取消，迟到或已被新操作取代的回执不得修改新授权。网络重试有界、按原因退避，日志保留安全阶段与原因码，不逐帧保存网址、凭据或远端正文。
@@ -137,13 +137,13 @@ RivalHub 另有业务确认：
 
 `syncHealth` 区分未启用、主动停用、他机归属、等待、正在接收和需处理。正式 live、地图与首发就绪后有宽限期；只有当前来源/执行的新 LIVE 接受回执确认恢复。认领、开局 ACK、旧执行回执和人工补分不能替代。
 
-| POST 入口                                 | 作用与限制                                                                 |
-| ----------------------------------------- | -------------------------------------------------------------------------- |
-| `/operator/rivalhub/source/claim` | 认领本场，支持显式接管 |
-| `/operator/rivalhub/source/resume` | 明确恢复本场同步 |
-| `/operator/rivalhub/source/retry` | 重试当前实时同步 |
+| POST 入口                           | 作用与限制             |
+| ----------------------------------- | ---------------------- |
+| `/operator/rivalhub/source/claim`   | 认领本场，支持显式接管 |
+| `/operator/rivalhub/source/resume`  | 明确恢复本场同步       |
+| `/operator/rivalhub/source/retry`   | 重试当前实时同步       |
 | `/operator/rivalhub/source/release` | 停止本机同步并请求释放 |
-| `/operator/rivalhub/output/retry` | 核对本机可靠队列 |
+| `/operator/rivalhub/output/retry`   | 核对本机可靠队列       |
 
 来源操作复核 `matchId/contextRevision`。认领丢失响应时，Companion 在同一进程使用原 UUID 和请求体重试，使用网站返回的 authority revision。选场或制作状态变化后收到旧认领响应时，Companion 只释放该精确身份。
 
@@ -153,24 +153,24 @@ Companion 认领时发送 `lease: true` 启用短租约，每 15 秒向 RivalHub
 
 ## 制作控制与场景
 
-| 入口                                                                    | 语义                                                                                                                                                               |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /local/v1/readiness`                                               | 当前数据、场景、OBS 就绪摘要                                                                                                                                       |
+| 入口                                                                    | 语义                                                                                                                                                 |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /local/v1/readiness`                                               | 当前数据、场景、OBS 就绪摘要                                                                                                                         |
 | `GET /local/v1/production`、`POST /operator/production`                 | 制作状态及带修订的 `enter/hide/finish/shutdown/begin-exit/cancel-exit`。同一次已提交的 `finish` 可用原请求修订重取当前回执，制作修订推进后须重新读取 |
-| `GET /local/v1/preparation-status`、`POST /operator/preparation-cancel` | 按准备任务身份查询/取消，不重发未知进入请求                                                                                                                        |
-| `GET /local/v1/program-scenes`                                          | 场景、修订、候选、阻断及编排状态                                                                                                                                   |
-| `POST /operator/program-scene`                                          | 带预期修订的人工切场                                                                                                                                               |
-| `POST /operator/program-director`                                       | `resume` 恢复自动，`warmup` 设置等待/比赛画面接续，不隐式改变控制模式                                                                                              |
-| `GET /local/v1/program-presentation`                                    | 有限节目摘要与相邻赛程                                                                                                                                             |
-| `GET /local/v1/production-guidance`                                     | 私有只读、不缓存的提示与平台状态                                                                                                                                   |
-| `GET /local/v1/roster-candidate`                                        | 可信首发候选                                                                                                                                                       |
-| `POST /operator/local-match/capture`、`create-from-server`              | 按候选及修订保存，不信任客户端自报玩家列表                                                                                                                         |
-| `GET /local/v1/series-binding`、`POST /operator/series/bind`            | 派生可绑定位置及复核令牌；只接受已核验同名未完成图，不直接改比分或新增图                                                                                           |
-| `GET/POST /local/v1/desktop-overlay` / `/operator/desktop-overlay`      | 本机覆盖显隐，不改 OBS                                                                                                                                             |
+| `GET /local/v1/preparation-status`、`POST /operator/preparation-cancel` | 按准备任务身份查询/取消，不重发未知进入请求                                                                                                          |
+| `GET /local/v1/program-scenes`                                          | 场景、修订、候选、阻断及编排状态                                                                                                                     |
+| `POST /operator/program-scene`                                          | 带预期修订的人工切场。自动模式下接管当前节目阶段                                                                                                     |
+| `POST /operator/program-director`                                       | `manual` 持续手动，`resume` 立即恢复自动，`warmup` 保存等待/比赛画面偏好并立即应用于当前热身                                                         |
+| `GET /local/v1/program-presentation`                                    | 有限节目摘要与相邻赛程                                                                                                                               |
+| `GET /local/v1/production-guidance`                                     | 私有只读、不缓存的提示与平台状态                                                                                                                     |
+| `GET /local/v1/roster-candidate`                                        | 可信首发候选                                                                                                                                         |
+| `POST /operator/local-match/capture`、`create-from-server`              | 按候选及修订保存，不信任客户端自报玩家列表                                                                                                           |
+| `GET /local/v1/series-binding`、`POST /operator/series/bind`            | 派生可绑定位置及复核令牌；只接受已核验同名未完成图，不直接改比分或新增图                                                                             |
+| `GET/POST /local/v1/desktop-overlay` / `/operator/desktop-overlay`      | 本机覆盖显隐，不改 OBS                                                                                                                               |
 
 `begin-exit` 冻结新的制作进入并请求释放网站来源。`cancel-exit` 解除本次退出意图。OBS 恢复和本机可靠队列关闭仍由原生命周期处理。精确响应见[合同](../../apps/companion/src/match-context/lifecycle-contract.json)。
 
-导演 `next/nextStatus/nextReason` 只是预告；`readyToTake` 仍需手动保持、数据与 OBS 门槛，客户端不能自行切场。`preparing` 供渲染准备，OBS 确认后才提交 `active`。`introRevision` 标识实际开场 Take，恢复自动或场景重对齐不生成新开场；状态中断暂停展示，恢复同步服务端锚点，不建立浏览器游戏时钟。
+导演 `phase` 表示当前节目阶段，`intent` 表示自动或手动意图，`temporaryTakeover` 表示当前阶段的临时人工接管。`next/nextStatus/nextReason` 表示下一场景与条件，`readyToTake` 只在自动切换可执行时有值。`preparing` 供渲染准备，OBS 确认后才提交 `active`。`introRevision` 标识实际开场 Take，恢复自动或场景重对齐不生成新开场；状态中断暂停展示，恢复同步服务端锚点，不建立浏览器游戏时钟。
 
 ### Gameplay 手动门槛与结束提示
 

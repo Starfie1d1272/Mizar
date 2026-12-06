@@ -1,4 +1,4 @@
-import { isRegulationHalftime } from './presentation.js';
+import { settledRegulationBreak } from './presentation.js';
 import type { ProgramDirector } from './director.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
@@ -52,27 +52,59 @@ export class ProgramSceneController {
     this.automaticSwitch?.abort();
   }
   holdAutomatic(): void {
-    this.controlGeneration++;
-    this.director?.hold();
-    this.automaticSwitch?.abort();
+    this.interruptAutomatic();
   }
+
+  setManual(expectedRevision: string): boolean {
+    if (this.updatePending || this.resourceActivationPending || expectedRevision !== this.revision)
+      return false;
+    this.interruptAutomatic();
+    this.director?.hold();
+    this.revision = randomUUID();
+    return true;
+  }
+
+  programPhase() {
+    return this.director?.get().phase ?? 'prematch';
+  }
+
+  automaticReassertNeeded(): boolean {
+    return this.obsReconciliationNeeded || this.obsSceneUnknown;
+  }
+
   controlValid(): () => boolean {
     const generation = this.controlGeneration;
     return () => generation === this.controlGeneration;
   }
-  setWarmupScene(scene: 'waiting' | 'gameplay', expectedRevision: string): boolean {
-    if (
-      this.updatePending ||
-      this.resourceActivationPending ||
-      !this.director ||
-      expectedRevision !== this.revision
-    )
-      return false;
-    this.director.setWarmupScene(scene);
-    this.automaticSwitch?.abort();
-    this.revision = randomUUID();
-    return true;
+
+  setWarmupScene(scene: 'waiting' | 'gameplay', expectedRevision: string) {
+    if (expectedRevision === this.revision) this.interruptAutomatic();
+    const current = this.controlValid();
+    return this.enqueueSerial(async () => {
+      const director = this.director;
+      const valid = () =>
+        !this.updatePending &&
+        !this.resourceActivationPending &&
+        expectedRevision === this.revision &&
+        current();
+      if (!director || !valid() || !(await director.setWarmupScene(scene, valid)))
+        return { ok: false as const, message: '播出状态已变化，请核对后重试。' };
+      this.revision = randomUUID();
+      if (!director.canApplyWarmupScene()) return { ok: true as const };
+      const result = await this.selectSerial(
+        scene,
+        this.revision,
+        undefined,
+        false,
+        false,
+        () => current() && director.canApplyWarmupScene(),
+      );
+      return result.ok
+        ? result
+        : { ok: false as const, message: `已保存热身画面。${result.message}` };
+    });
   }
+
   private active: ProgramSceneId = 'waiting';
   private bpCompact: 'off' | 'on' | 'unknown' = 'off';
   private bpFallbackReason: string | null = null;
@@ -83,6 +115,8 @@ export class ProgramSceneController {
   private queue: Promise<unknown> = Promise.resolve();
   private automaticSwitch: AbortController | undefined;
   private obsReconciliationNeeded = false;
+  private obsReconnectPending = false;
+  private obsSceneUnknown = false;
   private obsReconciliation: Promise<void> | undefined;
   private nextObsReconciliation = 0;
   private preparing: { target: ProgramSceneId; revision: string } | undefined;
@@ -106,25 +140,48 @@ export class ProgramSceneController {
     private readonly gameBackgroundReady: () => Promise<boolean> = () => Promise.resolve(false),
   ) {}
 
-  /** External OBS control invalidates an in-flight Take, not Mizar's production intent. */
-  obsProgramChanged(): void {
+  /** External scene Takes and transport observations have distinct control effects. */
+  obsProgramChanged(
+    kind: 'changed' | 'disconnected' | 'manual' | 'reconnected' = 'changed',
+    scene?: ProgramSceneId | null,
+  ): void {
     this.interruptAutomatic();
-    this.obsReconciliationNeeded = true;
+    if (kind === 'disconnected') this.obsReconnectPending = true;
+    if (kind === 'disconnected' || kind === 'changed') {
+      this.obsReconciliationNeeded = true;
+      return;
+    }
+    this.obsReconnectPending = false;
+    this.obsReconciliationNeeded = false;
+    this.obsSceneUnknown = scene == null;
+    if (scene && scene !== this.active) {
+      if (this.active === 'bp') this.bpSession.finishSceneExit();
+      this.active = scene;
+    }
+    if (kind === 'manual') this.director?.takeOver();
+    this.revision = randomUUID();
   }
 
-  /** OBS scene/resource recovery clears structural retry blocks without triggering scene reconciliation. */
   obsConfigurationChanged(): void {
-    this.director?.clearRetryBlock();
+    this.director?.clearRetryDelay();
   }
 
   reconcileObs(productionValid: () => boolean, now = performance.now()): Promise<void> {
     if (this.obsReconciliation) return Promise.resolve();
-    if (!this.obsReconciliationNeeded || !productionValid() || now < this.nextObsReconciliation)
+    if (
+      !this.obsReconciliationNeeded ||
+      this.obsReconnectPending ||
+      this.obsSceneUnknown ||
+      this.director?.isHeld() ||
+      !productionValid() ||
+      now < this.nextObsReconciliation
+    )
       return Promise.resolve();
     const result = this.queue.then(async () => {
       const current = this.controlValid();
       const revision = this.revision;
-      const valid = () => productionValid() && current() && revision === this.revision;
+      const valid = () =>
+        productionValid() && current() && revision === this.revision && !this.director?.isHeld();
       if (!valid() || !this.switchObs) return;
       const target = this.active === 'bp' && this.bpCompact === 'on' ? 'gameplay' : this.active;
       await this.switchObs(target, {
@@ -143,7 +200,7 @@ export class ProgramSceneController {
   }
 
   automaticBlockedReason(id: ProgramSceneId): string | null {
-    return this.blockedReason(id, true);
+    return this.obsReconnectPending ? '等待 OBS 确认当前画面。' : this.blockedReason(id, true);
   }
 
   private blockedReason(id: ProgramSceneId, automatic = false): string | null {
@@ -182,7 +239,7 @@ export class ProgramSceneController {
     // Missing snapshots render an explicit pending board; automatic cues keep their gates.
     if (!automatic) return null;
     if (id === 'halftime')
-      return (fresh && isRegulationHalftime(program)) || isRehearsal
+      return (fresh && settledRegulationBreak(program) !== null) || isRehearsal
         ? null
         : '尚无可信的半场阶段信息。';
     if (id === 'match_result')
@@ -204,6 +261,9 @@ export class ProgramSceneController {
     return programSceneStateSchema.parse({
       schemaVersion: 'mizar.program-scenes.v1',
       active: this.active,
+      ...(this.obsSceneUnknown || this.obsReconciliationNeeded
+        ? { observedActive: null }
+        : { observedActive: this.active }),
       bpCompact: this.bpCompact,
       bpCompactTarget: this.bpCompactTarget,
       revision: this.revision,
@@ -258,11 +318,21 @@ export class ProgramSceneController {
   }
 
   select(id: ProgramSceneId, expectedRevision: string) {
-    if (expectedRevision === this.revision) this.holdAutomatic();
+    if (expectedRevision === this.revision) this.interruptAutomatic();
     const current = this.controlValid();
-    return this.enqueueSerial(() =>
-      this.selectSerial(id, expectedRevision, undefined, false, false, current),
-    );
+    return this.enqueueSerial(async () => {
+      const result = await this.selectSerial(
+        id,
+        expectedRevision,
+        undefined,
+        false,
+        false,
+        current,
+      );
+      if (!result.ok || !current()) return result;
+      this.director?.takeOver();
+      return { ok: true as const, state: this.get() };
+    });
   }
 
   compactDisconnected(preservePlayback = false): void {
@@ -318,7 +388,6 @@ export class ProgramSceneController {
         if (!visible && this.bpCompact !== 'off') this.bpSession.finishSceneExit();
         this.bpCompact = visible ? 'on' : 'off';
         if (visible) this.bpCompactTarget = actualTarget;
-        this.director?.hold();
         this.revision = randomUUID();
         return { ok: true as const, state: this.get() };
       } catch (error) {
@@ -350,11 +419,11 @@ export class ProgramSceneController {
     id: ProgramSceneId,
     expectedRevision: string,
     valid: () => boolean,
-    finalBp = false,
+    replayBp = false,
   ) {
     const current = this.controlValid();
     return this.enqueueSerial(() =>
-      this.selectSerial(id, expectedRevision, valid, finalBp, false, current),
+      this.selectSerial(id, expectedRevision, valid, replayBp, false, current),
     );
   }
 
@@ -362,7 +431,7 @@ export class ProgramSceneController {
     id: ProgramSceneId,
     expectedRevision: string,
     automaticValid?: () => boolean,
-    finalBp = false,
+    replayBp = false,
     exiting = false,
     current: () => boolean = this.controlValid(),
   ) {
@@ -388,7 +457,7 @@ export class ProgramSceneController {
       };
     const reason = this.blockedReason(id, automaticValid !== undefined);
     if (reason !== null) return { ok: false as const, retryable: false as const, message: reason };
-    if (this.active === id && !automaticValid) {
+    if (this.active === id && (!automaticValid || this.automaticReassertNeeded() || replayBp)) {
       // A manual Take also restores OBS after an external scene change or reconnect.
       // Preserve presentation identity (including BP / matchup) on the same scene.
       const restoreCurrent = async () => {
@@ -425,38 +494,48 @@ export class ProgramSceneController {
             this.bpCompact = 'off';
           }
           const bp = this.bpSession.get();
-          if (bp.state === 'hidden') {
-            if (!this.bpSession.command('play', bp.revision)) throw new Error('BP 播放未能启动。');
-            restartedBp = true;
-          } else if (bp.state === 'hiding') {
+          if (!bp.projection) throw new Error('BP 资料待确认。');
+          if (bp.state === 'hidden') restartedBp = true;
+          else if (bp.state === 'hiding') {
             throw new Error('BP 正在关闭，请稍后重试。');
           }
           if (ready) physical = 'gameplay';
           this.bpFallbackReason =
             wantsCompact && !ready ? '游戏画面未就绪，本次使用全屏 BP。' : null;
         }
-        await switchObs?.(physical, {
+        const switchOptions: ObsSceneSwitchOptions = {
           transition: programTransition(id, id, true),
           valid: () =>
             valid() && expectedRevision === this.revision && this.blockedReason(id) === null,
-        });
+        };
         if (physical === 'gameplay' && id === 'bp') {
-          this.bpCompact = 'unknown';
           this.compactPreparing = true;
           try {
-            await this.switchBpCompact!(true, valid);
-            if (!valid() || expectedRevision !== this.revision) throw new Error('OBS 状态已变化。');
+            await switchObs?.(physical, switchOptions);
+            this.bpCompact = 'unknown';
+            await this.switchBpCompact!(true, switchOptions.valid);
+            if (!switchOptions.valid?.()) throw new Error('OBS 状态已变化。');
             this.bpCompact = 'on';
             this.bpCompactTarget = 'managed';
+          } catch (error) {
+            if (!switchOptions.valid?.()) throw error;
+            this.bpFallbackReason = '游戏画面或底栏未确认，本次使用全屏 BP。';
+            await switchObs?.('bp', switchOptions);
           } finally {
             this.compactPreparing = false;
           }
-        }
+        } else await switchObs?.(physical, switchOptions);
         if (!valid() || expectedRevision !== this.revision || this.blockedReason(id) !== null) {
           if (restartedBp) this.bpSession.finishSceneExit();
           await restoreCurrent();
           return { ok: false as const, message: '播出状态已变化，请核对后重试。' };
         }
+        if (id === 'bp') {
+          if (replayBp) this.bpSession.replay();
+          else if (restartedBp) this.bpSession.command('play', this.bpSession.get().revision);
+        }
+        this.obsSceneUnknown = false;
+        this.obsReconciliationNeeded = false;
         this.revision = randomUUID();
       } catch (error) {
         if (restartedBp) this.bpSession.finishSceneExit();
@@ -480,8 +559,11 @@ export class ProgramSceneController {
         this.bpSession.finishSceneExit();
       } catch {
         this.bpCompact = 'unknown';
-        this.revision = randomUUID();
-        return { ok: false as const, message: '紧凑 BP 关闭未确认，请检查 OBS 后重试。' };
+        if (id !== 'gameplay') {
+          this.revision = randomUUID();
+          return { ok: false as const, message: '紧凑 BP 关闭未确认，请检查 OBS 后重试。' };
+        }
+        this.bpSession.finishSceneExit();
       }
     }
     if (this.active !== id) {
@@ -489,12 +571,9 @@ export class ProgramSceneController {
       if (automaticValid) this.automaticSwitch = abort;
       const previous = this.active;
       const nextRevision = randomUUID();
-      let preparedBpRevision: string | undefined;
       const rollback = async () => {
         if (!current()) {
           if (this.bpCompact !== 'off' || this.compactPreparing) this.bpCompact = 'unknown';
-          if (preparedBpRevision && this.bpSession.get().revision === preparedBpRevision)
-            this.bpSession.finishSceneExit();
           return;
         }
         if (this.bpCompact === 'on') {
@@ -510,8 +589,6 @@ export class ProgramSceneController {
           transition: programTransition(id, this.active, true),
           valid: current,
         }).catch(() => undefined);
-        if (preparedBpRevision && this.bpSession.get().revision === preparedBpRevision)
-          this.bpSession.finishSceneExit();
       };
       try {
         // Inspect the game before starting the shared reveal clock. A slow OBS
@@ -522,19 +599,8 @@ export class ProgramSceneController {
           !!switchObs &&
           !!this.switchBpCompact &&
           (await this.gameBackgroundReady());
-        if (id === 'bp') {
-          const bp = this.bpSession.get();
-          if (bp.state === 'hidden') {
-            if (this.bpSession.command('play', bp.revision) === null)
-              return {
-                ok: false as const,
-                retryable: false as const,
-                message: 'BP 播放未能启动，当前场景保持不变。',
-              };
-            if (finalBp) this.bpSession.showFinal();
-            preparedBpRevision = this.bpSession.get().revision;
-          } else if (finalBp) this.bpSession.showFinal();
-        }
+        if (id === 'bp' && !this.bpSession.get().projection)
+          return { ok: false as const, retryable: false as const, message: 'BP 资料待确认。' };
         const p = this.projections.getCurrent().program;
         const urgent =
           id === 'gameplay' &&
@@ -604,9 +670,16 @@ export class ProgramSceneController {
             message: stillBlocked ?? '自动编排请求已失效，保持当前场景。',
           };
         }
+        if (id === 'bp') {
+          if (replayBp) this.bpSession.replay();
+          else if (this.bpSession.get().state === 'hidden')
+            this.bpSession.command('play', this.bpSession.get().revision);
+        }
         if (previous === 'bp') this.bpSession.finishSceneExit();
         if (id !== 'bp') this.bpFallbackReason = null;
         this.active = id;
+        this.obsSceneUnknown = false;
+        this.obsReconciliationNeeded = false;
         this.revision = nextRevision;
         if (id === 'matchup') this.introRevision = nextRevision;
       } catch (error) {
@@ -648,7 +721,7 @@ export function registerProgramSceneRoutes(
       productionActive: options.productionActive?.() ?? false,
     }),
   );
-  app.post('/operator/program-director', { bodyLimit: 1024 }, (request, reply) => {
+  app.post('/operator/program-director', { bodyLimit: 1024 }, async (request, reply) => {
     if (
       options.originPolicy.mode !== 'loopback' ||
       !checkLocalWebOrigin(options.originPolicy, request.headers.origin).allowed
@@ -657,17 +730,24 @@ export function registerProgramSceneRoutes(
     if (options.canControl?.() === false)
       return reply.code(409).send({ message: '制作正在收尾，请等待结果。' });
     const body = request.body as Record<string, unknown> | null;
-    if (
-      body?.action === 'warmup' &&
-      typeof body.expectedRevision === 'string' &&
-      (body.scene === 'waiting' || body.scene === 'gameplay')
-    )
-      return options.controller.setWarmupScene(body.scene, body.expectedRevision)
-        ? options.controller.get()
-        : reply.code(409).send({ message: '播出状态已变化，请核对后重试。' });
-    if (body?.action !== 'resume' || typeof body.expectedRevision !== 'string')
+    if (typeof body?.expectedRevision !== 'string')
       return reply.code(400).send({ error: 'invalid_director_command' });
-    return options.controller.resumeAutomatic(body.expectedRevision)
+    let changed: boolean;
+    if (body.action === 'warmup' && (body.scene === 'waiting' || body.scene === 'gameplay')) {
+      try {
+        const result = await options.controller.setWarmupScene(body.scene, body.expectedRevision);
+        if (!result.ok) return reply.code(409).send({ message: result.message });
+        changed = true;
+      } catch (err) {
+        request.log.warn({ err }, 'Saving warmup scene preference failed');
+        return reply.code(503).send({ message: '热身画面未保存，请检查设置文件后重试。' });
+      }
+    } else if (body.action === 'manual') {
+      changed = options.controller.setManual(body.expectedRevision);
+    } else if (body.action === 'resume') {
+      changed = options.controller.resumeAutomatic(body.expectedRevision);
+    } else return reply.code(400).send({ error: 'invalid_director_command' });
+    return changed
       ? options.controller.get()
       : reply.code(409).send({ message: '播出状态已变化，请核对后重试。' });
   });

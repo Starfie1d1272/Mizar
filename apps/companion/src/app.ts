@@ -378,6 +378,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     readTrialActive: () => demoTest.get().active,
     connection: options.rivalhubConnection,
     readScene: () => sceneController.get().active,
+    readPhase: () => sceneController.programPhase(),
     recordProjection: (bundle, binding) =>
       businessJournal?.runtime(bundle, binding, programRuntime.getCurrentState().programTelemetry),
   });
@@ -389,8 +390,10 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     undefined,
     undefined,
     () => presentation.get(),
-    () => obsAdapter?.hasActiveStreamOrRecord() ?? true,
+    () => obsAdapter?.hasActiveStreamOrRecord() ?? false,
+    options.obsConfigPath,
   );
+  app.addHook('onReady', () => director.loadWarmupScene(app.log));
   const media =
     obsConfigStore && options.obsConfigPath
       ? registerBroadcastOwners(app, {
@@ -411,7 +414,6 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
           readResources,
           projectionCoordinator,
           sceneController,
-          presentation,
           production,
           readDemo: () => demoTest,
           updates: options.updates,

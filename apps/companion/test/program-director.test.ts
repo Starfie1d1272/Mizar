@@ -102,7 +102,10 @@ function createDirectorRig(
     }),
     getBpAssessment: () => ({ readiness: state.bp ? 'ready' : 'unavailable' }),
   };
-  const bp = new BpSession(() => state.bp);
+  const bp = new BpSession(
+    () => state.bp,
+    () => state.now,
+  );
   const controller = new ProgramSceneController(coordinator as never, bp, switchObs);
   const director = new ProgramDirector(
     coordinator as never,
@@ -115,11 +118,11 @@ function createDirectorRig(
     isOutputLive,
   );
   controller.attachDirector(director);
-  return { base, context, baseProjection, state, controller, director };
+  return { base, context, baseProjection, state, bp, controller, director };
 }
 
 describe('program director results, recovery, and OBS transition readback', () => {
-  it('holds the warmup BP premiere until OBS starts output', async () => {
+  it('starts the BP premiere on air and replays the full reveal with a sufficient freeze budget', async () => {
     let onAir = false;
     const switched: ProgramSceneId[] = [];
     const rig = createDirectorRig(
@@ -158,7 +161,57 @@ describe('program director results, recovery, and OBS transition readback', () =
     onAir = true;
     await rig.director.tick();
     expect(switched).toEqual(['bp']);
+    rig.state.now += rig.bp.revealDurationMs();
+    expect(rig.bp.get()).toMatchObject({ state: 'shown', revealedCount: maps.length });
+    rig.state.program = {
+      ...rig.state.program,
+      map: { ...rig.state.program.map, phase: 'live' },
+      round: { phase: 'freezetime', winnerSide: 'unknown' },
+      clock: { phase: 'freezetime', endsInSeconds: 40 },
+    };
+    await rig.director.tick();
+    expect(switched).toEqual(['bp', 'bp']);
+    expect(rig.bp.get()).toMatchObject({ state: 'revealing', revealedCount: 1 });
+    rig.state.program = {
+      ...rig.state.program,
+      clock: { phase: 'freezetime', endsInSeconds: 3 },
+    };
+    await rig.director.tick();
+    expect(switched).toEqual(['bp', 'bp', 'gameplay']);
   });
+
+  it.each(['temporary', 'manual'])(
+    'applies a warmup preference during %s control',
+    async (mode) => {
+      const switched: ProgramSceneId[] = [];
+      const rig = createDirectorRig(async (scene) => {
+        switched.push(scene);
+      });
+      await rig.director.tick();
+      expect(rig.director.get().phase).toBe('warmup');
+      if (mode === 'manual') rig.controller.setManual(rig.controller.get().revision);
+      else rig.controller.obsProgramChanged('manual', 'waiting');
+
+      const result = await rig.controller.setWarmupScene('gameplay', rig.controller.get().revision);
+      expect(result.ok).toBe(true);
+      expect(switched).toEqual(['gameplay']);
+      expect(rig.controller.get().observedActive).toBe('gameplay');
+      expect(rig.director.get()).toMatchObject({
+        warmupScene: 'gameplay',
+        intent: mode === 'manual' ? 'manual' : 'auto',
+        temporaryTakeover: mode === 'temporary',
+      });
+
+      rig.controller.obsProgramChanged('disconnected');
+      await rig.controller.reconcileObs(() => true);
+      rig.controller.obsProgramChanged('reconnected', 'waiting');
+      await rig.controller.reconcileObs(() => true);
+      await rig.director.tick();
+      expect(switched).toEqual(['gameplay']);
+      expect(rig.controller.get().observedActive).toBe('waiting');
+      expect(rig.director.get().mode).toBe('manual');
+    },
+  );
 
   it('transitions gameplay -> map_result -> match_result after real series completion clears currentMapOrder', async () => {
     const presentationStore = new ProgramPresentationStore();
@@ -234,14 +287,18 @@ describe('program director results, recovery, and OBS transition readback', () =
     let progress = createSeriesProgress(context);
     progress = step(progress, 1, 'de_inferno', 1, { ct: 0, t: 0 });
     progress = step(progress, 1, 'de_inferno', 24, { ct: 13, t: 11 }, true);
-    progress = step(progress, 2, 'de_anubis', 19, { ct: 12, t: 7 });
+    for (const [epoch, practiceMap] of ['de_nuke', 'de_inferno', 'de_mirage'].entries()) {
+      const afterPractice = step(progress, epoch + 2, practiceMap, 15, { ct: 13, t: 2 }, true);
+      expect(afterPractice).toEqual(progress);
+    }
+    progress = step(progress, 5, 'de_anubis', 19, { ct: 12, t: 7 });
     expect(progress.currentMapOrder).toBe(2);
 
     rig.state.program = makeProj(
       projectSeries(context, progress)!,
       'de_anubis',
       'live',
-      2,
+      5,
       100,
       12,
       7,
@@ -249,11 +306,11 @@ describe('program director results, recovery, and OBS transition readback', () =
     await rig.director.tick();
     expect(switched).toEqual(['gameplay']);
 
-    progress = step(progress, 2, 'de_anubis', 20, { ct: 13, t: 7 }, true);
+    progress = step(progress, 5, 'de_anubis', 20, { ct: 13, t: 7 }, true);
     expect(progress.currentMapOrder).toBeNull();
     const finalSeries = projectSeries(context, progress)!;
     expect(finalSeries.status).toBe('completed');
-    rig.state.program = makeProj(finalSeries, 'de_anubis', 'gameover', 2, 101, 13, 7);
+    rig.state.program = makeProj(finalSeries, 'de_anubis', 'gameover', 5, 101, 13, 7);
     presentationStore.update(rig.state.program, 'rev-1');
 
     const staleMap1 = makeProj(finalSeries, 'de_inferno', 'gameover', 1, 102, 13, 11, 'stale');
@@ -261,7 +318,7 @@ describe('program director results, recovery, and OBS transition readback', () =
     expect(hasFrozenMapResult(staleMap1, presentationStore.get())).toBe(false);
     // Final map with cleared currentMapOrder resolves when it matches program.map.name.
     expect(
-      completedMapResult(makeProj(finalSeries, 'de_anubis', 'gameover', 2, 102, 13, 7))?.mapOrder,
+      completedMapResult(makeProj(finalSeries, 'de_anubis', 'gameover', 5, 102, 13, 7))?.mapOrder,
     ).toBe(2);
     // An uncompleted roundHistory.mapOrder must not shadow an already-completed map when currentMapOrder is null.
     const uncompletedHistorySeries = {
@@ -278,7 +335,7 @@ describe('program director results, recovery, and OBS transition readback', () =
     ).toBe(1);
     expect(
       completedMapResult(
-        makeProj(uncompletedHistorySeries, 'de_anubis', 'gameover', 2, 102, 12, 12),
+        makeProj(uncompletedHistorySeries, 'de_anubis', 'gameover', 5, 102, 12, 12),
       ),
     ).toBeUndefined();
 
@@ -290,7 +347,7 @@ describe('program director results, recovery, and OBS transition readback', () =
     await rig.director.tick();
     expect(switched).toEqual(['gameplay', 'map_result']);
 
-    rig.state.program = makeProj(finalSeries, 'de_anubis', 'gameover', 2, 103, 13, 7, 'stale');
+    rig.state.program = makeProj(finalSeries, 'de_anubis', 'gameover', 5, 103, 13, 7, 'stale');
     rig.state.telemetryFreshness = 'stale';
     for (let s = 1; s <= 14; s++) {
       rig.state.now = 5500 + s * 1000;
@@ -339,7 +396,7 @@ describe('program director results, recovery, and OBS transition readback', () =
     expect(switched).toEqual(['gameplay']);
   });
 
-  it('does not poll OBS on precondition or structural errors and recovers on interrupt', async () => {
+  it('does not call OBS before preconditions and retries structural errors with a bounded delay', async () => {
     let sceneMissing = true;
     const attempts: ProgramSceneId[] = [];
     const switched: ProgramSceneId[] = [];
@@ -366,13 +423,16 @@ describe('program director results, recovery, and OBS transition readback', () =
     await rig.director.tick();
     const countBeforeWait = attempts.length;
     expect(attempts.filter((s) => s === 'gameplay')).toHaveLength(1);
-    rig.state.now = 40_000;
+    rig.state.now = 15_000;
     await rig.director.tick();
     expect(attempts.length).toBe(countBeforeWait);
+    rig.state.now = 20_000;
+    await rig.director.tick();
+    expect(attempts.filter((s) => s === 'gameplay')).toHaveLength(2);
 
     sceneMissing = false;
     rig.controller.obsConfigurationChanged();
-    rig.state.now = 40_100;
+    rig.state.now = 20_100;
     await rig.director.tick();
     expect(switched.at(-1)).toBe('gameplay');
     expect(rig.director.get().mode).toBe('auto');

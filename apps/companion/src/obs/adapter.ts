@@ -83,19 +83,22 @@ export interface ObsStatus {
 const TIMEOUT_MS = 4000;
 const PROGRAM_EVIDENCE_MS = 750;
 
+type ProgramObservation = 'disconnected' | 'changed' | 'manual' | 'reconnected';
+type ProgramObservationListener = (kind: ProgramObservation, scene?: ProgramSceneId | null) => void;
+
 export class ObsAdapter {
   private readonly outputs: ObsOutputController;
   private readonly connection: ObsConnection;
   readonly audio: ObsAudioCoordinator;
   private readonly bpOwner: BpOverlayOwner;
-  private programChanged: (kind: 'disconnected' | 'changed') => void = () => undefined;
+  private programChanged: ProgramObservationListener = () => undefined;
   private configurationChanged: () => void = () => undefined;
   private expectedScene: string | undefined;
   private expectedCollection: string | undefined;
   private programContext = new AbortController();
   private automaticContext = new AbortController();
   private observationContext = new AbortController();
-  onProgramChanged(callback: (kind: 'disconnected' | 'changed') => void): void {
+  onProgramChanged(callback: ProgramObservationListener): void {
     this.programChanged = callback;
   }
   onConfigurationChanged(callback: () => void): void {
@@ -158,7 +161,7 @@ export class ObsAdapter {
     this.outputs = new ObsOutputController(
       configStore,
       (error, password) => diagnostic('obs_output', obsErrorEvidence(error, password)),
-      (kind, name) => {
+      (kind, name, sceneName) => {
         if (kind === 'outputs-idle') {
           this.runRecovery();
           return;
@@ -185,7 +188,12 @@ export class ObsAdapter {
           return;
         }
         this.resetProgramContext();
-        this.programChanged('changed');
+        if (kind === 'reconnected' || (kind === 'scene' && sceneName !== undefined)) {
+          const scene = obsDesiredScenes(this.browserBaseUrl).find(
+            (item) => item.sceneName === sceneName,
+          );
+          this.programChanged(kind === 'scene' ? 'manual' : 'reconnected', scene?.id ?? null);
+        } else this.programChanged('changed');
       },
       (event) => {
         if (this.recoveryClosed) return;

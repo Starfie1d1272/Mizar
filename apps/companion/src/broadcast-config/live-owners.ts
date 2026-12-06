@@ -9,7 +9,6 @@ import type { ObsRpc } from '../obs/reconcile.js';
 import type { GameAudioController } from '../obs/audio-policy-controller.js';
 import type { ObsConfigStore } from '../obs/config.js';
 import type { ProgramSceneController } from '../program-scenes/controller.js';
-import type { ProgramPresentationStore } from '../program-scenes/presentation.js';
 import type { createProduction } from '../program-scenes/production.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
 import { PACK_ID } from '@mizar/resource-pack-contract';
@@ -58,7 +57,6 @@ export function registerBroadcastOwners(
     readResources: () => ResourceStore | undefined;
     projectionCoordinator: ProjectionCoordinator;
     sceneController: ProgramSceneController;
-    presentation: ProgramPresentationStore;
     production: ReturnType<typeof createProduction>;
     readDemo: () => DemoTestController;
     updates: UpdateManager | undefined;
@@ -72,7 +70,6 @@ export function registerBroadcastOwners(
     hudConfigStore,
     projectionCoordinator,
     sceneController,
-    presentation,
     production,
   } = options;
   let catalogToolLoaded = false;
@@ -87,8 +84,8 @@ export function registerBroadcastOwners(
   );
   const music = new MusicDirector(musicStore, musicProvider, () => ({
     program: projectionCoordinator.getCurrent().program,
-    active: sceneController.get().active,
-    presentation: presentation.get(),
+    active: sceneController.get().observedActive ?? 'waiting',
+    phase: sceneController.programPhase(),
     production:
       production.automaticAllowed() &&
       projectionCoordinator.getCurrent().operator.matchContext.origin !== 'fixture',
@@ -182,6 +179,7 @@ export function registerBroadcastOwners(
     () => ({
       program: projectionCoordinator.getCurrent().program,
       active: sceneController.get().active,
+      phase: sceneController.programPhase(),
       production:
         production.sessionAllowed() &&
         projectionCoordinator.getCurrent().operator.matchContext.origin !== 'fixture',

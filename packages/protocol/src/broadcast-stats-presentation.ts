@@ -299,7 +299,7 @@ export const broadcastStatsProgramSchema = z.object({
   competitionId: id.nullable(),
   sourceRevision: id.nullable(),
   sourceGeneratedAt: z.iso.datetime().nullable(),
-  phase: z.enum(['prematch', 'bp', 'live', 'halftime', 'intermap', 'postmatch']),
+  phase: z.enum(['prematch', 'bp', 'live', 'halftime', 'overtime_break', 'intermap', 'postmatch']),
   teams: z.tuple([historyIdentity, historyIdentity]),
   displayPlayers: z.array(displayPlayer).max(20),
   records: z.tuple([

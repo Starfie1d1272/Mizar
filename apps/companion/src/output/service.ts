@@ -96,6 +96,7 @@ export class OutputService {
 
   async setQuarantined(value: boolean): Promise<void> {
     this.trialQuarantined = value;
+    if (value) for (const consumer of this.consumers.keys()) consumer.discardPending();
   }
 
   setBinding(binding: MatchContextBinding | undefined): void {
@@ -303,7 +304,7 @@ export class OutputService {
     if (bundle.program.match?.matchId !== binding.context.matchId) return false;
     if (bundle.program.status.telemetry !== 'fresh') return false;
     if (bundle.program.status.identity === 'mismatch') return false;
-    if (!bundle.telemetryEligibleForMatch) return false;
+    if (liveSnapshotBlockedReason(bundle, binding) !== null) return false;
     if (this.options.isActiveOnlineBinding && !this.options.isActiveOnlineBinding(binding))
       return false;
     return true;
@@ -353,6 +354,7 @@ export class OutputService {
     for (const [consumer, includeRadar] of this.consumers) {
       const snapshot = this.current(includeRadar);
       if (snapshot) consumer.offer(snapshot);
+      else consumer.discardPending();
     }
   }
 

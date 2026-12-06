@@ -58,7 +58,7 @@ export function connectProgramScenes(
   obsAdapter.onBpDisconnect(() =>
     sceneController.compactDisconnected(production.automaticAllowed()),
   );
-  obsAdapter.onProgramChanged((kind) => {
+  obsAdapter.onProgramChanged((kind, scene) => {
     // Local, consent-free summary so an unexpected OBS drop is visible in the support bundle.
     if (kind === 'disconnected')
       options.sessionJournal?.record('obs_native_disconnect', {
@@ -66,7 +66,7 @@ export function connectProgramScenes(
         scene: sceneController.get().active,
         automaticAllowed: production.automaticAllowed(),
       });
-    sceneController.obsProgramChanged();
+    sceneController.obsProgramChanged(kind, scene);
     production.invalidateObsExit();
   });
   obsAdapter.onConfigurationChanged(() => {

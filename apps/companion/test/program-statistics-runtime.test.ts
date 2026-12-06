@@ -247,89 +247,73 @@ it('freezes halftime and permits only same-execution final evidence to settle', 
     })),
   };
   const store = new ProgramPresentationStore();
+  const mapOrder = base.series?.maps.find((map) => map.mapName === base.map.name)?.mapOrder;
+  const settledRound = (roundNumber: number) => ({
+    roundNumber,
+    winnerSide: 'CT' as const,
+    winnerEntryId: null,
+    winCondition: 'elimination' as const,
+  });
   const halftime = {
     ...base,
-    map: { ...base.map, phase: 'intermission' as const, score: { ct: 6, t: 6 } },
+    series: {
+      ...base.series!,
+      status: 'live' as const,
+      bindingState: 'bound' as const,
+      currentMapOrder: mapOrder ?? null,
+      maps: base.series!.maps.map((map) =>
+        map.mapOrder === mapOrder ? { ...map, status: 'current' as const, finalScore: null } : map,
+      ),
+    },
+    map: {
+      ...base.map,
+      phase: 'live' as const,
+      roundNumber: 12,
+      score: { ct: 6, t: 6 },
+      roundHistory: { completeness: 'partial' as const, rounds: [settledRound(12)] },
+    },
+    round: { phase: 'over' as const, winnerSide: 'CT' as const },
+    clock: null,
   };
   const recovery = new ProgramPresentationStore();
+  const partial = { ...halftime, players: halftime.players.slice(0, 2) };
+  recovery.update({ ...partial, map: { ...partial.map, roundHistory: null } }, 'r');
+  expect(recovery.get().halftime).toBeNull();
+  recovery.update(partial, 'r');
+  const frozen = recovery.get().halftime!;
+  expect(frozen.boundary).toBe('halftime');
+  expect(frozen.players.a.length + frozen.players.b.length).toBe(2);
   recovery.update(
     {
       ...halftime,
-      players: halftime.players.map((p) => ({ ...p, lineupEvidence: 'retained' as const })),
+      cursor: { ...halftime.cursor, runtimeSeq: halftime.cursor.runtimeSeq + 1 },
+      round: { phase: 'live', winnerSide: 'unknown' },
+      players: halftime.players.map((p) => ({ ...p, displayName: 'second half' })),
     },
     'r',
   );
-  expect(recovery.get().halftime!.players).toEqual({ a: [], b: [] });
-  const partial = {
+  expect(recovery.get().halftime).toEqual(frozen);
+
+  const overtime = {
     ...halftime,
-    cursor: {
-      ...halftime.cursor,
-      runtimeSeq: halftime.cursor.runtimeSeq + 1,
-      programReceiveSequence: (halftime.cursor.programReceiveSequence ?? 0) + 1,
+    map: {
+      ...halftime.map,
+      roundNumber: 24,
+      score: { ct: 12, t: 12 },
+      roundHistory: { completeness: 'partial' as const, rounds: [settledRound(24)] },
     },
-    players: halftime.players.slice(0, 2),
   };
-  recovery.update(partial, 'r');
-  const firstEntries = recovery.get().halftime!.players;
-  expect(firstEntries.a.length + firstEntries.b.length).toBe(2);
-  const complete = {
-    ...halftime,
-    cursor: {
-      ...halftime.cursor,
-      runtimeSeq: halftime.cursor.runtimeSeq + 2,
-      programReceiveSequence: (halftime.cursor.programReceiveSequence ?? 0) + 2,
-    },
-    players: halftime.players.map((p) => ({ ...p, displayName: 'later' })),
-  };
+  recovery.update(overtime, 'r');
+  expect(recovery.get().halftime?.boundary).toBe('overtime_break');
   recovery.update(
     {
-      ...complete,
-      cursor: {
-        ...complete.cursor,
-        programSourceGeneration: complete.cursor.programSourceGeneration + 1,
-      },
+      ...halftime,
+      cursor: { ...halftime.cursor, mapEpoch: halftime.cursor.mapEpoch + 1 },
+      map: { ...halftime.map, roundNumber: 0, score: { ct: 0, t: 0 } },
     },
     'r',
   );
-  expect(recovery.get().halftime!.players).toEqual(firstEntries);
-  recovery.update(complete, 'r');
-  const restored = recovery.get().halftime!;
-  expect(restored.players.a).toHaveLength(5);
-  expect(restored.players.b).toHaveLength(5);
-  for (const side of ['a', 'b'] as const)
-    for (const player of firstEntries[side])
-      expect(restored.players[side].find((p) => p.id === player.id)).toEqual(player);
-  recovery.update(
-    {
-      ...complete,
-      cursor: { ...complete.cursor, runtimeSeq: complete.cursor.runtimeSeq + 1 },
-      map: { ...complete.map, phase: 'live' },
-      clock: { phase: 'live', endsInSeconds: 90 },
-      players: complete.players.map((p) => ({ ...p, displayName: 'second half' })),
-    },
-    'r',
-  );
-  expect(recovery.get().halftime).toEqual(restored);
-  recovery.update(
-    {
-      ...complete,
-      cursor: { ...complete.cursor, mapEpoch: complete.cursor.mapEpoch + 1 },
-      players: [],
-    },
-    'r',
-  );
-  const newExecution = recovery.get().halftime!;
-  recovery.update(complete, 'r');
-  expect(recovery.get().halftime).toEqual(newExecution);
-  store.update(halftime, 'r');
-  const frozen = store.get().halftime!;
-  const changed = {
-    ...halftime,
-    cursor: { ...halftime.cursor, runtimeSeq: halftime.cursor.runtimeSeq + 1 },
-    players: halftime.players.map((p) => ({ ...p, displayName: 'changed' })),
-  };
-  store.update(changed, 'r');
-  expect(store.get().halftime).toEqual(frozen);
+  expect(recovery.get().halftime).toBeNull();
   store.update(base, 'r');
   const final = store.get().completed[0]!;
   expect(final.players.a.length).toBeGreaterThan(0);

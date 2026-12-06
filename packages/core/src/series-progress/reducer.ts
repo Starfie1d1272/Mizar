@@ -315,6 +315,26 @@ function ensureBinding(
   ) {
     return progress;
   }
+  // Between formal executions, other maps are ordinary game activity.
+  const hasActiveExecution =
+    currentlyBound?.status === 'current' && currentlyBound.executionMapEpoch !== null;
+  if (!hasActiveExecution) {
+    const expected = nextPlayableMap(progress);
+    if (progress.sourcePlan.mode === 'planned' && expected?.mapName !== actualMapName) {
+      const lateArrival =
+        !hasSeriesExecutionFacts(progress) &&
+        executionEpoch !== null &&
+        progress.maps.filter((map) => isPlayable(map) && map.mapName === actualMapName).length ===
+          1;
+      if (!lateArrival) return progress;
+    }
+    if (
+      progress.sourcePlan.mode === 'unplanned' &&
+      (progress.maps.some((map) => map.status === 'completed' && map.mapName === actualMapName) ||
+        !progress.sourcePlan.allowedMaps.includes(actualMapName))
+    )
+      return progress;
+  }
   if (progress.sourcePlan.mode === 'unplanned') {
     const knownExecution = progress.maps.find(
       (map) => map.executionMapEpoch === observation.mapEpoch,

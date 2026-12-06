@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { BilibiliStatus } from '../platform/bilibili.js';
-import type { ProductionGuidance } from '@mizar/protocol/program-scenes';
+import type { ProductionGuidance, ProgramPhase } from '@mizar/protocol/program-scenes';
 import type { ProjectionBundle } from '../projections/projection-coordinator.js';
 import type { MatchContextBinding } from '../match-context/index.js';
 import { OFFICIAL_RIVALHUB_URL } from '../match-context/rivalhub-connection.js';
@@ -95,7 +95,11 @@ export class ProductionGuidanceStore {
     if (Number.isFinite(time) && time <= utc) this.ended = { key, at: this.now() - (utc - time) };
   }
 
-  get(bundle: ProjectionBundle, binding?: MatchContextBinding): ProductionGuidance {
+  get(
+    bundle: ProjectionBundle,
+    binding: MatchContextBinding | undefined,
+    currentPhase: ProgramPhase,
+  ): ProductionGuidance {
     this.update(bundle, binding);
     const p = bundle.program;
     const series = p.series;
@@ -103,12 +107,12 @@ export class ProductionGuidanceStore {
     const current = series?.maps.find((map) => map.status === 'current');
     const next = series?.maps.find((map) => map.status === 'pending');
     const phase =
-      series?.status === 'completed'
+      currentPhase === 'postmatch'
         ? 'match_end'
-        : current && (p.map.phase === 'live' || p.map.phase === 'intermission')
-          ? 'live'
-          : completed
-            ? 'map_end'
+        : currentPhase === 'intermap'
+          ? 'map_end'
+          : ['gameplay', 'halftime', 'overtime_break'].includes(currentPhase)
+            ? 'live'
             : 'pre_match';
     const online =
       binding?.origin === 'online' ||
@@ -177,15 +181,17 @@ export function registerProductionGuidance(
   {
     getBinding,
     getProjection,
+    readPhase,
   }: {
     getBinding: () => MatchContextBinding | undefined;
     getProjection: () => ProjectionBundle;
+    readPhase: () => ProgramPhase;
   },
 ): void {
   const bilibili = new BilibiliStatus();
   app.get('/local/v1/production-guidance', async (_request, reply) => {
     const binding = getBinding();
-    const view = guidance.get(getProjection(), binding);
+    const view = guidance.get(getProjection(), binding, readPhase());
     const state = await bilibili.read(
       binding?.origin === 'fixture'
         ? []
@@ -193,7 +199,7 @@ export function registerProductionGuidance(
     );
     const current = getBinding();
     return reply.header('cache-control', 'no-store').send({
-      ...(current === binding ? view : guidance.get(getProjection(), current)),
+      ...(current === binding ? view : guidance.get(getProjection(), current, readPhase())),
       bilibili: current === binding ? state : 'unknown',
     });
   });

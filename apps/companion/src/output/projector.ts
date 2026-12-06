@@ -29,6 +29,8 @@ export type LiveSnapshotBlockedReason =
   | 'telemetry_unavailable'
   | 'telemetry_stale'
   | 'identity_mismatch'
+  | 'outside_formal_map'
+  | 'identity_unconfirmed'
   | 'context_stale';
 
 /** The same eligibility decision used by publication and its private explanation. */
@@ -47,6 +49,21 @@ export function liveSnapshotBlockedReason(
   if (bundle.program.status.identity === 'mismatch') return 'identity_mismatch';
   if (!bundle.telemetryEligibleForMatch) return 'telemetry_unavailable';
   if (bundle.program.status.context !== 'fresh') return 'context_stale';
+  const { program, operator } = bundle;
+  const map = operator.seriesProgress?.maps.find(
+    (item) => item.mapOrder === program.series?.currentMapOrder,
+  );
+  if (
+    program.series?.bindingState !== 'bound' ||
+    !map ||
+    map.status !== 'current' ||
+    map.executionMapEpoch !== program.cursor.mapEpoch ||
+    map.mapName !== program.map.name ||
+    (program.map.phase !== 'live' && program.map.phase !== 'intermission')
+  )
+    return 'outside_formal_map';
+  if (program.status.identity !== 'matched' && !hasLineupMismatchOnly(bundle, binding))
+    return 'identity_unconfirmed';
   return null;
 }
 
@@ -216,7 +233,10 @@ export function projectLiveSnapshotV1(input: {
       telemetryFresh: true,
       contextFresh: true,
       identity: program.status.identity,
-      lineupComplete: operator.activeLineup.ctCount === 5 && operator.activeLineup.tCount === 5,
+      lineupComplete:
+        operator.activeLineup.ctCount === 5 &&
+        operator.activeLineup.tCount === 5 &&
+        operator.activeLineup.retainedCount === 0,
       radarCurrent,
       canonicalTeams: program.teams.ct.mode === 'canonical' && program.teams.t.mode === 'canonical',
       ...(lineupMismatchOnly ? { lineupMismatchOnly: true } : {}),

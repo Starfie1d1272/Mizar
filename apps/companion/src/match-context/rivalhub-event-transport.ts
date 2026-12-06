@@ -48,7 +48,7 @@ export interface RivalHubDeliveryState {
 export type RivalHubTransportSource = ExactSource & {
   deliveryExecution?: string;
   paused?: boolean;
-  livePaused?: boolean;
+  liveAuthorityRejected?: boolean;
   draining?: boolean;
   leaseLost?: boolean;
 };
@@ -97,6 +97,47 @@ export class RivalHubEventTransport {
       notified: false,
     },
   };
+
+  private readonly liveCounters = {
+    attempted: 0,
+    accepted: 0,
+    dropped: 0,
+    authorizationLost: 0,
+    suppressed: 0,
+    failed: 0,
+    recovered: 0,
+  };
+  private lastLiveMatch: string | undefined;
+  private lastLiveOutcome:
+    keyof Omit<typeof this.liveCounters, 'attempted' | 'recovered'> | undefined;
+  private observeLive(
+    snapshot: LiveSnapshotV1,
+    outcome: NonNullable<typeof this.lastLiveOutcome>,
+    fields: Record<string, unknown>,
+  ) {
+    this.liveCounters[outcome]++;
+    const recovered =
+      outcome === 'accepted' &&
+      this.lastLiveMatch === snapshot.matchId &&
+      this.lastLiveOutcome !== undefined &&
+      this.lastLiveOutcome !== 'accepted' &&
+      this.lastLiveOutcome !== 'dropped';
+    if (recovered) this.liveCounters.recovered++;
+    this.lastLiveMatch = snapshot.matchId;
+    this.lastLiveOutcome = outcome;
+    try {
+      this.host.business('business_live', snapshot, {
+        ...fields,
+        mapId: snapshot.map.mapId,
+        mapName: snapshot.map.name,
+        liveOutcome: outcome,
+        liveCounters: { ...this.liveCounters },
+        ...(recovered ? { recovered } : {}),
+      });
+    } catch {
+      // A diagnostic sink must never change LIVE delivery.
+    }
+  }
 
   constructor(private readonly host: RivalHubEventTransportHost) {}
 
@@ -260,21 +301,29 @@ export class RivalHubEventTransport {
     // Keep the disposable lane behind the reliable start acknowledgement, also
     // after re-claim, generation advance and map change. No old snapshot is queued.
     const source = this.host.source();
-    if (
-      this.host.stoppedMatchId() === snapshot.matchId ||
-      this.host.isLiveSuppressed(snapshot) ||
-      source?.paused ||
-      source?.livePaused ||
-      source?.draining
-    )
+    const suppression =
+      this.host.stoppedMatchId() === snapshot.matchId
+        ? 'match_stopped'
+        : this.host.isLiveSuppressed(snapshot)
+          ? 'another_producer_active'
+          : source?.paused
+            ? 'source_paused'
+            : source?.liveAuthorityRejected || source?.leaseLost
+              ? 'authority_unconfirmed'
+              : source?.draining
+                ? 'source_draining'
+                : null;
+    if (suppression) {
+      this.observeLive(snapshot, 'suppressed', { reason: suppression });
       return;
+    }
     if (
       !source ||
       source.matchId !== snapshot.matchId ||
       source.producerInstanceId !== snapshot.cursor.producerInstanceId ||
       source.liveSessionId !== snapshot.cursor.liveSessionId
     ) {
-      this.host.business('business_live', snapshot, {
+      this.observeLive(snapshot, 'suppressed', {
         reason: 'source_unavailable',
         sourceUnavailableReason: !source
           ? 'source_missing'
@@ -288,7 +337,10 @@ export class RivalHubEventTransport {
     }
     this.beginDeliveryExecution(source, snapshot.cursor);
     const execution = executionKey(snapshot.cursor);
-    if (this.host.monotonicNow() < this.state.nextLiveAt) return;
+    if (this.host.monotonicNow() < this.state.nextLiveAt) {
+      this.observeLive(snapshot, 'suppressed', { reason: 'network_backoff' });
+      return;
+    }
     let reason: string;
     let accepted = false;
     let dropped = false;
@@ -301,6 +353,7 @@ export class RivalHubEventTransport {
     let serverDate: string | null = null;
     try {
       // LIVE is disposable: one bounded request, no retries and no response payload logging.
+      this.liveCounters.attempted++;
       const response = await this.host.fetchImpl(
         `${this.host.installation()!.baseUrl}/api/mizar/live`,
         {
@@ -383,7 +436,7 @@ export class RivalHubEventTransport {
               : 'http_429';
       } else {
         reason = `http_${response.status}`;
-        lostAuthority = response.status === 403;
+        lostAuthority = response.status === 401 || response.status === 403;
         stage = 'cancel';
         await response.body?.cancel();
       }
@@ -405,25 +458,46 @@ export class RivalHubEventTransport {
                   : 'response_read_failed';
       // Keep only bounded evidence. A newer frame may recover; never resend this frame.
     }
-    if (this.host.source() !== source || source.deliveryExecution !== execution)
+    if (this.host.source() !== source || source.deliveryExecution !== execution) {
+      this.observeLive(snapshot, accepted ? 'accepted' : dropped ? 'dropped' : 'failed', {
+        reason: 'response_after_scope_change',
+        httpStatus,
+      });
       throw new Error('rivalhub_live_unavailable');
-    if (lostAuthority) {
-      source.livePaused = true;
     }
-    this.host.business('business_live', snapshot, {
-      reason: accepted ? 'receiver_accepted' : reason,
-      failureStage: failure?.stage,
-      causeCode: failure?.error?.cause?.code ?? failure?.error?.code,
-      sentAt,
-      producedAt: snapshot.producedAt,
-      cursor: snapshot.cursor,
-      map: snapshot.map,
-      capability: snapshot.capability,
-      httpStatus,
-      serverDate,
-      receiptScope: 'ingestion acceptance only; website viewer validation/render is not observed',
-      acknowledgedAt: accepted ? new Date().toISOString() : null,
-    });
+    if (lostAuthority) {
+      source.liveAuthorityRejected = true;
+    }
+    this.observeLive(
+      snapshot,
+      accepted
+        ? 'accepted'
+        : dropped
+          ? 'dropped'
+          : lostAuthority || httpStatus === 401
+            ? 'authorizationLost'
+            : 'failed',
+      {
+        reason: accepted
+          ? 'receiver_accepted'
+          : lostAuthority
+            ? httpStatus === 401
+              ? 'authorization_expired'
+              : 'authority_rejected'
+            : reason,
+        failureStage: failure?.stage,
+        causeCode: failure?.error?.cause?.code ?? failure?.error?.code,
+        sentAt,
+        producedAt: snapshot.producedAt,
+        cursor: snapshot.cursor,
+        map: snapshot.map,
+        capability: snapshot.capability,
+        httpStatus,
+        serverDate,
+        receiptScope: 'ingestion acceptance only; website viewer validation/render is not observed',
+        acknowledgedAt: accepted ? new Date().toISOString() : null,
+      },
+    );
     const previous = this.state.liveDelivery;
     if (accepted) {
       this.state.controlFailure = null;
@@ -483,6 +557,7 @@ export class RivalHubEventTransport {
     const duration = this.host.monotonicNow() - this.state.liveDelivery.since!;
     let newlyNotified = false;
     if (
+      !dropped &&
       !this.state.liveDelivery.notified &&
       this.state.liveDelivery.consecutiveUnaccepted >= 5 &&
       duration >= 10_000

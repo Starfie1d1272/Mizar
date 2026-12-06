@@ -1,23 +1,25 @@
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import type { FastifyBaseLogger } from 'fastify';
 import type { ProgramProjection } from '@mizar/core/projection';
 import {
   programTransition,
+  type ProgramPhase,
   type ProgramSceneId,
   type ProgramSceneState,
   type ProgramPresentation,
 } from '@mizar/protocol/program-scenes';
 import type { BpSession } from '../bp/controller.js';
+import { replaceDurableJson } from '../match-context/durable-json.js';
 import {
   sceneExecutionScope,
   sceneMatchScope,
   sceneRequestScope,
   sceneResultScope,
-  type SceneMatchScope,
-  type SceneExecutionScope,
-  type SceneResultScope,
 } from '../scope/identities.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
 import type { ProgramSceneController } from './controller.js';
-import { completedMapResult, hasFrozenMapResult, isRegulationHalftime } from './presentation.js';
+import { settledRegulationBreak } from './presentation.js';
 
 export const DEFAULT_PROGRAM_TIMINGS = Object.freeze({
   bpFinalMs: 12_000,
@@ -29,51 +31,95 @@ export const DEFAULT_PROGRAM_TIMINGS = Object.freeze({
   ggHoldMs: 3_000,
   warmupFinalMs: 10_000,
   bpRevealSettleMs: 450,
-  // Reserve the existing OBS completion window; this is budget, never a sleep.
   switchBudgetMs: 1000,
 });
-type DirectorView = NonNullable<ProgramSceneState['director']>;
 
-/** Choreography only: never mutates Runtime or SeriesProgress. One in-flight request, no queue. */
+type DirectorView = NonNullable<ProgramSceneState['director']>;
+type WarmupScene = 'waiting' | 'gameplay';
+type Decision = {
+  scene: ProgramSceneId | null;
+  condition: string;
+  take: boolean;
+  replayBp?: boolean;
+};
+
+const take = (scene: ProgramSceneId, condition = '当前节目阶段已就绪。'): Decision => ({
+  scene,
+  condition,
+  take: true,
+});
+
+function wait(scene: ProgramSceneId | null, condition: string): Decision {
+  return { scene, condition, take: false };
+}
+
+export function programPhase(
+  p: ProgramProjection,
+  breakLeadMs: number = DEFAULT_PROGRAM_TIMINGS.halftimeLeadMs,
+): ProgramPhase {
+  if (!p.match) return 'prematch';
+  const series = p.series;
+  const current = series?.maps.find((map) => map.mapOrder === series.currentMapOrder);
+  if (series?.status === 'completed') return 'postmatch';
+  const formal =
+    current?.status === 'current' &&
+    current.mapName === p.map.name &&
+    p.status.identity !== 'mismatch' &&
+    series?.bindingState === 'bound';
+  if (formal && (p.map.phase === 'live' || p.map.phase === 'intermission')) {
+    const boundary = settledRegulationBreak(p);
+    if (
+      boundary &&
+      p.round?.phase !== 'live' &&
+      !(
+        p.clock?.phase === 'freezetime' &&
+        p.clock.endsInSeconds !== null &&
+        p.clock.endsInSeconds * 1000 <= breakLeadMs
+      )
+    )
+      return boundary;
+    return 'gameplay';
+  }
+  const nextMap = series?.maps.find((map) => map.status === 'pending' || map.status === 'current');
+  if (p.map.phase === 'warmup' && nextMap?.mapName === p.map.name) return 'warmup';
+  return series?.maps.some((map) => map.status === 'completed') ? 'intermap' : 'prematch';
+}
+
+/** Owns program phase and intent. The scene controller reports the confirmed Take. */
 export class ProgramDirector {
   private view: DirectorView = {
     mode: 'preparation',
+    phase: 'prematch',
+    intent: 'auto',
+    readiness: 'waiting',
     next: null,
-    nextStatus: 'awaiting',
     nextReason: '等待编排数据。',
-    readyToTake: null,
     reason: null,
     introDurationMs: 6000,
     sceneElapsedMs: 0,
   };
   private manual = false;
-  private retryBlock: {
-    message: string;
-    target: ProgramSceneId;
-    until: number;
-    attempts: number;
-    revision: string;
-  } | null = null;
+  private takeover: ProgramPhase | null = null;
   private inFlight: ProgramSceneId | null = null;
-  private warmupChoice: 'waiting' | 'gameplay' = 'waiting';
-  private warmupChoiceKey: SceneMatchScope | '' = '';
-  private lastTime: number | null = null;
+  private nextAttemptAt = 0;
+  private warmupChoice: WarmupScene = 'waiting';
+  private warmupChanged = false;
   private elapsed = 0;
+  private lastTime: number | null = null;
   private scene: ProgramSceneId = 'waiting';
-  private predictionKey = '';
-  private matchKey: SceneMatchScope | '' = '';
-  private mapKey: SceneExecutionScope | '' = '';
-  private warmupPlayed = false;
-  private warmupFinalElapsed = 0;
+  private phase: ProgramPhase = 'prematch';
+  private matchKey = '';
+  private mapKey = '';
+  private firstBpPlayed = false;
+  private bpShownAt: number | null = null;
   private introStarted = false;
-  private introFinished = false;
-  private halftimeSeen = false;
   private resultShown = false;
-  private wasProduction = false;
+  private liveMap = '';
+  private ggUntil = 0;
   private generation = 0;
-  private observedLiveMap: SceneResultScope | null = null;
-  private ggStartedAt: number | null = null;
-  private ggConsumedMap: SceneResultScope | null = null;
+  private readonly preferencePath: string | undefined;
+  private preferenceReadable = true;
+
   constructor(
     private readonly projections: ProjectionCoordinator,
     private readonly scenes: ProgramSceneController,
@@ -83,515 +129,377 @@ export class ProgramDirector {
     private readonly timings = DEFAULT_PROGRAM_TIMINGS,
     private readonly presentation: () => ProgramPresentation | undefined = () => undefined,
     private readonly isOutputLive: () => boolean = () => true,
-  ) {}
+    obsConfigPath?: string,
+  ) {
+    this.preferencePath = obsConfigPath
+      ? join(dirname(obsConfigPath), 'program-preferences.json')
+      : undefined;
+  }
+
+  async loadWarmupScene(log: FastifyBaseLogger): Promise<void> {
+    if (!this.preferencePath) return;
+    try {
+      const saved: unknown = JSON.parse(await readFile(this.preferencePath, 'utf8'));
+      if (
+        typeof saved !== 'object' ||
+        saved === null ||
+        !('warmupScene' in saved) ||
+        (saved.warmupScene !== 'waiting' && saved.warmupScene !== 'gameplay')
+      )
+        throw new Error('热身画面偏好无效。');
+      this.warmupChoice = saved.warmupScene;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      this.preferenceReadable = false;
+      log.warn({ err }, '热身画面偏好无法读取，保留原文件。');
+    }
+  }
+
   get(): DirectorView {
     return { ...this.view, warmupScene: this.warmupChoice, sceneElapsedMs: this.elapsed };
   }
-  setWarmupScene(scene: 'waiting' | 'gameplay'): void {
+
+  async setWarmupScene(scene: WarmupScene, valid: () => boolean): Promise<boolean> {
+    if (!valid()) return false;
+    if (!this.preferenceReadable) throw new Error('原热身画面偏好无法读取。');
+    if (this.preferencePath) {
+      const saved = await replaceDurableJson(
+        this.preferencePath,
+        { warmupScene: scene },
+        { canCommit: valid },
+      );
+      if (!saved) return false;
+    }
     this.warmupChoice = scene;
-    this.warmupChoiceKey = sceneMatchScope(this.projections.getCurrent().program);
-    this.generation++;
+    this.warmupChanged = true;
+    this.interrupt();
+    return true;
   }
-  private takeBudget(from: ProgramSceneId, to: ProgramSceneId): number {
-    return programTransition(from, to).durationMs + this.timings.switchBudgetMs;
-  }
-  private hudDue(p: ProgramProjection, active: ProgramSceneId): boolean {
+
+  canApplyWarmupScene(): boolean {
+    const { program, operator } = this.projections.getCurrent();
     return (
-      p.map.phase === 'live' &&
-      (p.round?.phase === 'live' ||
-        (p.clock?.phase === 'freezetime' &&
-          p.clock.endsInSeconds !== null &&
-          p.clock.endsInSeconds * 1000 <=
-            this.timings.hudLeadMs + this.takeBudget(active, 'gameplay')))
-    );
-  }
-  private setMode(
-    mode: DirectorView['mode'],
-    reason: string | null = null,
-    blockCause: DirectorView['blockCause'] = null,
-    clearReadyToTake = false,
-  ): void {
-    this.view = {
-      ...this.view,
-      mode,
-      blockCause,
-      reason,
-      ...(clearReadyToTake ? { readyToTake: null } : {}),
-    };
-  }
-  hold(): void {
-    this.ggStartedAt = null;
-    this.view.gg = null;
-    this.manual = true;
-    this.generation++;
-    this.setMode('manual', '手动保持，恢复自动后继续。', null, true);
-  }
-  clearRetryBlock(): void {
-    this.retryBlock = null;
-  }
-  interrupt(): void {
-    this.generation++;
-    this.lastTime = this.now();
-    if (this.retryBlock) this.retryBlock.until = 0;
-  }
-  resume(): void {
-    this.manual = false;
-    this.retryBlock = null;
-    this.lastTime = this.now();
-    this.generation++;
-  }
-  private contextBound(p: ProgramProjection): boolean {
-    return (
-      p.status.context === 'fresh' &&
-      p.status.identity !== 'mismatch' &&
-      p.series?.bindingState === 'bound'
-    );
-  }
-  private safe(p: ProgramProjection): boolean {
-    return this.contextBound(p) && p.status.telemetry === 'fresh';
-  }
-  /** Selected pre-match information has no dependency on a live game map. */
-  private prematch(p: ProgramProjection): boolean {
-    return (
-      p.status.context === 'fresh' &&
-      p.match !== null &&
-      p.series !== null &&
-      p.series.status === 'planned' &&
-      p.status.identity !== 'mismatch' &&
-      p.series.maps.every((map) => map.status === 'pending')
-    );
-  }
-  private resultProgression(p: ProgramProjection): boolean {
-    return (
-      hasFrozenMapResult(p, this.presentation()) ||
-      (this.safe(p) && completedMapResult(p) !== undefined)
+      this.production() &&
+      operator.matchContext.origin !== 'fixture' &&
+      this.currentPhase(program) === 'warmup'
     );
   }
 
-  private predict(p: ProgramProjection, active: ProgramSceneId): void {
-    const key = `${sceneRequestScope(p)}:${active}`;
-    const previous = key === this.predictionKey ? this.view.next : null;
-    this.predictionKey = key;
-    this.view.next = null;
-    this.view.nextStatus = 'awaiting';
-    this.view.nextReason = '比赛阶段待确认。';
-    this.view.readyToTake = null;
-    if (!p.match || !p.series || !this.contextBound(p)) {
-      this.view.nextReason = '等待有效比赛上下文与归属确认。';
-      return;
-    }
-    if (p.status.telemetry !== 'fresh' && !this.resultProgression(p)) {
-      if (previous) {
-        this.setPrediction(previous);
-        this.view.nextReason = '沿用同一比赛阶段的最近预告，等待遥测恢复后才可自动切场。';
-      } else this.view.nextReason = '缺少当前比赛阶段资料，等待有效遥测。';
-      return;
-    }
-    let next: ProgramSceneId | null = null;
-    if (p.map.phase === 'gameover') {
-      if (active === 'match_result' && p.series?.status === 'completed') {
-        this.view.nextStatus = 'complete';
-        this.view.nextReason = '本场节目已结束。';
-        return;
-      }
-      if (active === 'map_result')
-        next = p.series?.status === 'completed' ? 'match_result' : 'intermap';
-      else if (active === 'intermap') {
-        if (p.series?.status === 'completed') next = 'match_result';
-        else if (
-          p.series.maps.some(
-            (map) =>
-              map.mapOrder > (p.series!.currentMapOrder ?? 0) &&
-              map.status === 'pending' &&
-              map.mapName,
-          )
-        ) {
-          next = this.projections.getBpAssessment().readiness === 'ready' ? 'bp' : 'matchup';
-        } else {
-          this.view.nextReason = '缺少下一图计划。';
-          return;
+  isHeld(): boolean {
+    return this.manual || this.takeover !== null;
+  }
+
+  hold(): void {
+    this.manual = true;
+    this.takeover = null;
+    this.interrupt();
+    this.view = {
+      ...this.view,
+      mode: 'manual',
+      intent: 'manual',
+      temporaryTakeover: false,
+      gg: null,
+    };
+  }
+
+  takeOver(): void {
+    if (this.manual) return;
+    this.takeover = this.currentPhase(this.projections.getCurrent().program);
+    this.interrupt();
+    this.view = { ...this.view, mode: 'manual', temporaryTakeover: true, gg: null };
+  }
+
+  resume(): void {
+    this.manual = false;
+    this.takeover = null;
+    this.interrupt();
+    this.view = { ...this.view, mode: 'auto', intent: 'auto', temporaryTakeover: false };
+  }
+
+  clearRetryDelay(): void {
+    this.nextAttemptAt = 0;
+  }
+
+  interrupt(): void {
+    this.generation++;
+    this.nextAttemptAt = 0;
+  }
+
+  private takeBudget(from: ProgramSceneId, to: ProgramSceneId): number {
+    return programTransition(from, to).durationMs + this.timings.switchBudgetMs;
+  }
+
+  private hudDue(p: ProgramProjection, active: ProgramSceneId): boolean {
+    return (
+      p.round?.phase === 'live' ||
+      (p.clock?.phase === 'freezetime' &&
+        p.clock.endsInSeconds !== null &&
+        p.clock.endsInSeconds * 1000 <=
+          this.timings.hudLeadMs + this.takeBudget(active, 'gameplay'))
+    );
+  }
+
+  currentPhase(p: ProgramProjection): ProgramPhase {
+    const phase = programPhase(
+      p,
+      this.timings.halftimeLeadMs + this.takeBudget('halftime', 'gameplay'),
+    );
+    if (
+      sceneMatchScope(p) === this.matchKey &&
+      phase !== 'postmatch' &&
+      ((p.status.telemetry !== 'fresh' && phase !== 'intermap') ||
+        (p.status.identity === 'mismatch' &&
+          p.series?.maps.some((map) => map.status === 'current' && map.mapName === p.map.name) &&
+          phase !== 'warmup'))
+    )
+      return this.phase;
+    return phase;
+  }
+
+  private decide(p: ProgramProjection, active: ProgramSceneId, phase: ProgramPhase): Decision {
+    const bpReady = () => this.projections.getBpAssessment().readiness === 'ready';
+    if (
+      phase === 'prematch' ||
+      phase === 'warmup' ||
+      phase === 'intermap' ||
+      phase === 'postmatch'
+    ) {
+      const result = this.presentation()?.completed.at(-1);
+      const isResult = phase === 'intermap' || phase === 'postmatch';
+      const following =
+        phase === 'postmatch'
+          ? 'match_result'
+          : phase === 'intermap'
+            ? 'intermap'
+            : phase === 'warmup'
+              ? this.warmupChoice
+              : 'waiting';
+      if (isResult && phase === 'postmatch' && active === following)
+        return wait(null, '本场节目已结束。');
+      if (isResult && !this.resultShown && result) {
+        const remainingMs = this.ggUntil - this.now();
+        if (active === 'gameplay' && remainingMs > 0) {
+          this.view.gg = { mapEpoch: result.cursor.mapEpoch, remainingMs };
+          return wait('map_result', '等待单图结束提示。');
         }
-      } else next = 'map_result';
-    } else if (isRegulationHalftime(p)) {
-      next = active === 'halftime' ? 'gameplay' : 'halftime';
-    } else if (active === 'halftime' && this.halftimeSeen) {
-      next = 'gameplay';
-    } else if (p.map.phase === 'live' || p.map.phase === 'intermission') {
-      if (active === 'gameplay') {
-        const { ct, t } = p.map.score;
-        // Score is completed rounds; 12:12 and every OT half lead to results.
-        if (ct !== null && t !== null) next = ct + t < 12 ? 'halftime' : 'map_result';
-      } else if (active === 'bp') next = 'matchup';
-      else next = 'gameplay';
-    } else if (p.map.phase === 'warmup') {
-      if (active === 'bp') next = this.warmupChoice;
-      else if (!this.warmupPlayed && this.projections.getBpAssessment().readiness === 'ready') {
-        if (this.isOutputLive()) next = 'bp';
-        else this.view.nextReason = '开播后自动播放 BP。';
-      } else next = 'matchup';
+        return take('map_result');
+      }
+      if (isResult && active === 'map_result' && this.elapsed < this.timings.mapResultMs)
+        return wait(following, '等待单图统计展示结束。');
+      if (phase === 'warmup' && this.warmupChanged)
+        return take(this.warmupChoice, '应用热身画面偏好。');
+      if (!isResult && !this.firstBpPlayed && p.match && bpReady()) {
+        if (this.isOutputLive()) return take('bp', '推流或录制已确认，播放首次 BP。');
+        if (active !== following) return take(following);
+        return wait('bp', '开播后自动播放 BP。');
+      }
+      if (!isResult && active === 'bp' && this.bp.get().state !== 'hidden') {
+        if (this.bp.get().state === 'shown') this.bpShownAt ??= this.elapsed;
+        if (
+          this.bpShownAt === null ||
+          this.elapsed - this.bpShownAt < this.timings.warmupFinalMs + this.timings.bpRevealSettleMs
+        )
+          return wait(following, '等待 BP 展示结束。');
+      }
+      return take(following);
     }
-    if (next) this.setPrediction(next);
+
+    if (p.status.telemetry !== 'fresh') return wait(null, '等待当前比赛遥测恢复。');
+    if (p.status.identity === 'mismatch') return wait(null, '等待正式比赛归属确认。');
+    if (phase === 'halftime' || phase === 'overtime_break') {
+      if (this.presentation()?.halftime?.boundary !== phase)
+        return wait('halftime', '等待已结算边界的比赛统计。');
+      if (active === 'halftime') return wait('gameplay', '等待下半场或加时开始。');
+      return take('halftime');
+    }
+    const seconds = p.clock?.phase === 'freezetime' ? p.clock.endsInSeconds : null;
+    const firstFreeze =
+      p.map.roundNumber === 0 && p.round?.phase === 'freezetime' && seconds !== null && seconds > 0;
+    if (!firstFreeze || this.hudDue(p, active)) {
+      if (active === 'gameplay' && !this.scenes.automaticReassertNeeded()) {
+        const { ct, t } = p.map.score;
+        if (
+          ct !== null &&
+          t !== null &&
+          (ct + t < 12 || (ct === 12 && t === 11) || (ct === 11 && t === 12))
+        )
+          return wait('halftime', '等待常规半场或加时前的结算。');
+        return wait('map_result', '等待单图结果确认。');
+      }
+      return take('gameplay', '正式比赛画面优先。');
+    }
+    if (active === 'matchup' && this.introStarted) {
+      return this.elapsed >= this.view.introDurationMs
+        ? take('gameplay')
+        : wait('gameplay', '等待对阵板展示结束。');
+    }
+    const remaining = seconds * 1000;
+    const toGame = this.timings.hudLeadMs + this.takeBudget('matchup', 'gameplay');
+    const recapMs = Math.max(
+      this.timings.bpFinalMs,
+      this.bp.revealDurationMs() + this.timings.bpRevealSettleMs,
+    );
+    if (active === 'bp' && this.introStarted && this.elapsed < recapMs)
+      return wait('gameplay', '等待首回合 BP 回顾结束。');
+    const introBudget = remaining - toGame - this.takeBudget(active, 'matchup');
+    if (
+      !this.introStarted &&
+      bpReady() &&
+      this.isOutputLive() &&
+      remaining >=
+        this.timings.hudLeadMs +
+          this.takeBudget(active, 'bp') +
+          this.takeBudget('bp', 'gameplay') +
+          recapMs
+    )
+      return { ...take('bp'), replayBp: true };
+    if (introBudget >= this.timings.shortIntroMs) {
+      this.view.introDurationMs = Math.min(introBudget, this.timings.introMs);
+      return take('matchup');
+    }
+    return take('gameplay');
   }
-  private setPrediction(next: ProgramSceneId): void {
-    this.view.next = next;
-    this.view.nextStatus = 'predicted';
-    this.view.nextReason = '后续节目预告，实际切换仍需满足比赛与播出条件。';
-  }
+
   async tick(): Promise<void> {
+    const time = this.now();
+    const { program: p, operator } = this.projections.getCurrent();
+    const active = this.scenes.get().active;
+    const phase = this.currentPhase(p);
+    const producing = this.production() && operator.matchContext.origin !== 'fixture';
+    this.bp.setPaused(
+      producing &&
+        phase === 'gameplay' &&
+        p.status.telemetry === 'fresh' &&
+        p.status.identity !== 'mismatch' &&
+        ['paused', 'timeout_ct', 'timeout_t'].includes(p.clock?.phase ?? ''),
+    );
+    const matchKey = sceneMatchScope(p);
+    const mapKey = sceneExecutionScope(p);
+    if (matchKey !== this.matchKey) {
+      this.matchKey = matchKey;
+      this.firstBpPlayed = false;
+    }
+    const heldBeforePhase = this.manual || this.takeover !== null;
+    if (this.takeover !== null && this.takeover !== phase) this.takeover = null;
+    const mapResultScope = sceneResultScope(p);
+    if (phase === 'gameplay' && p.status.telemetry === 'fresh' && p.status.identity !== 'mismatch')
+      this.liveMap = mapResultScope;
+    if (this.phase !== phase) {
+      this.ggUntil =
+        !heldBeforePhase &&
+        (phase === 'intermap' || phase === 'postmatch') &&
+        active === 'gameplay' &&
+        this.liveMap === mapResultScope
+          ? time + this.timings.ggHoldMs
+          : 0;
+    }
+    if (mapKey !== this.mapKey && (phase === 'warmup' || phase === 'gameplay')) {
+      this.mapKey = mapKey;
+      this.introStarted = false;
+      this.resultShown = false;
+    }
+    const changedScene = active !== this.scene;
+    if (changedScene || this.phase !== phase) {
+      this.scene = active;
+      this.elapsed = 0;
+      if (changedScene) this.bpShownAt = null;
+    } else if (this.lastTime !== null) {
+      this.elapsed += Math.min(1000, Math.max(0, time - this.lastTime));
+    }
+    this.phase = phase;
+    this.lastTime = time;
+    this.view.gg = null;
+    const decision = this.decide(p, active, phase);
+    const held = this.manual || this.takeover !== null;
+    const taking =
+      decision.take &&
+      decision.scene !== null &&
+      (decision.scene !== active ||
+        this.scenes.automaticReassertNeeded() ||
+        decision.replayBp === true);
+    const blocked = taking ? this.scenes.automaticBlockedReason(decision.scene!) : null;
+    const retrying = taking && time < this.nextAttemptAt;
+    const ready = producing && taking && !held && !blocked && !retrying;
+    this.view = {
+      ...this.view,
+      phase,
+      intent: this.manual ? 'manual' : 'auto',
+      temporaryTakeover: this.takeover !== null,
+      readiness: ready ? 'ready' : 'waiting',
+      mode: !producing ? 'preparation' : held ? 'manual' : blocked ? 'blocked' : 'auto',
+      next: decision.scene === active ? null : decision.scene,
+      nextStatus: decision.scene ? 'predicted' : phase === 'postmatch' ? 'complete' : 'awaiting',
+      nextReason: decision.condition,
+      readyToTake: ready ? decision.scene : null,
+      reason: held ? '人工控制当前画面。' : (blocked ?? (retrying ? this.view.reason : null)),
+    };
+    if (!producing || held) return;
     if (this.inFlight) {
-      const current = this.projections.getCurrent().program;
       if (
         this.inFlight !== 'gameplay' &&
-        !this.manual &&
-        this.safe(current) &&
-        this.hudDue(current, this.scenes.get().active)
+        decision.take &&
+        decision.scene === 'gameplay' &&
+        phase === 'gameplay' &&
+        this.hudDue(p, active)
       )
         this.scenes.cancelAutomatic();
       return;
     }
-    const time = this.now();
-    const delta = this.lastTime === null ? 0 : Math.min(1000, Math.max(0, time - this.lastTime));
-    this.lastTime = time;
-    const { program: p, operator } = this.projections.getCurrent();
-    const choiceKey = sceneMatchScope(p);
-    if (choiceKey !== this.warmupChoiceKey) {
-      this.warmupChoiceKey = choiceKey;
-      this.warmupChoice = 'waiting';
-    }
-    this.view.gg = null;
-    this.predict(p, this.scenes.get().active);
-    const production = this.production() && operator.matchContext.origin !== 'fixture';
-    // BP reveals are sourced from selected match data, not from GoTV. Only a
-    // trustworthy current-map pause may freeze them; stale/unbound clocks cannot.
-    this.bp.setPaused(
-      production &&
-        (this.projections.getBpAssessment().readiness !== 'ready' ||
-          (this.safe(p) && ['paused', 'timeout_ct', 'timeout_t'].includes(p.clock?.phase ?? ''))),
-    );
-    if (!production) {
-      this.wasProduction = false;
-      this.setMode('preparation');
+    if (!ready || !decision.scene) {
+      if (decision.scene === this.warmupChoice && phase === 'warmup' && decision.scene === active)
+        this.warmupChanged = false;
+      if (active === 'map_result') this.resultShown = true;
       return;
     }
-    if (!this.wasProduction) {
-      this.wasProduction = true;
-      if (!this.manual) this.interrupt();
-    }
-    const matchKey = sceneMatchScope(p);
-    if (matchKey !== this.matchKey) {
-      this.matchKey = matchKey;
-      this.mapKey = '';
-      this.warmupPlayed = false;
-      this.warmupFinalElapsed = 0;
-    }
-    const mapKey = sceneExecutionScope(p);
-    if (mapKey !== this.mapKey) {
-      this.mapKey = mapKey;
-      this.introStarted = false;
-      this.introFinished = false;
-      this.halftimeSeen = false;
-      this.resultShown = false;
-      this.elapsed = 0;
-      this.ggStartedAt = null;
-      this.view.gg = null;
-    }
-    const active = this.scenes.get().active;
-    if (active !== this.scene) {
-      this.scene = active;
-      this.elapsed = 0;
-    }
-    const halftime = isRegulationHalftime(p);
-    if (active === 'halftime' && p.map.roundNumber === 12 && p.clock?.phase === 'freezetime')
-      this.halftimeSeen = true;
-    const resultProgression = this.resultProgression(p);
-    const prematch = this.prematch(p) && (active === 'waiting' || active === 'bp');
-    const paused =
-      this.safe(p) && ['paused', 'timeout_ct', 'timeout_t'].includes(p.clock?.phase ?? '');
-    if (!this.safe(p) && !prematch && !resultProgression) {
-      this.ggStartedAt = null;
-      this.view.gg = null;
-      this.setMode(
-        this.manual ? 'manual' : 'blocked',
-        '比赛数据过期或归属未确认，保持当前画面。',
-        !this.manual &&
-          p.status.telemetry !== 'fresh' &&
-          p.status.context === 'fresh' &&
-          p.status.identity !== 'mismatch' &&
-          p.series?.bindingState !== 'needs_operator'
-          ? 'telemetry'
-          : null,
-      );
-      return;
-    }
-    if (paused && !resultProgression && !halftime && !this.halftimeSeen) {
-      this.setMode(this.manual ? 'manual' : 'blocked', '比赛暂停，保持当前画面。');
-      return;
-    }
-    this.setMode(
-      this.manual ? 'manual' : 'auto',
-      this.manual ? '手动保持，恢复自动后继续。' : null,
-    );
-    if ((!paused || resultProgression) && !this.manual) this.elapsed += delta;
-    const seconds = p.clock?.phase === 'freezetime' ? p.clock.endsInSeconds : null;
-    const remaining = seconds === null ? 0 : seconds * 1000;
-    let target: ProgramSceneId | null = null;
-    let finalBp = false;
-    const cueMap = sceneResultScope(p);
-    if (this.safe(p) && p.map.phase === 'live') this.observedLiveMap = cueMap;
-    const warmup = p.map.phase === 'warmup';
-    const firstBpReady =
-      (prematch || warmup) &&
-      !this.warmupPlayed &&
-      this.projections.getBpAssessment().readiness === 'ready';
-    if (firstBpReady && !this.isOutputLive() && (prematch || (!resultProgression && !halftime))) {
-      this.view.next = null;
-      this.view.nextStatus = 'awaiting';
-      this.view.nextReason = '开播后自动播放 BP。';
-      return;
-    }
-    if (prematch) {
-      this.view.next = null;
-      this.view.nextStatus = 'awaiting';
-      this.view.nextReason = '等待有效 BP 资料；赛前资料轮播继续。';
-      if (firstBpReady) target = 'bp';
-      else if (active === 'bp' && this.bp.get().state === 'shown') {
-        if (!this.manual) this.warmupFinalElapsed += delta;
-        this.setPrediction('waiting');
-        if (this.warmupFinalElapsed >= this.timings.warmupFinalMs + this.timings.bpRevealSettleMs)
-          target = 'waiting';
-      } else if (active === 'waiting' && this.warmupPlayed) {
-        this.view.nextReason = '赛前资料轮播中，等待可信游戏阶段后继续编排。';
-      }
-    } else if (resultProgression) {
-      if (!this.resultShown) {
-        if (this.ggConsumedMap !== cueMap) {
-          this.ggConsumedMap = cueMap;
-          if (active === 'gameplay' && !this.manual && this.observedLiveMap === cueMap)
-            this.ggStartedAt = time;
-        }
-        const remainingMs =
-          this.ggStartedAt === null
-            ? 0
-            : Math.max(0, this.timings.ggHoldMs - (time - this.ggStartedAt));
-        this.view.gg =
-          remainingMs > 0 && active === 'gameplay' && !this.manual
-            ? { mapEpoch: p.cursor.mapEpoch, remainingMs }
-            : null;
-        this.setPrediction('map_result');
-        if (!this.view.gg) target = 'map_result';
-      } else if (active === 'map_result') {
-        const following = p.series?.status === 'completed' ? 'match_result' : 'intermap';
-        this.setPrediction(following);
-        if (this.elapsed >= this.timings.mapResultMs) target = following;
-      }
-    } else if (halftime) {
-      this.halftimeSeen = true;
-      target = 'halftime';
-    } else if (this.halftimeSeen && active === 'halftime') {
-      this.setPrediction('gameplay');
-      if (
-        p.round?.phase === 'live' ||
-        (seconds !== null &&
-          seconds > 0 &&
-          remaining <= this.timings.halftimeLeadMs + this.takeBudget(active, 'gameplay'))
-      )
-        target = 'gameplay';
-    } else if (p.map.phase === 'warmup') {
-      if (firstBpReady) target = 'bp';
-      else if (active === 'bp') {
-        if (this.bp.get().state === 'shown') {
-          if (!this.manual) this.warmupFinalElapsed += delta;
-          this.setPrediction(this.warmupChoice);
-          if (this.warmupFinalElapsed >= this.timings.warmupFinalMs + this.timings.bpRevealSettleMs)
-            target = this.warmupChoice;
-        } else this.warmupFinalElapsed = 0;
-      } else target = this.warmupChoice;
-    } else if (p.map.phase === 'live') {
-      const firstFreeze =
-        p.map.roundNumber === 0 &&
-        p.round?.phase === 'freezetime' &&
-        seconds !== null &&
-        seconds > 0;
-      const introBudget =
-        remaining -
-        this.timings.hudLeadMs -
-        this.takeBudget(active, 'matchup') -
-        this.takeBudget('matchup', 'gameplay');
-      const introDuration =
-        introBudget >= this.timings.introMs
-          ? this.timings.introMs
-          : introBudget >= this.timings.shortIntroMs
-            ? this.timings.shortIntroMs
-            : null;
-      if (!firstFreeze || this.introFinished || this.hudDue(p, active)) {
-        if (!this.manual) this.introFinished = true;
-        target = 'gameplay';
-      } else if (active === 'matchup' && this.introStarted) {
-        this.setPrediction('gameplay');
-        if (this.elapsed >= this.view.introDurationMs) {
-          if (!this.manual) this.introFinished = true;
-          target = 'gameplay';
-        }
-      } else if (active === 'bp' && this.introStarted) {
-        this.setPrediction('matchup');
-        if (this.elapsed >= this.timings.bpFinalMs || introBudget <= this.timings.introMs) {
-          if (introDuration !== null) target = 'matchup';
-          else {
-            if (!this.manual) this.introFinished = true;
-            target = 'gameplay';
-          }
-        }
-      } else if (!this.introStarted) {
-        const recapBudget =
-          remaining -
-          this.timings.hudLeadMs -
-          this.takeBudget(active, 'bp') -
-          this.takeBudget('bp', 'matchup') -
-          this.takeBudget('matchup', 'gameplay') -
-          this.timings.introMs;
-        if (
-          recapBudget >= this.timings.shortIntroMs &&
-          this.projections.getBpAssessment().readiness === 'ready'
-        ) {
-          target = 'bp';
-          finalBp = true;
-        } else if (introDuration !== null) target = 'matchup';
-        else {
-          if (!this.manual) this.introFinished = true;
-          target = 'gameplay';
-        }
-      }
-      if (target === 'matchup') this.view.introDurationMs = introDuration!;
-    }
-    if (!target) return;
-    this.view.readyToTake = target === active ? null : target;
-    if (target !== active) this.setPrediction(target);
-    // Manual hold keeps the recommendation live without issuing or consuming a Take.
-    if (this.manual) return;
-    if (target === active) {
-      this.retryBlock = null;
-      if (finalBp) {
-        this.bp.showFinal();
-        this.introStarted = true;
-        this.elapsed = 0;
-      } else if (target === 'bp' && !this.warmupPlayed) {
-        this.warmupPlayed = true;
-        this.warmupFinalElapsed = 0;
-      }
-      if (target === 'matchup' && !this.introStarted) {
-        this.introStarted = true;
-        this.elapsed = 0;
-      }
-      if (target === 'map_result' && !this.resultShown) {
-        this.resultShown = true;
-        this.elapsed = 0;
-      }
-      return;
-    }
-    const preconditionBlocked = this.scenes.automaticBlockedReason(target);
-    if (preconditionBlocked !== null) {
-      this.retryBlock = null;
-      this.setMode('blocked', preconditionBlocked);
-      return;
-    }
-    const sceneRevision = this.scenes.get().revision;
-    if (this.retryBlock && this.retryBlock.target === target) {
-      if (this.retryBlock.revision !== sceneRevision) {
-        this.retryBlock = null;
-      } else if (time < this.retryBlock.until) {
-        this.setMode('blocked', this.retryBlock.message);
-        return;
-      }
-    }
-    const resultAction =
-      resultProgression && ['map_result', 'intermap', 'match_result'].includes(target);
-    const prematchAction = prematch && (target === 'bp' || target === 'waiting');
+    const target = decision.scene;
     this.inFlight = target;
     const generation = this.generation;
-    const key = sceneRequestScope(p);
-    const matchupBudgetOk = (current: ProgramProjection) =>
-      current.round?.phase === 'freezetime' &&
-      current.clock?.phase === 'freezetime' &&
-      (current.clock?.endsInSeconds ?? 0) * 1000 >=
-        this.timings.hudLeadMs +
-          this.takeBudget(this.scenes.get().active, 'matchup') +
-          this.takeBudget('matchup', 'gameplay') +
-          this.timings.shortIntroMs;
-    const scopeOk = (current: ProgramProjection) =>
-      this.production() &&
-      key === sceneRequestScope(current) &&
-      (target !== 'bp' || !firstBpReady || this.isOutputLive()) &&
-      (prematchAction
-        ? this.prematch(current) &&
-          (target !== 'bp' || this.projections.getBpAssessment().readiness === 'ready')
-        : resultAction
-          ? this.resultProgression(current)
-          : this.safe(current));
+    const requestScope = sceneRequestScope(p);
+    const valid = () => {
+      const current = this.projections.getCurrent().program;
+      if (
+        !this.production() ||
+        this.generation !== generation ||
+        sceneMatchScope(current) !== matchKey ||
+        this.currentPhase(current) !== phase
+      )
+        return false;
+      if (target === 'bp' && !this.isOutputLive()) return false;
+      if (phase === 'gameplay') {
+        if (sceneRequestScope(current) !== requestScope) return false;
+        if (target !== 'gameplay' && this.hudDue(current, this.scenes.get().active)) return false;
+      }
+      return true;
+    };
     try {
       const result = await this.scenes.selectAutomatic(
         target,
         this.scenes.get().revision,
-        () => {
-          const current = this.projections.getCurrent().program;
-          return (
-            !this.manual &&
-            generation === this.generation &&
-            scopeOk(current) &&
-            (target !== 'matchup' || matchupBudgetOk(current))
-          );
-        },
-        finalBp,
+        valid,
+        decision.replayBp,
       );
       if (!result.ok) {
-        if ('cancelled' in result && result.cancelled) return;
-        // A changed automatic choice or a consumed real freeze budget is a normal
-        // cancellation. Re-evaluate current facts instead of permanently blocking.
-        const current = this.projections.getCurrent().program;
-        if (
-          generation !== this.generation ||
-          !scopeOk(current) ||
-          (target !== 'gameplay' &&
-            this.safe(current) &&
-            (this.hudDue(current, this.scenes.get().active) ||
-              (target === 'matchup' && !matchupBudgetOk(current))))
-        )
-          return;
-        if (!this.manual) {
-          const retryable = 'retryable' in result ? result.retryable : true;
-          const attempts =
-            retryable && this.retryBlock && this.retryBlock.target === target
-              ? this.retryBlock.attempts + 1
-              : retryable
-                ? 1
-                : 0;
-          const until = retryable
-            ? this.now() + 1500 * 2 ** Math.min(attempts - 1, 4)
-            : Number.POSITIVE_INFINITY;
-          this.retryBlock = {
-            message: result.message,
-            target,
-            until,
-            attempts,
-            revision: this.scenes.get().revision,
+        if (!result.cancelled) {
+          this.nextAttemptAt = this.now() + (result.retryable === false ? 8_000 : 1_000);
+          this.view = {
+            ...this.view,
+            mode: 'blocked',
+            readiness: 'waiting',
+            reason: result.message,
           };
-          this.setMode('blocked', result.message);
         }
         return;
       }
-      this.retryBlock = null;
-      this.scene = target;
-      this.elapsed = 0;
+      if (!valid()) return;
       if (target === 'bp') {
-        if (finalBp) {
-          this.introStarted = true;
-        } else {
-          this.warmupPlayed = true;
-          this.warmupFinalElapsed = 0;
-        }
+        this.firstBpPlayed = true;
+        if (decision.replayBp) this.introStarted = true;
       }
       if (target === 'matchup') this.introStarted = true;
       if (target === 'map_result') this.resultShown = true;
-      this.predict(this.projections.getCurrent().program, target);
+      if (phase === 'warmup' && target === this.warmupChoice) this.warmupChanged = false;
+      this.elapsed = 0;
+      this.scene = target;
     } finally {
       this.inFlight = null;
     }

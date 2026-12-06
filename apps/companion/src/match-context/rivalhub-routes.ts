@@ -200,6 +200,10 @@ export function registerRivalHubConnectionRoutes(
         case 'binding_stale':
         case 'context_stale':
           return block(status.blockedReason, '当前比赛资料已过期，请刷新后继续。', 'refresh');
+        case 'outside_formal_map':
+          return block(status.blockedReason, '实时同步将在正式地图开始后继续。', 'connection');
+        case 'identity_unconfirmed':
+          return block(status.blockedReason, '等待正式比赛阵容确认。', 'roster');
         case 'identity_mismatch':
           return block(
             status.blockedReason,

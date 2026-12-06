@@ -22,6 +22,7 @@ export interface LatestWinsConsumerHealth {
 
 export interface LatestWinsConsumer<T> {
   offer(snapshot: T): void;
+  discardPending(): void;
   getHealth(): LatestWinsConsumerHealth;
   close(): Promise<void>;
 }
@@ -81,6 +82,11 @@ class BoundedLatestWinsConsumer<T> implements LatestWinsConsumer<T> {
     this.start(snapshot);
   }
 
+  discardPending(): void {
+    this.pendingLatest = undefined;
+    this.hasPendingLatest = false;
+  }
+
   getHealth(): LatestWinsConsumerHealth {
     const state: LatestWinsConsumerState =
       this.lifecycle === 'closed'
@@ -108,8 +114,7 @@ class BoundedLatestWinsConsumer<T> implements LatestWinsConsumer<T> {
     if (this.closePromise !== undefined) return this.closePromise;
 
     this.lifecycle = 'closing';
-    this.pendingLatest = undefined;
-    this.hasPendingLatest = false;
+    this.discardPending();
 
     this.closePromise = new Promise<void>((resolve) => {
       this.resolveClose = resolve;

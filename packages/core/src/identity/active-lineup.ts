@@ -307,6 +307,35 @@ function retainPrevious(
   };
 }
 
+function partialLineup(
+  input: ActiveLineupInput,
+  observed: UniqueObservedPlayers,
+  issues: LineupIssue[],
+  candidates = candidatePlayers(observed.players, observed.conflictedSourcePlayerIds, input, issues)
+    .candidates,
+): ActiveLineupResolution {
+  const side = (team: 'CT' | 'T') => {
+    const players = candidates.filter((candidate) => candidate.side === team);
+    return players.length <= 5
+      ? players.map((candidate) => toLineupPlayer(candidate.observed, input, team, 'current'))
+      : [];
+  };
+  const ct = side('CT');
+  const t = side('T');
+  return {
+    state: input.allPlayersCoverage === 'degraded' ? 'degraded' : 'resolving',
+    sourceGeneration: input.sourceGeneration,
+    mapEpoch: input.mapEpoch,
+    ct,
+    t,
+    extras: extrasFrom(
+      observed.players,
+      new Set([...ct, ...t].map((player) => player.sourcePlayerId)),
+    ),
+    issues,
+  };
+}
+
 function noCurrentEvidence(
   input: ActiveLineupInput,
   previous: ActiveLineupResolution | undefined,
@@ -336,15 +365,7 @@ function noCurrentEvidence(
       'retained',
     );
   }
-  return {
-    state: input.allPlayersCoverage === 'degraded' ? 'degraded' : 'resolving',
-    sourceGeneration: input.sourceGeneration,
-    mapEpoch: input.mapEpoch,
-    ct: [],
-    t: [],
-    extras: [],
-    issues,
-  };
+  return partialLineup(input, currentPlayers, issues);
 }
 
 export function emptyActiveLineup(sourceGeneration = 0, mapEpoch = 0): ActiveLineupResolution {
@@ -440,13 +461,5 @@ export function resolveActiveLineup(input: ActiveLineupInput): ActiveLineupResol
         : '当前 evidence 尚不能证明双方各五名 active player。',
     ),
   );
-  return {
-    state: 'resolving',
-    sourceGeneration: input.sourceGeneration,
-    mapEpoch: input.mapEpoch,
-    ct: [],
-    t: [],
-    extras: uniquePlayers.players.slice(0, MAX_LINEUP_EXTRAS),
-    issues,
-  };
+  return partialLineup(input, uniquePlayers, issues, candidates);
 }

@@ -278,6 +278,7 @@ test('default device, custom scene items, auto-prepare stinger, audition lifecyc
     t,
     () => ({
       active: 'waiting',
+      phase: 'warmup',
       production: true,
       program: {
         map: { name: 'de_test', phase: 'warmup', roundNumber: 0, score: { ct: 0, t: 0 } },
@@ -437,6 +438,7 @@ test('monitorPreference is the single source of truth across mixed/failed writes
     t,
     () => ({
       active: 'waiting',
+      phase: 'prematch',
       production: inProduction,
       program: {
         map: { name: 'de_test', phase: null },
@@ -684,6 +686,7 @@ test('automatic music recovers after an offline connection, and manual pause and
     () =>
       ({
         active: 'waiting',
+        phase: 'prematch',
         production: true,
         program: {
           map: { name: 'de_test', phase: null },
@@ -722,6 +725,7 @@ test('automatic music recovers after an offline connection, and manual pause and
     t,
     () => ({
       active: 'waiting',
+      phase: 'warmup',
       production: true,
       program: {
         map: { name: 'de_test', phase: 'warmup', roundNumber: 0, score: { ct: 0, t: 0 } },

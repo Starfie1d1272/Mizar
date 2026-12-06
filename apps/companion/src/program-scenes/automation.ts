@@ -1,7 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { obsErrorEvidence } from '../obs/adapter.js';
 import type { GameAudioController } from '../obs/audio-policy-controller.js';
-import { gameAudioTruth } from '../obs/audio-policy-truth.js';
 import type { ObsConfigStore } from '../obs/config.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
 import type { ProgramSceneController } from './controller.js';
@@ -29,35 +28,56 @@ export function startProgramAutomation(
   },
 ): () => void {
   sceneController.attachDirector(director);
+  let directorFailure = false;
+  let obsFailure = '';
   const directorTimer = setInterval(() => {
     const sessionValid = production.sessionValid();
     void sceneController
       .reconcileObs(() => sessionValid() && production.automaticAllowed())
+      .then(() => {
+        if (!sceneController.automaticReassertNeeded()) obsFailure = '';
+      })
       .catch(async (error: unknown) => {
+        const failure = obsErrorEvidence(
+          error,
+          (await obsConfigStore?.read().catch(() => undefined))?.password,
+        );
+        const key = JSON.stringify(failure);
+        if (key === obsFailure) return;
+        obsFailure = key;
         log.warn(
           {
             event: 'obs',
             stage: 'program_reconciliation',
             diagnostic: {
-              error: obsErrorEvidence(
-                error,
-                (await obsConfigStore?.read().catch(() => undefined))?.password,
-              ),
+              error: failure,
             },
           },
           'OBS program reconciliation pending',
         );
       });
-    void director.tick().catch(() => director.hold());
+    void director.tick().then(
+      () => {
+        directorFailure = false;
+      },
+      (error: unknown) => {
+        if (!directorFailure) log.warn({ err: error }, 'Program automation tick failed');
+        directorFailure = true;
+      },
+    );
     tickMedia();
     if (gameAudio) {
       const projection = projectionCoordinator.getCurrent();
+      const phase = director.get().phase;
+      const actual = sceneController.get().observedActive;
+      const valid =
+        production.automaticAllowed() && projection.operator.matchContext.origin !== 'fixture';
       gameAudio.tick(
-        gameAudioTruth(
-          projection.program,
-          sceneController.get().active,
-          production.automaticAllowed() && projection.operator.matchContext.origin !== 'fixture',
-        ),
+        valid && actual === 'halftime' && (phase === 'halftime' || phase === 'overtime_break')
+          ? 'halftime'
+          : valid && actual === 'gameplay'
+            ? 'gameplay'
+            : 'unknown',
       );
     }
   }, 100);

@@ -57,9 +57,21 @@ export function programSceneForPath(path: string): ProgramScene | undefined {
   return PROGRAM_SCENES.find((scene) => scene.path === path);
 }
 
+export const programPhaseSchema = z.enum([
+  'prematch',
+  'warmup',
+  'gameplay',
+  'halftime',
+  'overtime_break',
+  'intermap',
+  'postmatch',
+]);
+export type ProgramPhase = z.infer<typeof programPhaseSchema>;
+
 export const programSceneStateSchema = z.object({
   schemaVersion: z.literal('mizar.program-scenes.v1'),
   active: programSceneIdSchema,
+  observedActive: programSceneIdSchema.nullable().optional(),
   // Read-only lifecycle eligibility for presentation within the selected scene.
   productionActive: z.boolean().optional(),
   bpCompact: z.enum(['off', 'on', 'unknown']).optional(),
@@ -72,7 +84,11 @@ export const programSceneStateSchema = z.object({
   director: z
     .object({
       mode: z.enum(['auto', 'manual', 'blocked', 'preparation']),
-      // Prediction only; never an instruction to Take.
+      phase: programPhaseSchema.optional(),
+      intent: z.enum(['auto', 'manual']).optional(),
+      readiness: z.enum(['ready', 'waiting']).optional(),
+      temporaryTakeover: z.boolean().optional(),
+      // Shared program intent, including the next Take and its condition.
       next: programSceneIdSchema.nullable(),
       nextStatus: z.enum(['predicted', 'awaiting', 'complete']).optional(),
       nextReason: z.string().nullable().optional(),
@@ -109,6 +125,7 @@ export const mapSummarySchema = z.object({
   mapOrder: z.number().int().positive(),
   mapName: z.string(),
   cursor: projectionCursorSchema,
+  boundary: z.enum(['halftime', 'overtime_break']).optional(),
   score: z.object({ a: z.number().nullable(), b: z.number().nullable() }),
   players: z.object({
     a: z.array(summaryPlayerSchema).max(5),

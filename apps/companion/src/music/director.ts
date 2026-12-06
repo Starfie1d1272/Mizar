@@ -23,7 +23,6 @@ import {
   musicCue,
   musicMapKey,
   musicPause,
-  musicSafe,
   observedPlayback,
   resolveEffectiveBgmCue,
   resolveRetainedStingerCue,
@@ -815,8 +814,7 @@ export class MusicDirector implements MusicMixerControl {
       this.manual ||
       this.isStingerHeld() ||
       !t.production ||
-      !musicSafe(t.program) ||
-      t.program.status.telemetry !== 'fresh'
+      t.phase !== 'gameplay'
     )
       return;
     if (this.store.state.consumed.includes(key)) return;
@@ -892,18 +890,14 @@ export class MusicDirector implements MusicMixerControl {
     if (!this.store.ready && !this.preview.busy) return;
     const truth = this.truth();
     const map = musicMapKey(truth.program);
-    const pause =
-      musicSafe(truth.program) &&
-      truth.program.status.telemetry === 'fresh' &&
-      musicPause(truth.program);
+    const phase = truth.phase;
+    const pause = phase === 'gameplay' && musicPause(truth.program);
     // Invalidate synchronously even while an OBS request is awaiting its reply.
     const preliminary = JSON.stringify([
       truth.production,
       musicOpeningScope(truth.program),
-      musicSafe(truth.program),
-      truth.program.status.telemetry,
+      phase,
       map,
-      truth.program.map.phase,
       truth.program.clock?.phase,
       (truth.program.clock?.endsInSeconds ?? 999) <= 5,
       truth.active,
@@ -1018,9 +1012,8 @@ export class MusicDirector implements MusicMixerControl {
         const previewSafe =
           !this.pendingOpening &&
           !opening &&
-          (p.map.phase !== 'live' ||
-            Boolean(musicCue(currentTruth, this.store.state.pause?.id ?? null))) &&
-          (p.map.phase === null || (musicSafe(p) && p.status.telemetry === 'fresh'));
+          (currentTruth.phase !== 'gameplay' ||
+            Boolean(musicCue(currentTruth, this.store.state.pause?.id ?? null)));
         await this.reconcilePreview(obs, epoch, valid, previewSafe);
         if (!valid()) return;
         if (this.preview.busy) {

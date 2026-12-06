@@ -50,14 +50,25 @@ export function hasFrozenMapResult(
   );
 }
 
-export function isRegulationHalftime(p: ProgramProjection): boolean {
+export function settledRegulationBreak(
+  p: ProgramProjection,
+): NonNullable<MapSummary['boundary']> | null {
   const { ct, t } = p.map.score;
-  return (
-    ct !== null &&
-    t !== null &&
-    ct + t === 12 &&
-    (p.map.phase === 'intermission' || p.clock?.phase === 'paused')
-  );
+  const round = p.map.roundNumber;
+  if (ct === null || t === null || p.round?.phase === 'live' || p.clock?.phase === 'live')
+    return null;
+  const boundary = ct + t === 12 ? 'halftime' : ct === 12 && t === 12 ? 'overtime_break' : null;
+  if (boundary === null) return null;
+  const settled = boundary === 'halftime' ? 12 : 24;
+  if (round !== null && round !== settled && round !== settled - 1) return null;
+  const history = p.series?.roundHistory;
+  const hasSettled = (rounds: NonNullable<typeof history>['rounds'] | undefined) =>
+    rounds?.some((item) => item.roundNumber === settled) &&
+    !rounds.some((item) => item.roundNumber > settled);
+  return hasSettled(p.map.roundHistory?.rounds) ||
+    (history?.mapOrder === p.series?.currentMapOrder && hasSettled(history?.rounds))
+    ? boundary
+    : null;
 }
 
 function sideForEntry(p: ProgramProjection, entryId: string) {
@@ -110,51 +121,16 @@ export function summarizeMap(
   };
 }
 
-/** Fill missing halftime roster entries only while the same execution is at halftime. */
-function supplementHalftime(prior: MapSummary, next: MapSummary): MapSummary {
-  const before = prior.cursor;
-  const after = next.cursor;
-  if (
-    prior.matchId !== next.matchId ||
-    prior.mapOrder !== next.mapOrder ||
-    (prior.mapName !== '' && prior.mapName !== next.mapName) ||
-    before.producerInstanceId !== after.producerInstanceId ||
-    before.liveSessionId !== after.liveSessionId ||
-    before.mapEpoch !== after.mapEpoch ||
-    before.programSourceGeneration !== after.programSourceGeneration ||
-    before.programReceiveSequence === null ||
-    after.programReceiveSequence === null ||
-    after.programReceiveSequence < before.programReceiveSequence ||
-    after.runtimeSeq <= before.runtimeSeq ||
-    (prior.score.a !== null && prior.score.a !== next.score.a) ||
-    (prior.score.b !== null && prior.score.b !== next.score.b)
-  )
-    return prior;
-  const nextIds = [...next.players.a, ...next.players.b].map((player) => player.id);
-  if (new Set(nextIds).size !== nextIds.length) return prior;
-  for (const side of ['a', 'b'] as const) {
-    if (prior.players[side].some((player) => !next.players[side].some((p) => p.id === player.id)))
-      return prior;
-  }
-  const players = (side: 'a' | 'b') => {
-    const old = prior.players[side];
-    return [...old, ...next.players[side].filter((player) => !old.some((p) => p.id === player.id))];
-  };
-  const result = {
-    ...prior,
-    mapName: prior.mapName || next.mapName,
-    score: { a: prior.score.a ?? next.score.a, b: prior.score.b ?? next.score.b },
-    players: { a: players('a'), b: players('b') },
-  };
-  return JSON.stringify(result) === JSON.stringify(prior) ? prior : { ...result, cursor: after };
-}
-
 /** Scores freeze at map-ended; terminal KAD may settle within that exact execution. */
 export class ProgramPresentationStore {
   private key: string | null = null;
   // Keep only identities, including retained ones, to prove later missing entries.
   private readonly finalLineups = new Map<number, { a: string[]; b: string[] }>();
   private value: ProgramPresentation = this.empty();
+
+  constructor(
+    private readonly onBreakStatistics?: (snapshot: MapSummary, settledRounds: number) => void,
+  ) {}
   private empty(): ProgramPresentation {
     return {
       schemaVersion: 'mizar.program-presentation.v2',
@@ -175,11 +151,12 @@ export class ProgramPresentationStore {
     const key =
       p.match && p.series
         ? JSON.stringify([
+            p.cursor.producerInstanceId,
+            p.cursor.liveSessionId,
             p.match.matchId,
             p.series.format,
             p.series.entrants.a.entryId,
             p.series.entrants.b.entryId,
-            p.series.maps.map((map) => [map.mapOrder, map.mapId, map.mapName]),
           ])
         : null;
     if (key !== this.key) {
@@ -187,20 +164,37 @@ export class ProgramPresentationStore {
       this.value = this.empty();
       this.finalLineups.clear();
     }
+    const priorBreak = this.value.halftime;
+    if (
+      priorBreak &&
+      (priorBreak.cursor.mapEpoch !== p.cursor.mapEpoch ||
+        priorBreak.cursor.liveSessionId !== p.cursor.liveSessionId ||
+        priorBreak.cursor.producerInstanceId !== p.cursor.producerInstanceId)
+    )
+      this.value.halftime = null;
     if (!p.match || !p.series || p.status.context !== 'fresh' || p.status.identity === 'mismatch')
       return;
     this.value.match = structuredClone(p.match);
     this.value.series = programPresentationSchema.shape.series.parse(p.series);
     this.value.seriesWinner = seriesWinnerSide(p.series);
     if (p.status.telemetry !== 'fresh' || p.series.bindingState !== 'bound') return;
-    if (isRegulationHalftime(p) && p.series.currentMapOrder !== null) {
-      const next = summarizeMap(p, p.series.currentMapOrder);
-      const prior = this.value.halftime;
-      if (next && !prior) this.value.halftime = next;
-      else if (next && prior) {
-        if (prior.mapOrder === next.mapOrder && prior.cursor.mapEpoch === next.cursor.mapEpoch)
-          this.value.halftime = supplementHalftime(prior, next);
-        else if (next.cursor.mapEpoch > prior.cursor.mapEpoch) this.value.halftime = next;
+    const boundary = settledRegulationBreak(p);
+    const currentMap = p.series.maps.find((map) => map.mapOrder === p.series?.currentMapOrder);
+    if (
+      boundary &&
+      currentMap?.status === 'current' &&
+      currentMap.mapName === p.map.name &&
+      this.value.halftime?.boundary !== boundary
+    ) {
+      const snapshot = summarizeMap(p, currentMap.mapOrder);
+      if (snapshot) {
+        const frozen = { ...snapshot, boundary };
+        this.value.halftime = frozen;
+        try {
+          this.onBreakStatistics?.(frozen, boundary === 'halftime' ? 12 : 24);
+        } catch {
+          // Diagnostics cannot affect the frozen program summary.
+        }
       }
     }
     const completed = completedMapResult(p);

@@ -51,7 +51,7 @@ export class RivalHubConnection {
   setBusinessEvidenceHandler(handler: (stage: string, evidence: unknown) => void): void {
     this.businessHandler = handler;
   }
-  private readonly unavailableLive = new RepeatedDiagnostic((stage, evidence) => {
+  private readonly liveEvidence = new RepeatedDiagnostic((stage, evidence) => {
     try {
       this.businessHandler?.(stage, evidence);
     } catch {
@@ -85,15 +85,22 @@ export class RivalHubConnection {
         ...evidence,
       };
       if (stage === 'business_live') {
-        if (evidence.reason === 'source_unavailable' || evidence.reason === 'map_start_pending') {
-          this.unavailableLive.record(
-            stage,
-            JSON.stringify({ ...detail, originalObservedAt: null }),
-            detail,
-          );
-          return;
-        }
-        this.unavailableLive.clear();
+        this.liveEvidence.record(
+          stage,
+          JSON.stringify([
+            detail.matchId,
+            detail.liveSessionId,
+            detail.producerInstanceId,
+            detail.sourceGeneration,
+            detail.mapEpoch,
+            detail.authorityRevision,
+            evidence.liveOutcome,
+            evidence.reason,
+            evidence.causeCode,
+          ]),
+          detail,
+        );
+        return;
       }
       this.businessHandler?.(stage, detail);
     } catch {
@@ -409,7 +416,7 @@ export class RivalHubConnection {
   }
 
   flushDiagnostics(): void {
-    this.unavailableLive.clear();
+    this.liveEvidence.clear();
   }
 
   async shutdownSource(signal?: AbortSignal): Promise<void> {
@@ -468,6 +475,7 @@ export class RivalHubConnection {
     if (this.source !== source || source.draining || !this.isCurrentInstallation(source)) return;
     this.scheduleRenewal(source);
     try {
+      const wasRejected = source.liveAuthorityRejected;
       const response = await this.sourceRequest('renew', source);
       const lost = response.status === 401 || response.status === 403;
       await response.body?.cancel();
@@ -475,8 +483,10 @@ export class RivalHubConnection {
         // Retain the capture identity for late terminal events from this run.
         clearTimeout(this.leaseTimer);
         source.leaseLost = true;
-        source.livePaused = true;
         this.stoppedMatchId = source.matchId;
+      } else if (response.ok && wasRejected && this.source === source && !source.draining) {
+        source.liveAuthorityRejected = false;
+        this.eventTransport.resetLiveBackoff();
       }
     } catch (error) {
       this.onDiagnostic('source_renew', error);

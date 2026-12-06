@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import type { ProgramPhase } from '@mizar/protocol/program-scenes';
 import type { ScheduleWindow } from '@mizar/core/match-context';
 import type { MatchContextBinding, MatchContextController } from '../match-context/index.js';
 import type { RivalHubConnection } from '../match-context/rivalhub-connection.js';
@@ -24,6 +25,7 @@ export function registerProgramPresentation(
     readLocalSchedule: (competitionId: string) => ScheduleWindow | null | undefined;
     readTrialActive: () => boolean;
     connection: RivalHubConnection | undefined;
+    readPhase: () => ProgramPhase;
     readScene: () => ReturnType<ProgramSceneController['get']>['active'];
     recordProjection: (bundle: ProjectionBundle, binding: MatchContextBinding | undefined) => void;
   },
@@ -33,13 +35,22 @@ export function registerProgramPresentation(
   registerProductionGuidance(app, guidance, {
     getBinding: readBinding,
     getProjection: () => projections.getCurrent(),
+    readPhase: options.readPhase,
   });
   const presentation = new ProgramPresentationStore();
   const unsubscribe = projections.subscribePresentation((bundle) => {
     const binding = readBinding();
-    options.recordProjection(bundle, binding);
-    guidance.update(bundle, binding);
     presentation.update(bundle.program, binding?.manifest.revision ?? 'initial');
+    try {
+      guidance.update(bundle, binding);
+    } catch (err) {
+      app.log.warn({ err }, 'Program guidance update failed');
+    }
+    try {
+      options.recordProjection(bundle, binding);
+    } catch (err) {
+      app.log.warn({ err }, 'Program diagnostic observation failed');
+    }
   });
   const getProgram = () => {
     const envelope = options.readDocument();
