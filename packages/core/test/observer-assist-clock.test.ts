@@ -393,3 +393,50 @@ it('limits abnormal protocol output to 128 and records the cap', () => {
   );
   expect(timeline.getDiagnostics().evictions.protocolCapHit).toBe(1);
 });
+
+it('shows hints with fresh mismatch, no match, paused clock, or missing round evidence', () => {
+  for (const variant of [
+    'mismatch',
+    'unbound',
+    'paused',
+    'missing-round',
+    'missing-event-round',
+  ] as const) {
+    const timeline = new ObserverHintTimeline();
+    timeline.project(program(0), settings, 0, early);
+    const event = death(1, 1, 0);
+    if (variant === 'missing-event-round')
+      delete (event.cursor as { roundsCompleted?: number }).roundsCompleted;
+    timeline.consume(event);
+    const base = program(115000);
+    const view: ObserverProgramView = {
+      ...base,
+      match: variant === 'unbound' ? null : base.match,
+      status: variant === 'mismatch' ? { ...base.status, identity: 'mismatch' } : base.status,
+      clock: variant === 'paused' ? { phase: 'paused' } : base.clock,
+      coverage: variant === 'missing-round' ? { ...base.coverage, round: 'absent' } : base.coverage,
+      players: players.map((p, i) => (i === 1 ? { ...p, lifeState: 'dead' } : p)),
+    };
+    // Identity, match and pause are not reasons to hide a hint; use an uncertain
+    // phase so those cases do not supply independent positive death evidence.
+    expect(
+      timeline.project({ ...view, round: null }, settings, 115000, early).observer?.hints,
+    ).toHaveLength(1);
+  }
+});
+
+it('recognizes a later live or freezetime round only inside the window', () => {
+  for (const phase of ['live', 'freezetime'] as const) {
+    const timeline = new ObserverHintTimeline();
+    timeline.project(program(0), settings, 0, early);
+    timeline.consume(death(1, 1, 0));
+    const later = {
+      ...program(1000, { roundNumber: 7 }),
+      round: { phase, winnerSide: 'unknown' as const },
+    };
+    timeline.project(later, settings, 1000, early);
+    expect(timeline.getDiagnostics().pending).toBe(1);
+    timeline.project(later, settings, 115000, early);
+    expect(timeline.getDiagnostics().evictions.occurredBeforeWindow).toBe(1);
+  }
+});
