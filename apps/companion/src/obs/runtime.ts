@@ -42,6 +42,45 @@ export function createObsRuntime(
     new ObsCaptureWarmup(),
     options.appVersion,
   );
+  const connection = configStore.connection;
+  const stopEvidence = [
+    connection.subscribe('CurrentSceneCollectionChanging', ({ sceneCollectionName }) =>
+      app.log.info(
+        {
+          stage: 'obs_collection_change',
+          phase: 'changing',
+          collection: sceneCollectionName,
+          connectionEpoch: connection.epoch,
+        },
+        'OBS scene collection changing',
+      ),
+    ),
+    connection.subscribe('CurrentSceneCollectionChanged', ({ sceneCollectionName }) =>
+      app.log.info(
+        {
+          stage: 'obs_collection_change',
+          phase: 'changed',
+          collection: sceneCollectionName,
+          connectionEpoch: connection.epoch,
+        },
+        'OBS scene collection observed',
+      ),
+    ),
+    connection.subscribe('CurrentProgramSceneChanged', ({ sceneName, sceneUuid }) =>
+      app.log.info(
+        {
+          stage: 'obs_program_scene_observed',
+          sceneName,
+          sceneUuid,
+          connectionEpoch: connection.epoch,
+        },
+        'OBS program scene observed',
+      ),
+    ),
+  ];
+  app.addHook('onClose', async () => {
+    for (const stop of stopEvidence) stop();
+  });
   app.addHook('onReady', async () => {
     await adapter
       .restoreVideo()

@@ -170,6 +170,9 @@ export class ProgramPresentationStore {
       next: null,
     };
   }
+  constructor(
+    private readonly onBreakStatistics?: (snapshot: MapSummary, settledRounds: number) => void,
+  ) {}
   update(p: ProgramProjection, _contextRevision: string): void {
     void _contextRevision; // Ordinary metadata refreshes do not discard frozen map summaries.
     const key =
@@ -201,6 +204,13 @@ export class ProgramPresentationStore {
         if (prior.mapOrder === next.mapOrder && prior.cursor.mapEpoch === next.cursor.mapEpoch)
           this.value.halftime = supplementHalftime(prior, next);
         else if (next.cursor.mapEpoch > prior.cursor.mapEpoch) this.value.halftime = next;
+      }
+      if (this.value.halftime && this.value.halftime !== prior) {
+        try {
+          this.onBreakStatistics?.(this.value.halftime, 12);
+        } catch {
+          // Evidence cannot interrupt the presentation write path.
+        }
       }
     }
     const completed = completedMapResult(p);

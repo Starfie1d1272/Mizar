@@ -61,7 +61,6 @@ export function registerRuntimeEvidence(
   const runtimeObservation = observeRuntime({
     journal: sessionJournal,
     context: performanceContext,
-    monotonicNow: () => debugClock.nowMonotonicMs(),
     snapshot: () => {
       const now = debugClock.nowMonotonicMs();
       const normalized = latestInput();

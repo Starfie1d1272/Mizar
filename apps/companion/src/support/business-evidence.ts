@@ -140,7 +140,42 @@ export function businessEvidence(value: unknown) {
     runtimeSeq: number(input.runtimeSeq),
     receiveSequence: number(input.receiveSequence),
     mapOrder: number(input.mapOrder),
+    winner: pick(input.winner, ['a', 'b']),
+    maps: Array.isArray(input.maps)
+      ? input.maps.slice(0, 5).map((value) => {
+          const map = object(value);
+          const score = object(map.finalScore);
+          return {
+            mapId: businessId(map.mapId),
+            mapName: businessId(map.mapName),
+            mapOrder: number(map.mapOrder),
+            scoreA: number(score.a ?? map.scoreA),
+            scoreB: number(score.b ?? map.scoreB),
+          };
+        })
+      : [],
     attempts: number(input.attempts),
+    liveOutcome: pick(input.liveOutcome, [
+      'accepted',
+      'dropped',
+      'authorizationLost',
+      'suppressed',
+      'failed',
+    ]),
+    liveCounters: input.liveCounters
+      ? Object.fromEntries(
+          [
+            'attempted',
+            'accepted',
+            'dropped',
+            'authorizationLost',
+            'suppressed',
+            'failed',
+            'recovered',
+          ].map((key) => [key, number(object(input.liveCounters)[key])]),
+        )
+      : null,
+    recovered: input.recovered === true,
     scoreA: number(input.scoreA),
     scoreB: number(input.scoreB),
     scoreCT: number(input.scoreCT),

@@ -2,7 +2,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-const MAX_BYTES: u64 = 32 * 1024 * 1024;
 pub(crate) fn save_cli_logs(
     root: &Path,
     state_root: &Path,
@@ -134,8 +133,8 @@ pub fn prepare_generated(state_root: &Path, export_id: &str) -> Result<PreparedE
         .join("support-export")
         .join(format!("{export_id}.zip"));
     let meta = fs::metadata(&source).map_err(|error| format!("诊断包不可用：{error}"))?;
-    if !meta.is_file() || meta.len() > MAX_BYTES {
-        return Err("诊断包无效或超过大小限制。".into());
+    if !meta.is_file() {
+        return Err("诊断包无效。".into());
     }
     Ok(PreparedExport {
         source,
@@ -161,7 +160,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn local_export_accepts_up_to_32_mib() -> Result<(), String> {
+    fn local_export_preserves_large_generated_archives() -> Result<(), String> {
         let root = std::env::temp_dir().join(format!(
             "mizar-support-export-{}-{}",
             std::process::id(),
@@ -184,7 +183,11 @@ mod tests {
         fs::File::create(&source)
             .and_then(|file| file.set_len(32 * 1024 * 1024 + 1))
             .map_err(io)?;
-        assert!(prepare_generated(&root, id).is_err());
+        prepare_generated(&root, id)?.save(&output)?;
+        assert_eq!(
+            fs::metadata(&output).map_err(io)?.len(),
+            32 * 1024 * 1024 + 1
+        );
         fs::remove_dir_all(root).map_err(io)
     }
 }

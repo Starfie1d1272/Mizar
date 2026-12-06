@@ -7,6 +7,7 @@ function makeSnapshot(matchId = 'match-1'): LiveSnapshotV1 {
   return {
     schemaVersion: 1,
     matchId,
+    map: { mapId: 'map-1', name: 'de_inferno' },
     cursor: {
       producerInstanceId: 'prod-1',
       liveSessionId: 'sess-1',
@@ -28,7 +29,7 @@ it('skips LIVE send without error when other device occupies match, and resumes 
     authorization: { request: async () => new Response('{}', { status: 200 }) },
     fetchImpl: (async (url) => {
       fetchCalls.push(String(url));
-      return new Response('{}', { status: 200 });
+      return new Response('{"accepted":true}', { status: 200 });
     }) as typeof fetch,
     installation: () => ({
       baseUrl: 'https://rivalhub.example',
@@ -46,10 +47,16 @@ it('skips LIVE send without error when other device occupies match, and resumes 
     failureExecutionKey: (p) => p.matchId,
   });
 
-  // Other device active -> skips cleanly without throwing or logging source_missing
+  // Suppression is observable without starting a network request.
   await expect(transport.sendLive(makeSnapshot())).resolves.toBeUndefined();
   expect(fetchCalls).toHaveLength(0);
-  expect(businessEvents).toHaveLength(0);
+  expect(businessEvents).toMatchObject([
+    {
+      reason: 'another_producer_active',
+      liveOutcome: 'suppressed',
+      liveCounters: { attempted: 0, suppressed: 1 },
+    },
+  ]);
 
   // Takeover claim succeeded -> resumes LIVE delivery immediately
   suppressed = false;
@@ -64,4 +71,10 @@ it('skips LIVE send without error when other device occupies match, and resumes 
   };
   await expect(transport.sendLive(makeSnapshot())).resolves.toBeUndefined();
   expect(fetchCalls).toEqual(['https://rivalhub.example/api/mizar/live']);
+  expect(businessEvents.at(-1)).toMatchObject({
+    reason: 'receiver_accepted',
+    liveOutcome: 'accepted',
+    recovered: true,
+    liveCounters: { attempted: 1, accepted: 1, suppressed: 1, recovered: 1 },
+  });
 });

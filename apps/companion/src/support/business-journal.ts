@@ -1,6 +1,7 @@
 import type { RivalHubConnection } from '../match-context/rivalhub-connection.js';
 import type { FastifyBaseLogger } from 'fastify';
 import { SessionJournal } from './session-journal.js';
+import { seriesWinnerSide } from '@mizar/core/projection';
 import type { TelemetryObservation } from '@mizar/core/telemetry';
 import type { MatchContextBinding } from '../match-context/index.js';
 import type { ProjectionBundle } from '../projections/projection-coordinator.js';
@@ -23,6 +24,10 @@ export class BusinessJournal {
   private readonly onFailure: () => void;
   private readonly sourceVersion: string;
   private previousRuntime = '';
+  private matchId: string | null = null;
+  private runtimeExecution = '';
+  private lineupMatched = false;
+  private seriesEnded = false;
   private readonly delivery = new Map<string, string>();
   constructor(
     directory: string,
@@ -126,6 +131,42 @@ export class BusinessJournal {
         (issue) => issue.code,
       ),
     });
+    const selection = binding?.context.matchId ?? null;
+    if (this.matchId !== selection) {
+      this.matchId = selection;
+      this.lineupMatched = false;
+      this.seriesEnded = false;
+      this.write('business_match_selection', { ...evidence, matchId: selection });
+    }
+    const execution = JSON.stringify([
+      cursor.liveSessionId,
+      cursor.producerInstanceId,
+      cursor.programSourceGeneration,
+      cursor.mapEpoch,
+    ]);
+    if (execution !== this.runtimeExecution) {
+      this.runtimeExecution = execution;
+      this.write('business_map_execution', evidence);
+    }
+    if (
+      !this.lineupMatched &&
+      selection &&
+      operator.identity.state === 'matched' &&
+      observed.filter((player) => player.side === 'CT').length === 5 &&
+      observed.filter((player) => player.side === 'T').length === 5 &&
+      new Set(seen).size === 10
+    ) {
+      this.lineupMatched = true;
+      this.write('business_lineup_matched', evidence);
+    }
+    if (!this.seriesEnded && selection && program.series?.status === 'completed') {
+      this.seriesEnded = true;
+      this.write('business_series_result', {
+        ...evidence,
+        maps: program.series.maps.filter((map) => map.status === 'completed'),
+        winner: seriesWinnerSide(program.series),
+      });
+    }
     const signature = JSON.stringify({
       ...evidence,
       runtimeSeq: null,

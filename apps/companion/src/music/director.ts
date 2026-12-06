@@ -1277,6 +1277,20 @@ export class MusicDirector implements MusicMixerControl {
     cursorMs: number,
     valid: () => boolean,
   ) {
+    const { program } = this.truth();
+    const target = this.store.state[layer];
+    const record = (mediaState: MusicMediaState, result: string, reason?: string) =>
+      this.store.previewEvent('music_playback_observed', {
+        layer,
+        group: target?.group ?? null,
+        trackId: target?.track.id ?? null,
+        scope: target?.scope ?? null,
+        matchId: program.match?.matchId ?? null,
+        cursor: program.cursor,
+        mediaState,
+        result,
+        reason,
+      });
     const deadline = Date.now() + 2000;
     while (valid()) {
       const media = await obs.mediaStatus({ sourceId });
@@ -1284,6 +1298,7 @@ export class MusicDirector implements MusicMixerControl {
       if (!valid()) throw new Error('music_cancelled');
       if ((mute === true && !this.store.state.muted) || media.state === 'paused') {
         await this.holdForObsControl(layer);
+        record(media.state, 'yielded', 'obs_manual_control');
         return false;
       }
       if (media.state === 'playing') {
@@ -1291,12 +1306,17 @@ export class MusicDirector implements MusicMixerControl {
         if (!valid()) throw new Error('music_cancelled');
         if (this.manualControlObserved(layer, media.state, false, volume, true)) {
           await this.holdForObsControl(layer);
+          record(media.state, 'yielded', 'obs_manual_control');
           return false;
         }
         if (cursorMs) await obs.setMediaCursor({ sourceId, cursorMs: cursorMs });
+        record(media.state, 'confirmed');
         return true;
       }
-      if (Date.now() >= deadline) throw new Error('music_media_start_timeout');
+      if (Date.now() >= deadline) {
+        record(media.state, 'unconfirmed', 'music_media_start_timeout');
+        throw new Error('music_media_start_timeout');
+      }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     throw new Error('music_cancelled');
@@ -1406,7 +1426,7 @@ export class MusicDirector implements MusicMixerControl {
       const expectedPath = await this.store.trackPath(saved.track.id).catch(() => null);
       if (!expectedPath || file !== expectedPath) {
         await stopAndClear();
-        await this.fail(layer, saved);
+        await this.fail(layer, saved, 'music_source_file_changed', state);
         return;
       }
       const syncVolume = async (at: number, clearFade: boolean) => {
@@ -1457,7 +1477,7 @@ export class MusicDirector implements MusicMixerControl {
       const segmentEnded =
         saved.track.endMs !== null && Number(media.cursorMs) >= saved.track.endMs;
       if (state === 'error' || state === 'empty') {
-        await this.fail(layer, saved);
+        await this.fail(layer, saved, 'music_media_unavailable', state);
         return;
       }
       if (state === 'ended' || segmentEnded || (layer === 'bgm' && this.nextRequested)) {
@@ -1515,7 +1535,7 @@ export class MusicDirector implements MusicMixerControl {
       cursorMs: track.startMs,
     };
     if (!path) {
-      await this.fail(layer, saved);
+      await this.fail(layer, saved, 'music_track_file_missing', state);
       return;
     }
     // Persist intent before issuing a start; on restart a one-shot is only reconciled, never replayed.
@@ -1545,7 +1565,21 @@ export class MusicDirector implements MusicMixerControl {
     markStatus(saved);
     if (layer === 'bgm' && valid()) this.setBgmStatus(await device.mediaStatus(args), saved.track);
   }
-  private async fail(layer: MusicLayer, saved: Playback) {
+  private async fail(
+    layer: MusicLayer,
+    saved: Playback,
+    reason: string,
+    mediaState: MusicMediaState,
+  ) {
+    this.store.previewEvent('music_playback_observed', {
+      layer,
+      trackId: saved.track.id,
+      group: saved.group,
+      scope: saved.scope,
+      result: 'failed',
+      mediaState,
+      reason,
+    });
     const failed = this.failed.get(saved.key) ?? new Set<string>();
     failed.add(saved.track.id);
     this.failed.set(saved.key, failed);

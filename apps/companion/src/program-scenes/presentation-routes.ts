@@ -25,6 +25,7 @@ export function registerProgramPresentation(
     readTrialActive: () => boolean;
     connection: RivalHubConnection | undefined;
     readScene: () => ReturnType<ProgramSceneController['get']>['active'];
+    record?: (stage: string, evidence: unknown) => void;
     recordProjection: (bundle: ProjectionBundle, binding: MatchContextBinding | undefined) => void;
   },
 ) {
@@ -34,12 +35,37 @@ export function registerProgramPresentation(
     getBinding: readBinding,
     getProjection: () => projections.getCurrent(),
   });
-  const presentation = new ProgramPresentationStore();
+  const presentation = new ProgramPresentationStore((halftime, settledRounds) => {
+    const summary = (side: 'a' | 'b') =>
+      halftime.players[side].map(({ kills, assists, deaths, statistics }) => ({
+        kills,
+        assists,
+        deaths,
+        completed: statistics.completed,
+      }));
+    options.record?.('program_break_statistics_generated', {
+      matchId: halftime.matchId,
+      cursor: halftime.cursor,
+      mapName: halftime.mapName,
+      mapOrder: halftime.mapOrder,
+      settledRounds,
+      score: halftime.score,
+      summary: { a: summary('a'), b: summary('b') },
+    });
+  });
   const unsubscribe = projections.subscribePresentation((bundle) => {
     const binding = readBinding();
-    options.recordProjection(bundle, binding);
-    guidance.update(bundle, binding);
     presentation.update(bundle.program, binding?.manifest.revision ?? 'initial');
+    try {
+      guidance.update(bundle, binding);
+    } catch (err) {
+      app.log.warn({ err }, 'Program guidance update failed');
+    }
+    try {
+      options.recordProjection(bundle, binding);
+    } catch (err) {
+      app.log.warn({ err }, 'Program diagnostic observation failed');
+    }
   });
   const getProgram = () => {
     const envelope = options.readDocument();
