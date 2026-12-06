@@ -236,6 +236,8 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     bpSession,
     obsAdapter,
     () => bpPresentationSettings.get().mode,
+    obsConfigStore?.connection,
+    sessionJournal,
   );
   registerSteamAvatarRuntime(app, options.steamAvatars, originPolicy, () =>
     projectionCoordinator.refresh(),
@@ -381,6 +383,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     readPhase: () => sceneController.programPhase(),
     recordProjection: (bundle, binding) =>
       businessJournal?.runtime(bundle, binding, programRuntime.getCurrentState().programTelemetry),
+    record: (stage, evidence) => sessionJournal?.record(stage, evidence),
   });
   const director = new ProgramDirector(
     projectionCoordinator,
@@ -435,6 +438,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     projectionCoordinator,
     gameAudio,
     tickMedia: () => media?.tick(),
+    ...(sessionJournal ? { record: sessionJournal.record.bind(sessionJournal) } : {}),
   });
   registerBpWorkspaceRoutes(app, {
     originPolicy,
@@ -585,6 +589,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     nativeSource,
     obs: async () => obsAdapter?.status(),
     obsAudioDiagnostics: async () => obsAdapter?.audio.readAudioDeviceDiagnostics(),
+    obsOutputActive: () => obsAdapter?.hasActiveStreamOrRecord() ?? null,
     program: () => sceneController.get(),
     projection: () => projectionCoordinator.getCurrent(),
     gsiConfigured: options.gsiToken !== undefined,

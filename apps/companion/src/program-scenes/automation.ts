@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
-import { obsErrorEvidence } from '../obs/adapter.js';
+import { RepeatedDiagnostic } from '../support/repeated-diagnostic.js';
+import { obsErrorEvidence, obsFailureKind } from '../obs/adapter.js';
 import type { GameAudioController } from '../obs/audio-policy-controller.js';
 import type { ObsConfigStore } from '../obs/config.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
@@ -17,6 +18,7 @@ export function startProgramAutomation(
     projectionCoordinator,
     gameAudio,
     tickMedia,
+    record,
   }: {
     director: ProgramDirector;
     sceneController: ProgramSceneController;
@@ -25,19 +27,30 @@ export function startProgramAutomation(
     projectionCoordinator: ProjectionCoordinator;
     gameAudio: GameAudioController | undefined;
     tickMedia: () => void;
+    record?: (stage: string, evidence: unknown) => void;
   },
 ): () => void {
   sceneController.attachDirector(director);
-  let directorFailure = false;
   let obsFailure = '';
+  let previousDecision = '';
+  const directorFailure = new RepeatedDiagnostic((stage, evidence) => record?.(stage, evidence));
   const directorTimer = setInterval(() => {
     const sessionValid = production.sessionValid();
+    const { program } = projectionCoordinator.getCurrent();
+    const scope = {
+      matchId: program.match?.matchId ?? null,
+      mapName: program.map.name,
+      liveSessionId: program.cursor.liveSessionId,
+      sourceGeneration: program.cursor.programSourceGeneration,
+      mapEpoch: program.cursor.mapEpoch,
+    };
     void sceneController
       .reconcileObs(() => sessionValid() && production.automaticAllowed())
       .then(() => {
         if (!sceneController.automaticReassertNeeded()) obsFailure = '';
       })
       .catch(async (error: unknown) => {
+        if (record) return; // The OBS executor records the confirmed outcome and groups failures.
         const failure = obsErrorEvidence(
           error,
           (await obsConfigStore?.read().catch(() => undefined))?.password,
@@ -57,14 +70,34 @@ export function startProgramAutomation(
         );
       });
     void director.tick().then(
-      () => {
-        directorFailure = false;
-      },
+      () => directorFailure.clear('program_director_recovered'),
       (error: unknown) => {
-        if (!directorFailure) log.warn({ err: error }, 'Program automation tick failed');
-        directorFailure = true;
+        const kind = obsFailureKind(error);
+        directorFailure.record('program_director_failed', JSON.stringify([scope, kind]), {
+          ...scope,
+          kind,
+          error: obsErrorEvidence(error),
+        });
       },
     );
+    if (record) {
+      const { mode, next, nextStatus, nextReason, readyToTake, reason } = director.get();
+      const evidence = {
+        ...scope,
+        active: sceneController.get().active,
+        mode,
+        next,
+        nextStatus,
+        nextReason,
+        readyToTake,
+        reason,
+      };
+      const signature = JSON.stringify(evidence);
+      if (signature !== previousDecision) {
+        previousDecision = signature;
+        record('program_automation_decision', evidence);
+      }
+    }
     tickMedia();
     if (gameAudio) {
       const projection = projectionCoordinator.getCurrent();
@@ -82,5 +115,8 @@ export function startProgramAutomation(
     }
   }, 100);
   directorTimer.unref();
-  return () => clearInterval(directorTimer);
+  return () => {
+    clearInterval(directorTimer);
+    directorFailure.clear();
+  };
 }

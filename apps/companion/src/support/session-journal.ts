@@ -9,7 +9,7 @@ export { diagnosticValue } from './diagnostic-value.js';
 
 export const SESSION_LIMITS = {
   segmentBytes: 5 * 1024 * 1024,
-  segments: 5,
+  segments: 10,
   pendingBytes: 2 * 1024 * 1024,
 };
 type Context = {
@@ -35,6 +35,7 @@ export class SessionJournal {
   private pendingRecords = 0;
   private dropped = 0;
   private failures = 0;
+  private rotatedSegments = 0;
   private writeError: unknown = null;
   private closed = false;
   private closing: Promise<void> | undefined;
@@ -125,8 +126,19 @@ export class SessionJournal {
     this.pendingRecords++;
     const operation = this.writer.then(async () => {
       if (!this.name || this.size + bytes > SESSION_LIMITS.segmentBytes) await this.rotate();
-      await appendFile(join(this.directory, this.name), line, { mode: 0o600 });
-      this.size += bytes;
+      const segmentLine =
+        this.size === 0
+          ? JSON.stringify({
+              ...JSON.parse(line),
+              journalRetention: {
+                rotatedSegments: this.rotatedSegments,
+                writeFailures: this.failures,
+                dropped: this.dropped,
+              },
+            }) + '\n'
+          : line;
+      await appendFile(join(this.directory, this.name), segmentLine, { mode: 0o600 });
+      this.size += Buffer.byteLength(segmentLine);
       this.committedSequence = sequence;
       this.writeError = null;
       for (const listener of this.listeners) {
@@ -171,7 +183,7 @@ export class SessionJournal {
           },
         );
     }
-    await this.prune(5).catch(() => undefined);
+    await this.prune(SESSION_LIMITS.segments).catch(() => undefined);
   }
   /** Returns the bytes still on disk; one undeletable old file never stops the rest. */
   private async prune(keep: number): Promise<number> {
@@ -199,6 +211,7 @@ export class SessionJournal {
       }
       try {
         await rm(join(this.directory, file.name), { force: true });
+        this.rotatedSegments++;
       } catch (error) {
         remaining += file.info.size;
         this.writeError = diagnosticValue(error);
@@ -235,6 +248,7 @@ export class SessionJournal {
       pendingRecords: this.pendingRecords,
       pendingBytes: this.pendingBytes,
       dropped: this.dropped,
+      rotatedSegments: this.rotatedSegments,
       writeFailures: this.failures,
       writeError: this.writeError,
       closed: this.closed,

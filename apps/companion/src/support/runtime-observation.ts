@@ -3,7 +3,6 @@ import type { SessionJournal } from './session-journal.js';
 import type { PerformanceWindow } from './performance-window.js';
 
 const intervalMs = 15_000;
-const inputGapMs = 1_000;
 type RawInput = { sequence: number; receivedAt: string; receivedMonotonicMs: number };
 type Reason = 'interval' | 'problem_report' | 'close';
 
@@ -11,12 +10,10 @@ type Reason = 'interval' | 'problem_report' | 'close';
 export function observeRuntime({
   journal,
   context,
-  monotonicNow,
   snapshot,
 }: {
   journal: Pick<SessionJournal, 'record'> | undefined;
   context: Pick<PerformanceWindow, 'tick' | 'trigger'> | undefined;
-  monotonicNow: () => number;
   snapshot: () => Record<string, unknown>;
 }) {
   let windowStart = performance.now();
@@ -24,7 +21,6 @@ export function observeRuntime({
   let slowCount = 0;
   const slow: { time: string; sequence: number; durationMs: number }[] = [];
   let latestRaw: RawInput | null = null;
-  let gapReported = false;
   const delay = journal ? monitorEventLoopDelay({ resolution: 20 }) : undefined;
   delay?.enable();
 
@@ -60,20 +56,7 @@ export function observeRuntime({
     windowStart = now;
   };
   const reportTimer = journal ? setInterval(() => record('interval'), intervalMs) : undefined;
-  const contextTimer = context
-    ? setInterval(() => {
-        context.tick();
-        const ageMs = latestRaw ? monotonicNow() - latestRaw.receivedMonotonicMs : 0;
-        if (latestRaw && !gapReported && ageMs >= inputGapMs) {
-          gapReported = true;
-          context.trigger('input_silence', {
-            lastRaw: latestRaw,
-            ageMs,
-            interpretation: 'source stopped sending; may be normal game/menu inactivity',
-          });
-        }
-      }, inputGapMs)
-    : undefined;
+  const contextTimer = context ? setInterval(() => context.tick(), 1000) : undefined;
   reportTimer?.unref();
   contextTimer?.unref();
 
@@ -83,10 +66,6 @@ export function observeRuntime({
       return latestRaw;
     },
     acceptRaw({ sequence, receivedAt, receivedMonotonicMs }: RawInput) {
-      const gapMs = latestRaw ? receivedMonotonicMs - latestRaw.receivedMonotonicMs : 0;
-      if (latestRaw && gapMs >= inputGapMs)
-        context?.trigger('input_resumed_after_gap', { previous: latestRaw, sequence, gapMs });
-      gapReported = false;
       latestRaw = { sequence, receivedAt, receivedMonotonicMs };
     },
     observation(sequence: number, durationMs: number) {

@@ -26,6 +26,7 @@ export function registerSupportRuntime(
     endpointSource: string | undefined;
     fetch: typeof fetch | undefined;
     obs: () => Promise<unknown>;
+    obsOutputActive?: () => boolean | null;
     obsAudioDiagnostics: () => Promise<unknown>;
     program: () => unknown;
     gsiConfigured: boolean;
@@ -60,16 +61,21 @@ export function registerSupportRuntime(
       return reply.code(400).send({ error: 'document_event_invalid' });
     if (!sessionJournal) return reply.code(503).send({ error: 'diagnostic_writer_unavailable' });
     await sessionJournal.recordDocumentCommitted(body);
+    const obsOutputActive = options.obsOutputActive?.() ?? null;
+    const browserPerformance = body.evidence as { activeSourceAnomalies?: number } | null;
     if (
-      ['browser_error', 'browser_unhandled_rejection', 'browser_performance'].includes(body.kind) &&
-      (body.kind !== 'browser_performance' ||
-        (body.evidence as { anomalyCount?: number } | null)?.anomalyCount)
+      body.kind === 'browser_error' ||
+      body.kind === 'browser_unhandled_rejection' ||
+      (body.kind === 'browser_performance' &&
+        obsOutputActive === true &&
+        Number(browserPerformance?.activeSourceAnomalies) > 0)
     )
       performanceContext?.trigger('browser_anomaly', {
         operation: body.kind,
         observedAt: body.observedAt,
         browserDocumentId: body.producerRunId,
         contextCapturedAt: new Date().toISOString(),
+        obsOutputActive,
         originalEvidence: body.evidence,
       });
     return reply.code(204).send();

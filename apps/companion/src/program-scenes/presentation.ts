@@ -281,6 +281,10 @@ export class ProgramPresentationStore {
       item === prior ? { ...prior, cursor: after, players: nextPlayers } : item,
     );
   }
+  getBreakStatistics(): MapSummary | null {
+    return this.value.halftime;
+  }
+
   get(document?: MatchDocumentV1 | null, schedule?: ScheduleWindow | null): ProgramPresentation {
     const value = programPresentationSchema.parse(this.value);
     if (!document || document.matchId !== value.match?.matchId) return value;

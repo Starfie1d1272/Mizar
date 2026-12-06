@@ -6,7 +6,7 @@ if (!stateRoot || !isAbsolute(stateRoot)) throw new Error('absolute_state_root_r
 try {
   const result = await createSupportBundle({
     logsDirectory: join(stateRoot, 'logs'),
-    maxZipBytes: 32 * 1024 * 1024,
+    local: true,
   });
   process.stdout.write(JSON.stringify({ exportId: result.exportId }));
 } catch (error) {

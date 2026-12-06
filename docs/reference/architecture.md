@@ -273,9 +273,9 @@ Demo 试播复用制作生命周期和生产解析器，以临时资料及独立
 
 ### 诊断证据、历史与导出
 
-Host 与 Companion 各自写入有界轮转日志；每份文件最多 5 MiB，Host 的 desktop/document 日志合计最多 25 MiB，Companion 最多保留 5 份。性能上下文保留在最近 30 秒的内存窗口；发生异常时将触发前 30 秒与触发后 10 秒（连续触发最长 30 秒）压缩写入 `logs/incidents/`，目录上限 16 MiB。日志不保证断电时待写数据完整。
+Host 与 Companion 各自写入有界轮转日志，每份最多 5 MiB。Host 的 desktop/document 日志合计最多 25 MiB，Companion 保留最多 10 份。相机和观察器续期只记录连接、控制权与失败变化，关键业务记录携带操作结果和对应的比赛、地图或播出身份。性能上下文保留最近 30 秒，异常时合并触发前后的窗口写入 `logs/incidents/`，目录上限 16 MiB。正常换图和退出的遥测静默，以及未播出页面的降频，不生成相应性能事故。
 
-用户主动保存或提交反馈时，Companion 汇总最近三天的脱敏日志（Companion、Desktop 与 Supervisor 分项预算）、异常性能窗口、近期 OBS 原生日志、观察器历史报告、运行状态与存储摘要，附 `manifest.json` 说明各来源实际收录与截断情况，异步压缩生成 ZIP：云端上传不超过 10 MiB，本地保存不超过 32 MiB。本地仅保留最新一份；桌面可选择保存位置，浏览器可下载。用户选择附带诊断信息并提交时，反馈经 Worker 写入私有 R2，约 14 天后由生命周期规则清理。Telegram 通知不含描述和联系方式。详见[反馈契约](diagnostics-delivery.md)。
+诊断包使用同一批已有日志和运行摘要。出口、体积预算和 `manifest.json` 的覆盖与缺口字段见[反馈契约](diagnostics-delivery.md)。
 
 ### 解说 CFG 与键位恢复
 
