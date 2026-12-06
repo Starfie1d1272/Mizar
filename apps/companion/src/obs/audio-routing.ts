@@ -10,13 +10,18 @@ import {
 import type { ObsRpc } from './reconcile.js';
 import { renameObsJournal } from './atomic-rename.js';
 import { OBS_COLLECTION, obsObjects as records } from './desired-state.js';
-import { AUDIO_KINDS as audioKinds } from './audio.js';
 import {
   commentaryPreferenceSchema,
   legacyCommentaryPreferenceSchema,
   type CommentaryPreference,
 } from './remote-commentary.js';
 
+const audioNames = {
+  game: '游戏声音',
+  remoteCommentary: '其他解说',
+  microphone: '麦克风',
+  desktop: '桌面声音',
+} as const;
 const roles = ['game', 'remoteCommentary', 'microphone'] as const;
 const bindingsSchema = z.object({
   game: obsAudioBindingSchema.nullable(),
@@ -44,7 +49,6 @@ const legacySchema = stateSchema
 export type ObsAudioPreferences = z.infer<typeof stateSchema>;
 type State = ObsAudioPreferences;
 type Input = { inputUuid: string; inputName: string; inputKind: string };
-const videoKinds = new Set(['game_capture', 'window_capture']);
 
 /** Explicit input identities are revalidated against the current OBS collection. */
 export class ObsAudioRouting {
@@ -192,22 +196,10 @@ export class ObsAudioRouting {
   }
 
   private async inputs(obs: ObsRpc) {
-    const version = await obs.call('GetVersion');
-    const requests = version.availableRequests;
-    if (
-      !Array.isArray(requests) ||
-      ![
-        'GetInputList',
-        'GetInputSettings',
-        'GetSceneCollectionList',
-        'GetSpecialInputs',
-        'GetSceneList',
-        'GetSceneItemList',
-      ].every((name) => requests.includes(name))
-    )
-      throw new Error('audio_obs_capability_missing');
     const collection = (await obs.call('GetSceneCollectionList')).currentSceneCollectionName;
     if (typeof collection !== 'string' || !collection) throw new Error('audio_collection_unknown');
+    if (collection !== OBS_COLLECTION || !obs.managedInputIdentity)
+      return { collection, inputs: [] };
     const raw = (await obs.call('GetInputList')).inputs;
     if (!Array.isArray(raw)) throw new Error('audio_inputs_unknown');
     const inputs = records(raw).filter(
@@ -218,37 +210,43 @@ export class ObsAudioRouting {
     );
     if (new Set(inputs.map((input) => input.inputUuid)).size !== inputs.length)
       throw new Error('audio_input_identity_ambiguous');
-    const candidates: Input[] = [];
-    for (const input of inputs) {
-      if (audioKinds.has(input.inputKind)) candidates.push(input);
-      else if (videoKinds.has(input.inputKind)) {
-        const settings = (await obs.call('GetInputSettings', { inputUuid: input.inputUuid }))
-          .inputSettings as Record<string, unknown>;
-        if (settings?.capture_audio === true) candidates.push(input);
-      }
-    }
-    return { collection, inputs, candidates };
+    const owned = new Map(
+      await Promise.all(
+        Object.values(audioNames).map(
+          async (name) => [name, await obs.managedInputIdentity!(name)] as const,
+        ),
+      ),
+    );
+    return {
+      collection,
+      inputs: inputs.filter((input) => {
+        const role = owned.get(input.inputName as (typeof audioNames)[keyof typeof audioNames]);
+        return role?.uuid === input.inputUuid && role.kind === input.inputKind;
+      }),
+    };
   }
   async invalidBindings(obs: ObsRpc, endpoint: string): Promise<ObsAudioRole[]> {
     const state = await this.preferences();
-    const { collection, candidates, inputs } = await this.inputs(obs);
+    const { collection, inputs } = await this.inputs(obs);
     return roles.filter((role) => {
       const binding = state.bindings[role];
       return (
         binding !== null &&
         (binding.endpoint !== endpoint ||
           binding.collection !== collection ||
-          ![...candidates, ...inputs.filter((input) => videoKinds.has(input.inputKind))].some(
+          !inputs.some(
             (input) =>
-              input.inputUuid === binding.inputUuid && input.inputKind === binding.inputKind,
+              input.inputName === audioNames[role] &&
+              input.inputUuid === binding.inputUuid &&
+              input.inputKind === binding.inputKind,
           ))
       );
     });
   }
   async read(obs: ObsRpc, endpoint: string): Promise<ObsAudioRoutingStatus> {
     const state = await this.preferences();
-    const { collection, candidates, inputs } = await this.inputs(obs);
-    const choices = candidates.map(({ inputName, inputKind, inputUuid }) => ({
+    const { collection, inputs } = await this.inputs(obs);
+    const choices = inputs.map(({ inputName, inputKind, inputUuid }) => ({
       name: inputName,
       kind: inputKind,
       uuid: inputUuid,
@@ -259,6 +257,7 @@ export class ObsAudioRouting {
         if (!binding) return [role, null];
         const found = inputs.find(
           (i) =>
+            i.inputName === audioNames[role] &&
             i.inputUuid === binding.inputUuid &&
             i.inputKind === binding.inputKind &&
             collection === binding.collection &&
@@ -273,21 +272,29 @@ export class ObsAudioRouting {
       endpoint,
       collection,
       mode: state.mode,
-      desktop: state.mode === 'desktop' ? state.desktop : null,
+      desktop:
+        state.mode === 'desktop' &&
+        inputs.some(
+          (i) => i.inputName === audioNames.desktop && i.inputUuid === state.desktop?.inputUuid,
+        )
+          ? state.desktop
+          : null,
       desktopMicrophone: state.desktopMicrophone
         ? {
             ...state.desktopMicrophone,
             valid:
               state.desktopMicrophone.endpoint === endpoint &&
               state.desktopMicrophone.collection === collection &&
-              candidates.some(
+              inputs.some(
                 (input) =>
+                  input.inputName === audioNames.microphone &&
                   input.inputUuid === state.desktopMicrophone!.inputUuid &&
                   input.inputKind === state.desktopMicrophone!.inputKind,
               ),
             name:
-              candidates.find(
+              inputs.find(
                 (input) =>
+                  input.inputName === audioNames.microphone &&
                   input.inputUuid === state.desktopMicrophone!.inputUuid &&
                   input.inputKind === state.desktopMicrophone!.inputKind,
               )?.inputName ?? null,

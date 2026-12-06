@@ -385,4 +385,28 @@ test('merges the old commentary preference once and saves only current preferenc
   const reloaded = await new ObsAudioRouting(path).preferences();
   assert.deepEqual(reloaded.commentary, commentary);
   assert.deepEqual(reloaded.bindings.game, game);
+  const routingStatus = await new ObsAudioRouting(path).read(
+    {
+      managedInputIdentity: async (name) =>
+        name === '游戏声音' ? { uuid: 'owned-game', kind: game.inputKind } : null,
+      call: async (type) => {
+        if (type === 'GetSceneCollectionList')
+          return { currentSceneCollectionName: OBS_COLLECTION };
+        if (type === 'GetInputList')
+          return {
+            inputs: [
+              { inputUuid: 'game', inputKind: game.inputKind, inputName: '用户的游戏捕获' },
+              { inputUuid: 'owned-game', inputKind: game.inputKind, inputName: '游戏声音' },
+            ],
+          };
+        throw new Error(`unexpected OBS request: ${type}`);
+      },
+    },
+    endpoint,
+  );
+  assert.equal(routingStatus.bindings.game?.valid, false);
+  assert.deepEqual(
+    routingStatus.candidates.map(({ uuid }) => uuid),
+    ['owned-game'],
+  );
 });
