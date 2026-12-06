@@ -137,13 +137,13 @@ RivalHub 另有业务确认：
 
 `syncHealth` 区分未启用、主动停用、他机归属、等待、正在接收和需处理。正式 live、地图与首发就绪后有宽限期；只有当前来源/执行的新 LIVE 接受回执确认恢复。认领、开局 ACK、旧执行回执和人工补分不能替代。
 
-| POST 入口                                 | 作用与限制                                                                 |
-| ----------------------------------------- | -------------------------------------------------------------------------- |
-| `/operator/rivalhub/source/claim` | 认领本场，支持显式接管 |
-| `/operator/rivalhub/source/resume` | 明确恢复本场同步 |
-| `/operator/rivalhub/source/retry` | 重试当前实时同步 |
+| POST 入口                           | 作用与限制             |
+| ----------------------------------- | ---------------------- |
+| `/operator/rivalhub/source/claim`   | 认领本场，支持显式接管 |
+| `/operator/rivalhub/source/resume`  | 明确恢复本场同步       |
+| `/operator/rivalhub/source/retry`   | 重试当前实时同步       |
 | `/operator/rivalhub/source/release` | 停止本机同步并请求释放 |
-| `/operator/rivalhub/output/retry` | 核对本机可靠队列 |
+| `/operator/rivalhub/output/retry`   | 核对本机可靠队列       |
 
 来源操作复核 `matchId/contextRevision`。认领丢失响应时，Companion 在同一进程使用原 UUID 和请求体重试，使用网站返回的 authority revision。选场或制作状态变化后收到旧认领响应时，Companion 只释放该精确身份。
 
@@ -153,20 +153,20 @@ Companion 认领时发送 `lease: true` 启用短租约，每 15 秒向 RivalHub
 
 ## 制作控制与场景
 
-| 入口                                                                    | 语义                                                                                                                                                               |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /local/v1/readiness`                                               | 当前数据、场景、OBS 就绪摘要                                                                                                                                       |
+| 入口                                                                    | 语义                                                                                                                                                 |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /local/v1/readiness`                                               | 当前数据、场景、OBS 就绪摘要                                                                                                                         |
 | `GET /local/v1/production`、`POST /operator/production`                 | 制作状态及带修订的 `enter/hide/finish/shutdown/begin-exit/cancel-exit`。同一次已提交的 `finish` 可用原请求修订重取当前回执，制作修订推进后须重新读取 |
-| `GET /local/v1/preparation-status`、`POST /operator/preparation-cancel` | 按准备任务身份查询/取消，不重发未知进入请求                                                                                                                        |
-| `GET /local/v1/program-scenes`                                          | 场景、修订、候选、阻断及编排状态                                                                                                                                   |
-| `POST /operator/program-scene`                                          | 带预期修订的人工切场                                                                                                                                               |
-| `POST /operator/program-director`                                       | `resume` 恢复自动，`warmup` 设置等待/比赛画面接续，不隐式改变控制模式                                                                                              |
-| `GET /local/v1/program-presentation`                                    | 有限节目摘要与相邻赛程                                                                                                                                             |
-| `GET /local/v1/production-guidance`                                     | 私有只读、不缓存的提示与平台状态                                                                                                                                   |
-| `GET /local/v1/roster-candidate`                                        | 可信首发候选                                                                                                                                                       |
-| `POST /operator/local-match/capture`、`create-from-server`              | 按候选及修订保存，不信任客户端自报玩家列表                                                                                                                         |
-| `GET /local/v1/series-binding`、`POST /operator/series/bind`            | 派生可绑定位置及复核令牌；只接受已核验同名未完成图，不直接改比分或新增图                                                                                           |
-| `GET/POST /local/v1/desktop-overlay` / `/operator/desktop-overlay`      | 本机覆盖显隐，不改 OBS                                                                                                                                             |
+| `GET /local/v1/preparation-status`、`POST /operator/preparation-cancel` | 按准备任务身份查询/取消，不重发未知进入请求                                                                                                          |
+| `GET /local/v1/program-scenes`                                          | 场景、修订、候选、阻断及编排状态                                                                                                                     |
+| `POST /operator/program-scene`                                          | 带预期修订的人工切场                                                                                                                                 |
+| `POST /operator/program-director`                                       | `resume` 恢复自动，`warmup` 设置等待/比赛画面接续，不隐式改变控制模式                                                                                |
+| `GET /local/v1/program-presentation`                                    | 有限节目摘要与相邻赛程                                                                                                                               |
+| `GET /local/v1/production-guidance`                                     | 私有只读、不缓存的提示与平台状态                                                                                                                     |
+| `GET /local/v1/roster-candidate`                                        | 可信首发候选                                                                                                                                         |
+| `POST /operator/local-match/capture`、`create-from-server`              | 按候选及修订保存，不信任客户端自报玩家列表                                                                                                           |
+| `GET /local/v1/series-binding`、`POST /operator/series/bind`            | 派生可绑定位置及复核令牌；只接受已核验同名未完成图，不直接改比分或新增图                                                                             |
+| `GET/POST /local/v1/desktop-overlay` / `/operator/desktop-overlay`      | 本机覆盖显隐，不改 OBS                                                                                                                               |
 
 `begin-exit` 冻结新的制作进入并请求释放网站来源。`cancel-exit` 解除本次退出意图。OBS 恢复和本机可靠队列关闭仍由原生命周期处理。精确响应见[合同](../../apps/companion/src/match-context/lifecycle-contract.json)。
 
@@ -198,11 +198,11 @@ Host 私有 `POST /operator/runtime/managed-source` 使用 `prepare/commit/resum
 
 输出启动与结构写入串行。停止推流或录像由输出所有者通过共享 OBS 连接直发、去重和确认，并撤销在途准备的输出租约。RPC 成功后仍需事件/查询确认，未知/超时不重发。`active` 只表示 OBS 占用输出，`phase:active` 还需当前代际开始事件或新增发送字节，不能证明平台最终画面。断线/查询失败为 unknown，不当作停止。
 
-创建或切换集合与视频写入要求全部视频输出明确空闲。播中修复和显式重置限于当前「Mizar 制播」集合。当前专用集合等待场景中仍有临时游戏捕获项目时，先完成清理再允许新输出。清理依据已登记的场景和来源 UUID，重启后也可执行。无唯一实际窗口返回等待，不凭默认目标创建。结束制作不隐式停止 OBS 输出。
+创建或切换集合与视频写入要求全部视频输出明确空闲。播中修复和显式重置限于当前「Mizar 制播」集合。当前专用集合等待场景中仍有临时游戏捕获项目时，先完成清理再允许新输出。清理依据 OBS 当前集合提供的场景和来源 UUID，重启后也可执行。无唯一实际窗口返回等待，不凭默认目标创建。结束制作不隐式停止 OBS 输出。
 
-音频绑定提交当前修订与 OBS 输入 UUID，服务端按当前集合重新验证来源。应用选择按当前探测源重新枚举可用窗口，再解析提交的标识。音频模式切换只提交修订和目标模式。
+音频操作限定在「Mizar 制播」集合的受管输入。应用选择按当前探测源重新枚举可用窗口，再解析提交的标识。音频模式切换提交修订和目标模式。
 
-状态、检查、现有设备枚举和采集证据通过共享 OBS 连接异步读取，在配置写入队列外执行。跨代观察结果丢弃。`GET /local/v1/obs` 遇到代际变化返回 `409 obs_observation_changed`，客户端重新读取，不按断线或未准备处理。
+状态、检查、现有设备枚举和采集证据通过共享 OBS 连接异步读取，在配置写入队列外执行。跨代观察结果丢弃。`GET /local/v1/obs` 用 `rpcState` 表达断开、连接、初始化、就绪和集合切换，单独返回准备任务及 OBS 实际输出。客户端遇到刷新失败时保留最近一次快照，等待下一次查询。
 
 `programEvidence/captureDiagnostic` 区分节目是否对齐、来源启用、可选目标、尺寸及有限日志原因。场景变化标记 changed，查询失败保持未知；活动、尺寸、日志 `reported_success` 都不证明实际像素。敏感采证 GET 要求可信本机来源；无 Origin 的同源浏览器须同时满足 Fetch Metadata、Referrer、回环和本机 Host，不能仅凭缺 Origin 放行。支持包中的 OBS 日志收录与脱敏规则见[反馈契约](diagnostics-delivery.md)。
 

@@ -1,17 +1,21 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import {
   obsAudioBindingSchema,
-  type ObsAudioBindCommand,
   type ObsAudioRole,
   type ObsAudioRoutingStatus,
 } from '@mizar/protocol/obs';
 import type { ObsRpc } from './reconcile.js';
+import { renameObsJournal } from './atomic-rename.js';
 import { OBS_COLLECTION, obsObjects as records } from './desired-state.js';
 import { AUDIO_KINDS as audioKinds } from './audio.js';
-import { commentaryPreferenceSchema, type CommentaryPreference } from './remote-commentary.js';
+import {
+  commentaryPreferenceSchema,
+  legacyCommentaryPreferenceSchema,
+  type CommentaryPreference,
+} from './remote-commentary.js';
 
 const roles = ['game', 'remoteCommentary', 'microphone'] as const;
 const bindingsSchema = z.object({
@@ -20,19 +24,23 @@ const bindingsSchema = z.object({
   microphone: obsAudioBindingSchema.nullable(),
 });
 const stateSchema = z.object({
+  schemaVersion: z.literal(2),
   revision: z.string().uuid(),
   mode: z.enum(['desktop', 'independent']),
   desktop: obsAudioBindingSchema.nullable(),
   desktopMicrophone: obsAudioBindingSchema.nullable(),
   bindings: bindingsSchema,
   commentary: commentaryPreferenceSchema,
+  preferredMicrophone: z.string().min(1).nullable().default(null),
 });
-const legacySchema = stateSchema.omit({ mode: true, commentary: true }).extend({
-  desktop: obsAudioBindingSchema.nullable().default(null),
-  desktopMicrophone: obsAudioBindingSchema.nullable().default(null),
-  lastDesktop: obsAudioBindingSchema.nullable().default(null),
-  independentCommentaryDisabled: z.boolean().default(false),
-});
+const legacySchema = stateSchema
+  .omit({ schemaVersion: true, mode: true, commentary: true, preferredMicrophone: true })
+  .extend({
+    desktop: obsAudioBindingSchema.nullable().default(null),
+    desktopMicrophone: obsAudioBindingSchema.nullable().default(null),
+    lastDesktop: obsAudioBindingSchema.nullable().default(null),
+    independentCommentaryDisabled: z.boolean().default(false),
+  });
 export type ObsAudioPreferences = z.infer<typeof stateSchema>;
 type State = ObsAudioPreferences;
 type Input = { inputUuid: string; inputName: string; inputKind: string };
@@ -49,7 +57,39 @@ export class ObsAudioRouting {
   private persisted = false;
   private writes: Promise<unknown> = Promise.resolve();
   private loading: Promise<State> | undefined;
-  constructor(private readonly path: string) {}
+  private readonly path: string;
+  private readonly oldCommentaryPath: string;
+  private confirmed = false;
+
+  constructor(private readonly legacyPath: string) {
+    this.path = legacyPath.replace(/\.json$/, '.v2.json');
+    this.oldCommentaryPath = legacyPath.replace(/\.audio-routing\.json$/, '.commentary.json');
+  }
+
+  async confirmStartup() {
+    this.confirmed = true;
+    await this.preferences();
+    await this.retireLegacy();
+  }
+
+  private async retireLegacy() {
+    if (!this.confirmed || !this.persisted) return;
+    await rm(this.legacyPath, { force: true });
+    if (this.oldCommentaryPath !== this.legacyPath)
+      await rm(this.oldCommentaryPath, { force: true });
+  }
+
+  private async persist(next: State) {
+    await mkdir(dirname(this.path), { recursive: true });
+    const temp = `${this.path}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temp, `${JSON.stringify(next)}\n`, { mode: 0o600, flag: 'wx', flush: true });
+      await renameObsJournal(temp, this.path);
+      this.persisted = true;
+    } finally {
+      await rm(temp, { force: true });
+    }
+  }
   preferences(): Promise<State> {
     if (this.state) return Promise.resolve(this.state);
     this.loading ??= this.readPreferences().then((state) => (this.state = state));
@@ -65,36 +105,57 @@ export class ObsAudioRouting {
       }
     };
     try {
-      const saved = await read(this.path);
-      if (saved && typeof saved === 'object' && 'commentary' in saved) {
-        const state = stateSchema.parse(saved);
+      const current = await read(this.path);
+      if (current !== undefined) {
+        const state = stateSchema.parse(current);
         this.persisted = true;
         return state;
       }
-      const legacy = saved === undefined ? undefined : legacySchema.parse(saved);
-      const legacyPath = this.path.replace(/\.audio-routing\.json$/, '.commentary.json');
-      const commentary = legacyPath === this.path ? undefined : await read(legacyPath);
+      const saved = await read(this.legacyPath);
       const legacyCommentary =
-        commentary === undefined
-          ? undefined
-          : z.object({ preference: commentaryPreferenceSchema }).parse(commentary).preference;
-      return stateSchema.parse({
+        this.oldCommentaryPath === this.legacyPath ? undefined : await read(this.oldCommentaryPath);
+      const legacy = saved === undefined ? undefined : legacySchema.parse(saved);
+      const modern =
+        saved && typeof saved === 'object' && 'commentary' in saved
+          ? stateSchema
+              .omit({ schemaVersion: true })
+              .extend({ commentary: legacyCommentaryPreferenceSchema })
+              .parse(saved)
+          : undefined;
+      const managed = (binding: State['desktop']) =>
+        binding?.collection === OBS_COLLECTION ? binding : null;
+      const previousBindings = modern?.bindings ?? legacy?.bindings;
+      const state = stateSchema.parse({
+        schemaVersion: 2,
         revision: legacy?.revision ?? randomUUID(),
         mode:
-          legacy &&
+          modern?.mode ??
+          (legacy &&
           !legacy.desktop &&
           (legacy.lastDesktop ||
             legacy.independentCommentaryDisabled ||
             Object.values(legacy.bindings).some(Boolean))
             ? 'independent'
-            : 'desktop',
-        desktop: legacy?.desktop ?? legacy?.lastDesktop ?? null,
-        desktopMicrophone: legacy?.desktopMicrophone ?? null,
-        bindings: legacy?.bindings ?? { game: null, remoteCommentary: null, microphone: null },
-        commentary: legacyCommentary ?? {
-          mode: legacy?.independentCommentaryDisabled ? 'disabled' : 'autoTeamspeak',
+            : 'desktop'),
+        desktop: managed(legacy?.desktop ?? legacy?.lastDesktop ?? null),
+        desktopMicrophone: managed(legacy?.desktopMicrophone ?? null),
+        bindings: {
+          game: managed(previousBindings?.game ?? null),
+          remoteCommentary: null,
+          microphone: managed(previousBindings?.microphone ?? null),
         },
+        commentary:
+          modern?.commentary ??
+          (legacyCommentary === undefined
+            ? { mode: legacy?.independentCommentaryDisabled ? 'disabled' : 'autoTeamspeak' }
+            : z.object({ preference: legacyCommentaryPreferenceSchema }).parse(legacyCommentary)
+                .preference),
       });
+      if (saved !== undefined || legacyCommentary !== undefined) {
+        await this.persist(state);
+        await this.retireLegacy();
+      }
+      return state;
     } catch (error) {
       throw new Error('audio_routing_storage_invalid', { cause: error });
     }
@@ -120,16 +181,9 @@ export class ObsAudioRouting {
       if (this.state !== current) throw new Error('audio_revision_changed');
       if (JSON.stringify(current) === JSON.stringify(target) && this.persisted) return current;
       const next = stateSchema.parse({ ...target, revision: randomUUID() });
-      await mkdir(dirname(this.path), { recursive: true });
-      const temp = `${this.path}.${randomUUID()}.tmp`;
-      try {
-        await writeFile(temp, `${JSON.stringify(next)}\n`, { mode: 0o600 });
-        await rename(temp, this.path);
-      } finally {
-        await rm(temp, { force: true });
-      }
+      await this.persist(next);
+      await this.retireLegacy();
       this.state = next;
-      this.persisted = true;
       for (const listener of this.listeners) listener();
       return next;
     });
@@ -244,63 +298,5 @@ export class ObsAudioRouting {
       candidates: choices,
       findings,
     };
-  }
-  async bind(obs: ObsRpc, command: ObsAudioBindCommand, endpoint: string) {
-    const state = await this.preferences();
-    const collection = (await obs.call('GetSceneCollectionList')).currentSceneCollectionName;
-    if (
-      typeof collection !== 'string' ||
-      (collection === OBS_COLLECTION && command.role !== 'remoteCommentary')
-    )
-      throw new Error('audio_managed_roles_required');
-    if (state.revision !== command.revision) throw new Error('audio_revision_changed');
-    let binding: State['bindings'][ObsAudioRole] = null;
-    if (command.inputUuid) {
-      const current = await this.inputs(obs);
-      const input = current.candidates.find(
-        (candidate) => candidate.inputUuid === command.inputUuid,
-      );
-      if (!input || current.collection !== collection) throw new Error('audio_selection_changed');
-      if (
-        collection === OBS_COLLECTION &&
-        ['桌面声音', '游戏声音', '麦克风'].includes(input.inputName)
-      )
-        throw new Error('audio_binding_duplicate');
-      if (
-        roles.some(
-          (role) =>
-            role !== command.role &&
-            state.bindings[role]?.inputUuid === input.inputUuid &&
-            state.bindings[role]?.collection === current.collection,
-        )
-      )
-        throw new Error('audio_binding_duplicate');
-      binding = {
-        inputUuid: input.inputUuid,
-        inputKind: input.inputKind,
-        collection: current.collection,
-        endpoint,
-      };
-    }
-    if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== collection)
-      throw new Error('audio_selection_changed');
-    await this.save(state, {
-      ...state,
-      mode: collection === OBS_COLLECTION ? state.mode : 'independent',
-      bindings: { ...state.bindings, [command.role]: binding },
-      commentary:
-        command.role !== 'remoteCommentary'
-          ? state.commentary
-          : binding
-            ? {
-                mode: 'existingInput',
-                binding: {
-                  endpoint: binding.endpoint,
-                  collection: binding.collection,
-                  inputUuid: binding.inputUuid,
-                },
-              }
-            : { mode: 'disabled' },
-    });
   }
 }

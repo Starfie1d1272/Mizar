@@ -50,7 +50,11 @@ import { registerResourceLibrary } from './resource-store/routes.js';
 import { registerCompanionStaticWeb, registerResourceRuntime } from './resource-store/runtime.js';
 import { createObservationCommit } from './runtime/observation-commit.js';
 import { createObservationDriver } from './runtime/observation-driver.js';
-import { registerProductStop, registerRuntimeHealth } from './runtime/product-runtime.js';
+import {
+  registerProductStartupConfirmation,
+  registerProductStop,
+  registerRuntimeHealth,
+} from './runtime/product-runtime.js';
 import {
   createCompanionProgramRuntime,
   runtimeProjectionClock,
@@ -67,6 +71,7 @@ import {
   createRuntimeEvidenceStore,
 } from './support/runtime-evidence.js';
 import { registerSupportRuntime } from './support/runtime.js';
+import { diagnosticValue } from './support/session-journal.js';
 import { createOffRecorder } from './telemetry/capture-recorder.js';
 import { selectCstvSources } from './telemetry/cstv-source-manager.js';
 import { createObserverRuntime } from './telemetry/observer-runtime.js';
@@ -221,11 +226,14 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     configStore: obsConfigStore,
     adapter: obsAdapter,
     gameAudio,
+    confirmStartup: confirmObsStartup,
   } = createObsRuntime(app, {
     configPath: options.obsConfigPath,
     httpOrigin: `http://${options.host ?? '127.0.0.1'}:${options.port ?? 3000}`,
     appVersion: options.productRuntime?.appVersion ?? 'development',
   });
+  if (options.productRuntime && confirmObsStartup)
+    registerProductStartupConfirmation(app, options.productRuntime, confirmObsStartup);
   const bpPresentationSettings = registerBpPresentationRuntime(
     app,
     options.obsConfigPath,
@@ -301,6 +309,23 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     matchContextController,
     options.localTournamentPath,
   );
+  const retryPendingResources = () => {
+    queueMicrotask(() => {
+      void readResources()
+        ?.activatePending()
+        .catch((error: unknown) =>
+          app.log.warn(
+            {
+              event: 'resource',
+              stage: 'resource_pending_activation',
+              result: 'failure',
+              diagnostic: { error: diagnosticValue(error) },
+            },
+            '待启用官方素材切换失败。',
+          ),
+        );
+    });
+  };
   const production = createProduction({
     scenes: sceneController,
     obs: obsAdapter,
@@ -317,19 +342,18 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
       if (mode === 'live') options.updates?.yieldAutoDownload();
       else if (mode === 'preparation') {
         void options.updates?.resumeAutoDownload();
-        queueMicrotask(() => {
-          void readResources()
-            ?.activatePending()
-            .catch(() => {});
-        });
       }
     },
+    onResourceActivationAvailable: retryPendingResources,
     warn: (details, message) => app.log.warn(details, message),
     error: (details, message) => app.log.error(details, message),
   });
   obsAdapter?.setOnOutputActivity((busy) => {
     if (busy) options.updates?.yieldAutoDownload();
-    else void options.updates?.resumeAutoDownload();
+    else {
+      void options.updates?.resumeAutoDownload();
+      retryPendingResources();
+    }
   });
   connectWebsiteRuntime({
     projections: projectionCoordinator,

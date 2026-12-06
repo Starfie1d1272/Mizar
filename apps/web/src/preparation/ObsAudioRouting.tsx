@@ -10,7 +10,7 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
   const [commentary, setCommentary] = useState<{
     revision: string;
     preference: {
-      mode: 'autoTeamspeak' | 'application' | 'existingInput' | 'disabled';
+      mode: 'autoTeamspeak' | 'application' | 'disabled';
       window?: string;
     };
   } | null>(null);
@@ -22,7 +22,6 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
     candidates: { uuid: string; label: string }[];
   } | null>(null);
   const [application, setApplication] = useState('');
-  const [existingInput, setExistingInput] = useState('');
   // This is only a suggested target; no OBS configuration changes until confirmed.
   const [targetMode, setTargetMode] = useState<'desktop' | 'independent'>('desktop');
   const targetInitialized = useRef(false);
@@ -94,22 +93,6 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
     if (current.mode === 'independent') await prepareCommentary();
     else setMessage('已保存独立分路的解说应用。');
   }
-  async function bindExistingInput() {
-    if (!status || !existingInput) return;
-    const response = await fetch('/operator/obs/audio-routing', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        revision: status.revision,
-        role: 'remoteCommentary',
-        inputUuid: existingInput,
-      }),
-    });
-    if (!response.ok) throw new Error('来源绑定未确认，请刷新后重试。');
-    const [current] = await Promise.all([refresh(), refreshCommentary()]);
-    if (current.mode === 'independent') await prepareCommentary();
-    else setMessage('已保存独立分路的 OBS 解说来源。');
-  }
   async function prepareCommentary() {
     const configured = await fetch('/operator/obs/commentary-prepare', { method: 'POST' });
     if (!configured.ok) {
@@ -132,7 +115,6 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
       setTargetMode(current.mode === 'desktop' ? 'independent' : 'desktop');
     }
     setStatus(current);
-    setExistingInput('');
     return current;
   }
   async function run(action: () => Promise<unknown>) {
@@ -281,7 +263,6 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
                   application: commentary.preference.window
                     ? `已选择应用：${commentary.preference.window.split(':')[0]!.replaceAll('#3A', ':').replaceAll('#22', '#')}`
                     : '已选择应用',
-                  existingInput: '已选择 OBS 来源',
                   disabled: '已停用',
                 } as const
               )[commentary.preference.mode]
@@ -333,29 +314,6 @@ export function ObsAudioRouting({ outputActive }: { outputActive: boolean }) {
               <p>未检测到应用窗口，请启动应用后重新读取。</p>
             )}
           </div>
-        )}
-        {status?.collection === 'Mizar 制播' && (
-          <details>
-            <summary>选择已有 OBS 来源</summary>
-            <Select
-              label="OBS 解说来源"
-              value={existingInput}
-              disabled={busy}
-              onChange={(event) => setExistingInput(event.target.value)}
-            >
-              <option value="">请选择来源</option>
-              {status.candidates
-                .filter(({ name }) => !['桌面声音', '游戏声音', '麦克风'].includes(name))
-                .map(({ uuid, name }) => (
-                  <option key={uuid} value={uuid}>
-                    {name}
-                  </option>
-                ))}
-            </Select>
-            <Button disabled={busy || !existingInput} onClick={() => void run(bindExistingInput)}>
-              绑定来源
-            </Button>
-          </details>
         )}
         {status?.mode === 'independent' && (
           <>

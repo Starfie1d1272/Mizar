@@ -1,19 +1,16 @@
 import { z } from 'zod';
 import type { ObsRpc } from './reconcile.js';
 
-const binding = z
-  .object({
-    endpoint: z.string().min(1),
-    collection: z.string().min(1),
-    inputUuid: z.string().min(1),
-  })
-  .strict();
 export const commentaryPreferenceSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('autoTeamspeak') }).strict(),
   z.object({ mode: z.literal('application'), window: z.string().min(1) }).strict(),
-  z.object({ mode: z.literal('existingInput'), binding }).strict(),
   z.object({ mode: z.literal('disabled') }).strict(),
 ]);
+export const legacyCommentaryPreferenceSchema = z
+  .union([commentaryPreferenceSchema, z.object({ mode: z.literal('existingInput') })])
+  .transform((value): z.infer<typeof commentaryPreferenceSchema> =>
+    value.mode === 'existingInput' ? { mode: 'autoTeamspeak' } : value,
+  );
 export type CommentaryPreference = z.infer<typeof commentaryPreferenceSchema>;
 type Candidate = { window: string; label: string };
 

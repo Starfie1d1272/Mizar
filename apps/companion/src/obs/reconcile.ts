@@ -791,7 +791,14 @@ export async function switchObsScene(
         options.signal?.addEventListener('abort', cancel, { once: true });
       });
     }
-    await obs.call('SetCurrentProgramScene', { sceneName: name });
+    try {
+      await obs.call('SetCurrentProgramScene', { sceneName: name });
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== 'OBS request timeout') throw error;
+      assertCurrent();
+      const state = await obs.call('GetCurrentProgramScene');
+      if (state.currentProgramSceneName !== name) throw error;
+    }
     assertCurrent();
     options.onStarted?.();
     let verifiedScene = false;

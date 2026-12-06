@@ -80,40 +80,39 @@ describe('Stage 1 OBS & finish UX', () => {
 
   it.each([
     ['aborts finish if stopping the selected output fails', false],
-    ['drops stop selections when OBS restarts the outputs', true],
+    ['requires fresh confirmation and retains both stop selections after OBS restarts', true],
   ] as const)('%s', async (_, restartOutputs) => {
     let failStop = false;
     let restarted = false;
     let readRestarted = false;
     const stopCalls: unknown[] = [];
     const finishCalls: unknown[] = [];
+    const stopped = { stream: false, record: false };
+    const outputs = () => ({
+      streamDestination: 'configured',
+      preparation: null,
+      stream: {
+        active: !stopped.stream,
+        ownedBySession: !restarted && !stopped.stream,
+        phase: stopped.stream ? 'idle' : 'active',
+        pending: null,
+        revision: stopped.stream ? 's-stopped' : restarted ? 's2' : 's1',
+      },
+      record: {
+        active: !stopped.record,
+        ownedBySession: false,
+        phase: stopped.record ? 'idle' : 'active',
+        pending: null,
+        revision: stopped.record ? 'r-stopped' : restarted ? 'r2' : 'r1',
+      },
+    });
 
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
         if (url === '/local/v1/obs/outputs') {
           readRestarted = restarted;
-          return new Response(
-            JSON.stringify({
-              streamDestination: 'configured',
-              preparation: null,
-              stream: {
-                active: true,
-                ownedBySession: !restarted,
-                phase: 'active',
-                pending: null,
-                revision: restarted ? 's2' : 's1',
-              },
-              record: {
-                active: true,
-                ownedBySession: false,
-                phase: 'active',
-                pending: null,
-                revision: restarted ? 'r2' : 'r1',
-              },
-            }),
-            { status: 200 },
-          );
+          return new Response(JSON.stringify(outputs()), { status: 200 });
         }
         if (url === '/local/v1/mixer') {
           return new Response(
@@ -162,35 +161,15 @@ describe('Stage 1 OBS & finish UX', () => {
           );
         }
         if (url === '/operator/obs/output') {
-          stopCalls.push(JSON.parse(String(init?.body)));
+          const stop = JSON.parse(String(init?.body)) as { output: 'stream' | 'record' };
+          stopCalls.push(stop);
           if (failStop) {
             return new Response(JSON.stringify({ message: '停止直播失败，请重试。' }), {
               status: 500,
             });
           }
-          return new Response(
-            JSON.stringify({
-              outputs: {
-                streamDestination: 'configured',
-                preparation: null,
-                stream: {
-                  active: false,
-                  ownedBySession: false,
-                  phase: 'idle',
-                  pending: null,
-                  revision: 's2',
-                },
-                record: {
-                  active: true,
-                  ownedBySession: false,
-                  phase: 'active',
-                  pending: null,
-                  revision: 'r1',
-                },
-              },
-            }),
-            { status: 200 },
-          );
+          stopped[stop.output] = true;
+          return new Response(JSON.stringify({ outputs: outputs() }), { status: 200 });
         }
         if (url === '/operator/production') {
           finishCalls.push(JSON.parse(String(init?.body)));
@@ -228,10 +207,18 @@ describe('Stage 1 OBS & finish UX', () => {
       await act(async () => {
         await vi.waitFor(() => expect(readRestarted).toBe(true), { timeout: 2000 });
       });
-      expect(checkboxes.map(({ checked }) => checked)).toEqual([false, false]);
-      expect(confirmBtn.textContent).toBe('结束本次制作');
+      expect(checkboxes.map(({ checked }) => checked)).toEqual([true, true]);
+      expect(confirmBtn.textContent).toBe('重新确认 OBS 输出');
       await act(async () => confirmBtn.click());
       expect(stopCalls).toEqual([]);
+      expect(finishCalls).toHaveLength(0);
+      expect(confirmBtn.textContent).toBe('下播并结束制作');
+
+      await act(async () => confirmBtn.click());
+      expect(stopCalls).toEqual([
+        { output: 'stream', action: 'stop', expectedRevision: 's2' },
+        { output: 'record', action: 'stop', expectedRevision: 'r2' },
+      ]);
       expect(finishCalls).toHaveLength(1);
       return;
     }

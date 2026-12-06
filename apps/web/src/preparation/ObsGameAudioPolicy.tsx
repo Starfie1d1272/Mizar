@@ -7,7 +7,6 @@ type Status = {
   desktopMix?: boolean;
   revision: string;
   policy: Policy;
-  ownership: 'idle' | 'intent' | 'owned' | 'held';
 };
 function readStatus(value: unknown): Status {
   const next = value as Status | null;
@@ -15,7 +14,6 @@ function readStatus(value: unknown): Status {
     !next ||
     typeof next.ready !== 'boolean' ||
     typeof next.revision !== 'string' ||
-    !['idle', 'intent', 'owned', 'held'].includes(next.ownership) ||
     !obsGameAudioPolicySchema.safeParse(next.policy).success
   )
     throw new Error('无法读取中场音频设置。');
@@ -142,9 +140,7 @@ export function ObsGameAudioPolicy() {
         只调整已绑定的游戏来源，不调整解说和麦克风来源。默认保持游戏音量不变；请在 OBS
         核对实际声音。
       </p>
-      <p>
-        比赛恢复时，系统会尝试恢复中场前的游戏音量或静音状态。中场期间人工调整或连接状态无法确认时，系统会停止自动控制，保留当前状态并提示处理。
-      </p>
+      <p>比赛期间的手动调整会保存为正常混音。中场期间可以临时调整，恢复比赛后自动应用正常混音。</p>
       <Select
         label="中场策略"
         value={mode}
@@ -193,20 +189,6 @@ export function ObsGameAudioPolicy() {
       >
         保存中场策略
       </Button>
-      {status?.ownership === 'held' && (
-        <p role="status">
-          游戏音频的自动控制已暂停。请在比赛恢复后先在 OBS 手动恢复游戏音量与静音状态，然后{' '}
-          <Button
-            disabled={busy}
-            onClick={() =>
-              void send('/operator/obs/game-audio-release', { revision: status.revision })
-            }
-          >
-            恢复自动控制
-          </Button>
-          。
-        </p>
-      )}
       {message && <p role={message.error ? 'alert' : 'status'}>{message.text}</p>}
     </div>
   );

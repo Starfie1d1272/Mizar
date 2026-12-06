@@ -472,7 +472,7 @@ it('finishes preparation after HTTP disconnect and joins retries to the same tas
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const ensure = vi.spyOn(r.adapter, 'ensure').mockImplementation(async (_scene, valid) => {
+  const ensure = vi.spyOn(r.adapter, 'prepare').mockImplementation(async (_scene, valid) => {
     await gate;
     expect(valid?.()).toBe(true);
     return [];

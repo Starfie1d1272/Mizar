@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { guardedPreparationWrites, type ObsRpc } from './reconcile.js';
+import { assertNoVideoOutput } from './video-transaction.js';
 import {
   audioDeviceSelector,
   audioSourceUuid,
@@ -203,10 +204,63 @@ export async function readAudioDevices(obs: ObsRpc) {
   };
 }
 
+/** Reconcile only the reserved WASAPI microphone's selector. OBS keeps gain and mute. */
+export async function reconcileMicrophone(
+  obs: ObsRpc,
+  preferred: string | null,
+  savePreference: (preferred: string) => Promise<void>,
+) {
+  if (!obs.managedInputIdentity) return null;
+  const identity = await obs.managedInputIdentity(roles.microphone.name);
+  if (!identity || identity.kind !== roles.microphone.kind) return null;
+  const args = { inputUuid: identity.uuid };
+  const current = row.parse((await obs.call('GetInputSettings', args)).inputSettings).device_id;
+  const selected = typeof current === 'string' && current ? current : 'default';
+  const deviceId = preferred ?? selected;
+  const items = z
+    .array(z.object({ itemName: z.string(), itemValue: z.string(), itemEnabled: z.boolean() }))
+    .parse(
+      (
+        await obs.call('GetInputPropertiesListPropertyItems', {
+          ...args,
+          propertyName: 'device_id',
+        })
+      ).propertyItems,
+    )
+    .filter((item) => item.itemEnabled && item.itemValue !== '');
+  const available = items.some((item) => item.itemValue !== 'default');
+  const chosen =
+    deviceId === 'default' || items.some((item) => item.itemValue === deviceId)
+      ? deviceId
+      : 'default';
+  if (preferred === null) await savePreference(deviceId);
+  if (selected !== chosen) {
+    await obs.call('SetInputSettings', {
+      ...args,
+      inputSettings: { device_id: chosen },
+      overlay: true,
+    });
+    const after = row.parse((await obs.call('GetInputSettings', args)).inputSettings);
+    if (after.device_id !== chosen) throw new Error('audio_microphone_unconfirmed');
+  }
+  return {
+    preferred: deviceId,
+    actual:
+      items.find((item) => item.itemValue === chosen)?.itemName ??
+      (chosen === 'default' ? 'OBS 默认设备' : chosen),
+    reason: !available
+      ? ('unavailable' as const)
+      : chosen !== deviceId
+        ? ('preferred_unavailable' as const)
+        : null,
+  };
+}
+
 export async function setAudioDevice(
   obs: ObsRpc,
   command: AudioDeviceCommand,
   verifyRoute?: (uuid: string) => Promise<void>,
+  commitPreference?: () => Promise<void>,
 ) {
   const before = await readAudioDevices(obs);
   const device = before.devices.find((item) => item.role === command.role)!;
@@ -215,8 +269,10 @@ export async function setAudioDevice(
     !device.candidates.some((item) => item.id === command.deviceId)
   )
     throw new Error('audio_devices_changed');
-  if (device.deviceId === command.deviceId) return before;
+  await assertNoVideoOutput(obs);
   await verifyRoute?.(device.uuid);
+  await commitPreference?.();
+  if (device.deviceId === command.deviceId) return before;
   await guardedPreparationWrites(obs).call('SetInputSettings', {
     inputUuid: device.uuid,
     inputSettings: { device_id: command.deviceId },

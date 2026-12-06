@@ -38,6 +38,7 @@ async function obsServer(password?: string) {
   const sockets = new Set<WebSocket>();
   const masks: number[] = [];
   const requests: { socket: number; type: string }[] = [];
+  const notReady = new Map<string, number>();
   const stalled: (() => void)[] = [];
   let connections = 0;
   let stall: string | undefined;
@@ -66,6 +67,16 @@ async function obsServer(password?: string) {
       }
       if (op !== 6) return;
       requests.push({ socket: id, type: d.requestType });
+      const unavailable = notReady.get(d.requestType) ?? 0;
+      if (unavailable > 0) {
+        notReady.set(d.requestType, unavailable - 1);
+        send(7, {
+          requestId: d.requestId,
+          requestType: d.requestType,
+          requestStatus: { result: false, code: 207 },
+        });
+        return;
+      }
       if (d.requestType === 'StopStream') stream = false;
       if (d.requestType === 'StopRecord') record = false;
       if (d.requestType === 'StartRecord') record = true;
@@ -110,6 +121,7 @@ async function obsServer(password?: string) {
     masks,
     requests,
     stalled,
+    notReady,
     stall: (type: string) => {
       stall = type;
     },
@@ -156,6 +168,47 @@ it('shares concurrent identification and advances the epoch on disconnect and re
   expect(connection.connected).toBe(false);
   await vi.waitFor(() => expect(connection.connected).toBe(true), { timeout: 2700 });
   expect(connection.epoch).toBeGreaterThan(disconnectedEpoch);
+  expect(server.connections).toBe(2);
+});
+
+it('shares cold OBS readiness and caches GetVersion for the current connection', async () => {
+  const server = await obsServer();
+  server.notReady.set('GetSceneCollectionList', 2);
+  const { connection } = await configAt(server.port);
+  const opening = connection.connect();
+  await vi.waitFor(() => expect(connection.state).toBe('initializing'));
+  expect(connection.authenticated).toBe(true);
+  expect(connection.connected).toBe(false);
+  await Promise.all([opening, connection.connect(true), connection.connect()]);
+  await Promise.all([connection.call('GetVersion'), connection.call('GetVersion')]);
+  expect(connection.state).toBe('ready');
+  expect(server.connections).toBe(1);
+  expect(server.requests.filter(({ type }) => type === 'GetVersion')).toHaveLength(1);
+  expect(server.requests.filter(({ type }) => type === 'GetSceneCollectionList')).toHaveLength(3);
+});
+
+it('pauses ordinary RPC on collection change and explicit check wakes reconnect backoff', async () => {
+  const server = await obsServer();
+  const { connection } = await configAt(server.port);
+  await connection.connect();
+  const epoch = connection.epoch;
+  server.emit('CurrentSceneCollectionChanging', EventSubscription.Config, {
+    sceneCollectionName: 'Mizar 制播',
+  });
+  await vi.waitFor(() => expect(connection.state).toBe('switching'));
+  await expect(
+    connection.call('GetCurrentProgramScene', undefined, { epoch }),
+  ).rejects.toMatchObject({ code: 207 });
+  expect(server.requests.filter(({ type }) => type === 'GetCurrentProgramScene')).toHaveLength(0);
+  server.emit('CurrentSceneCollectionChanged', EventSubscription.Config, {
+    sceneCollectionName: 'Mizar 制播',
+  });
+  await connection.connect();
+  expect(connection.state).toBe('ready');
+  server.disconnect();
+  await vi.waitFor(() => expect(connection.state).toBe('disconnected'));
+  await expect(connection.connect()).rejects.toThrow();
+  await connection.connect(true);
   expect(server.connections).toBe(2);
 });
 
