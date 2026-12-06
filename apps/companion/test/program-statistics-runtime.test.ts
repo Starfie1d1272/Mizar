@@ -507,21 +507,26 @@ it('keeps frozen halftime scores by historical sides after a side swap', async (
       },
     },
   };
+  const fact = (
+    player: ProgramProjection['players'][number],
+    entryId: string,
+    side: 'CT' | 'T',
+  ): ProgramRegulationBreakProjection['players'][number] => ({
+    sourcePlayerId: player.sourcePlayerId,
+    entryId,
+    side,
+    displayName: player.displayName,
+    avatarUrl: player.avatarUrl,
+    kills: player.matchStats?.kills ?? null,
+    assists: player.matchStats?.assists ?? null,
+    deaths: player.matchStats?.deaths ?? null,
+    statistics: player.statistics,
+  });
   const breakFor = (players: ProgramProjection['players']): ProgramRegulationBreakProjection => ({
     boundary: 'halftime',
     mapEpoch: base.cursor.mapEpoch,
     score: { ct: 7, t: 5 },
-    players: players.map((player) => ({
-      sourcePlayerId: player.sourcePlayerId,
-      entryId: entryA,
-      side: 'CT' as const,
-      displayName: player.displayName,
-      avatarUrl: player.avatarUrl,
-      kills: player.matchStats?.kills ?? null,
-      assists: player.matchStats?.assists ?? null,
-      deaths: player.matchStats?.deaths ?? null,
-      statistics: player.statistics,
-    })),
+    players: players.map((player) => fact(player, entryA, 'CT')),
   });
   const store = new ProgramPresentationStore();
   store.update(
@@ -549,6 +554,30 @@ it('keeps frozen halftime scores by historical sides after a side swap', async (
     score: { a: null, b: null },
     players: { a: [], b: [] },
   });
+
+  // Contradictory historical sides cannot be repaired by the other team's proof.
+  const ctPlayers = base.players.filter((player) => player.side === 'CT');
+  const tPlayers = base.players.filter((player) => player.side === 'T');
+  store.update(
+    {
+      ...swapped,
+      cursor: { ...swapped.cursor, runtimeSeq: swapped.cursor.runtimeSeq + 2 },
+      regulationBreaks: {
+        halftime: {
+          boundary: 'halftime',
+          mapEpoch: base.cursor.mapEpoch,
+          score: { ct: 7, t: 5 },
+          players: [
+            ...ctPlayers.slice(0, 2).map((player) => fact(player, entryA, 'CT')),
+            ...tPlayers.slice(0, 2).map((player) => fact(player, entryA, 'T')),
+            ...tPlayers.slice(2, 3).map((player) => fact(player, entryB, 'T')),
+          ],
+        },
+      },
+    },
+    'r',
+  );
+  expect(store.get().halftime?.score).toEqual({ a: null, b: null });
 });
 
 it('freezes R12 regulation break in Core without R13 contamination and clears on new mapEpoch', async () => {

@@ -164,13 +164,17 @@ export class MusicDirector implements MusicMixerControl {
     if (
       this.yieldedPhase !== null &&
       (this.yieldedPhase.phase !== truth.phase || this.yieldedPhase.map !== map)
-    )
+    ) {
       this.yieldedPhase = null;
+      if (this.store.state.sources.bgm) this.resumeLayers.add('bgm');
+    }
     if (
       this.yieldedStingerPhase !== null &&
       (this.yieldedStingerPhase.phase !== truth.phase || this.yieldedStingerPhase.map !== map)
-    )
+    ) {
       this.yieldedStingerPhase = null;
+      if (this.store.state.sources.stinger) this.resumeLayers.add('stinger');
+    }
   }
   private resetPlaybackIntent() {
     this.pendingOpening = null;
@@ -1209,9 +1213,7 @@ export class MusicDirector implements MusicMixerControl {
   private async holdForPreviewControl(valid: () => boolean) {
     if (!valid()) return;
     if (!this.manual) return this.holdForObsControl();
-    await this.store.update((state) => {
-      if (valid()) state.stingerHeld = true;
-    });
+    this.yieldedStingerPhase = this.yieldScope();
   }
   private async observeHeldPlayback(obs: MusicDevice, valid: () => boolean) {
     this.status.stinger = null;
@@ -1382,9 +1384,9 @@ export class MusicDirector implements MusicMixerControl {
     let mute = initialMute;
     const resuming = this.resumeLayers.has(layer);
     if (resuming) {
-      await device.setMute({ ...args, muted: false });
+      await device.setMute({ ...args, muted: this.store.state.muted });
       this.resumeLayers.delete(layer);
-      mute = false;
+      mute = this.store.state.muted;
     }
     const state = media.state;
     if (layer === 'bgm') this.setBgmStatus(media, saved?.track);

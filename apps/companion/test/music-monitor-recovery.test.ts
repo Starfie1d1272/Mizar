@@ -869,21 +869,27 @@ test('OBS external control yields only the current phase while explicit stop sta
   assert.equal(rig.store.state.holdReason, undefined);
   assert.deepEqual(writes, []);
 
-  // Entering the next phase clears the runtime yield and resumes automatic music.
-  mediaState = 'playing';
+  // The next phase resumes automatic music even while OBS is still paused.
   phase = 'halftime';
   for (let i = 0; i < 6; i++) await rig.tick(1000);
   assert.equal(rig.director.get().held, false);
+  assert.equal(mediaState, 'playing');
   assert.equal(rig.store.state.bgm?.track.id, halftimeTrack.id);
 
-  // An external mute yields in the new phase as well.
+  // External mute also yields only for the current phase; the next phase
+  // restores the mixer according to Mizar's own mute state.
   mediaMuted = true;
   writes.length = 0;
   await rig.tick();
   assert.equal(rig.director.get().held, true);
   assert.equal(rig.store.state.held, false);
   assert.deepEqual(writes, []);
-  mediaMuted = false;
+  phase = 'warmup';
+  for (let i = 0; i < 6; i++) await rig.tick(1000);
+  assert.equal(rig.director.get().held, false);
+  assert.equal(mediaMuted, false);
+  assert.equal(mediaState, 'playing');
+  assert.equal(rig.store.state.bgm?.track.id, waitingTrack.id);
 
   // Explicit stop survives further phase changes until resume.
   await rig.director.command('stop');

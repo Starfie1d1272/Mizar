@@ -202,23 +202,31 @@ export class ProgramPresentationStore {
             statistics: structuredClone(player.statistics),
           }));
       // Only the players frozen in the Core break can prove the historical side.
-      const historicalSide = (entryId: string): 'CT' | 'T' | null => {
+      const historicalSide = (entryId: string): 'CT' | 'T' | 'missing' | 'conflict' => {
         const sides = new Set(
           coreBreak.players
             .filter((player) => player.entryId === entryId)
             .map((player) => player.side),
         );
-        return sides.size === 1 ? [...sides][0]! : null;
+        if (sides.size === 0) return 'missing';
+        if (sides.size > 1) return 'conflict';
+        return [...sides][0]!;
       };
-      let sideA = historicalSide(entryA);
-      let sideB = historicalSide(entryB);
-      if (sideA !== null && sideA === sideB) {
-        sideA = null;
-        sideB = null;
-      } else if (sideA !== null) {
-        sideB = sideA === 'CT' ? 'T' : 'CT';
-      } else if (sideB !== null) {
-        sideA = sideB === 'CT' ? 'T' : 'CT';
+      const historicalA = historicalSide(entryA);
+      const historicalB = historicalSide(entryB);
+      let sideA: 'CT' | 'T' | null = null;
+      let sideB: 'CT' | 'T' | null = null;
+      if (historicalA !== 'conflict' && historicalB !== 'conflict' && historicalA !== historicalB) {
+        if (historicalA === 'missing' && historicalB !== 'missing') {
+          sideA = historicalB === 'CT' ? 'T' : 'CT';
+          sideB = historicalB;
+        } else if (historicalB === 'missing' && historicalA !== 'missing') {
+          sideA = historicalA;
+          sideB = historicalA === 'CT' ? 'T' : 'CT';
+        } else if (historicalA !== 'missing' && historicalB !== 'missing') {
+          sideA = historicalA;
+          sideB = historicalB;
+        }
       }
       this.value.halftime = {
         matchId: p.match.matchId,
