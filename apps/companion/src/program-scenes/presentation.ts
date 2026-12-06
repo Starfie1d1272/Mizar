@@ -128,9 +128,6 @@ export class ProgramPresentationStore {
   private readonly finalLineups = new Map<number, { a: string[]; b: string[] }>();
   private value: ProgramPresentation = this.empty();
 
-  constructor(
-    private readonly onBreakStatistics?: (snapshot: MapSummary, settledRounds: number) => void,
-  ) {}
   private empty(): ProgramPresentation {
     return {
       schemaVersion: 'mizar.program-presentation.v2',
@@ -146,6 +143,9 @@ export class ProgramPresentationStore {
       next: null,
     };
   }
+  constructor(
+    private readonly onBreakStatistics?: (snapshot: MapSummary, settledRounds: number) => void,
+  ) {}
   update(p: ProgramProjection, _contextRevision: string): void {
     void _contextRevision; // Ordinary metadata refreshes do not discard frozen map summaries.
     const key =

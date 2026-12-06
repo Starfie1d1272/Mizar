@@ -229,6 +229,26 @@ export class ProgramDirector {
     return programTransition(from, to).durationMs + this.timings.switchBudgetMs;
   }
 
+  private bpRecapMs(): number {
+    return Math.max(
+      this.timings.bpFinalMs,
+      this.bp.revealDurationMs() + this.timings.bpRevealSettleMs,
+    );
+  }
+
+  private bpRecapFits(p: ProgramProjection, active: ProgramSceneId): boolean {
+    return (
+      p.map.roundNumber === 0 &&
+      p.round?.phase === 'freezetime' &&
+      p.clock?.phase === 'freezetime' &&
+      (p.clock.endsInSeconds ?? 0) * 1000 >=
+        this.timings.hudLeadMs +
+          this.takeBudget(active, 'bp') +
+          this.takeBudget('bp', 'gameplay') +
+          this.bpRecapMs()
+    );
+  }
+
   private hudDue(p: ProgramProjection, active: ProgramSceneId): boolean {
     return (
       p.round?.phase === 'live' ||
@@ -335,23 +355,10 @@ export class ProgramDirector {
     }
     const remaining = seconds * 1000;
     const toGame = this.timings.hudLeadMs + this.takeBudget('matchup', 'gameplay');
-    const recapMs = Math.max(
-      this.timings.bpFinalMs,
-      this.bp.revealDurationMs() + this.timings.bpRevealSettleMs,
-    );
-    if (active === 'bp' && this.introStarted && this.elapsed < recapMs)
+    if (active === 'bp' && this.introStarted && this.elapsed < this.bpRecapMs())
       return wait('gameplay', '等待首回合 BP 回顾结束。');
     const introBudget = remaining - toGame - this.takeBudget(active, 'matchup');
-    if (
-      !this.introStarted &&
-      bpReady() &&
-      this.isOutputLive() &&
-      remaining >=
-        this.timings.hudLeadMs +
-          this.takeBudget(active, 'bp') +
-          this.takeBudget('bp', 'gameplay') +
-          recapMs
-    )
+    if (!this.introStarted && bpReady() && this.isOutputLive() && this.bpRecapFits(p, active))
       return { ...take('bp'), replayBp: true };
     if (introBudget >= this.timings.shortIntroMs) {
       this.view.introDurationMs = Math.min(introBudget, this.timings.introMs);
@@ -466,8 +473,10 @@ export class ProgramDirector {
         return false;
       if (target === 'bp' && !this.isOutputLive()) return false;
       if (phase === 'gameplay') {
+        const activeScene = this.scenes.get().active;
         if (sceneRequestScope(current) !== requestScope) return false;
-        if (target !== 'gameplay' && this.hudDue(current, this.scenes.get().active)) return false;
+        if (target !== 'gameplay' && this.hudDue(current, activeScene)) return false;
+        if (decision.replayBp && !this.bpRecapFits(current, activeScene)) return false;
       }
       return true;
     };
