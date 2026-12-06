@@ -82,6 +82,14 @@ export class ObsConfigStore {
   constructor(private readonly filePath: string) {
     this.managedResources = new ManagedObsResources(`${filePath}.collection.json`);
   }
+  async hasSavedConfig(): Promise<boolean> {
+    try {
+      validateObsConfig(JSON.parse(await readFile(this.filePath, 'utf8')));
+      return true;
+    } catch {
+      return this.managedResources.hasSavedCollection().catch(() => false);
+    }
+  }
   async read(): Promise<ObsConfig> {
     try {
       return validateObsConfig(JSON.parse(await readFile(this.filePath, 'utf8')) as unknown);

@@ -1,7 +1,6 @@
-import { AUDIO_KINDS, obsRecordArray } from './audio.js';
+import { obsRecordArray } from './audio.js';
 import type { ObsAudioPreferences } from './audio-routing.js';
 import { OBS_CAPTURE_INPUT, OBS_COLLECTION, obsDesiredScenes } from './desired-state.js';
-import { CAPTURE_AUDIO_KINDS } from './managed-audio.js';
 import { commentaryWindows, isTeamspeak } from './remote-commentary.js';
 import type { ObsAudioBinding } from '@mizar/protocol/obs';
 import type { ObsRpc } from './reconcile.js';
@@ -64,16 +63,14 @@ export async function planAudioBindings(
   });
   const registered = async (saved: ObsAudioBinding | null, name: string) => {
     if (!saved || saved.collection !== OBS_COLLECTION || saved.endpoint !== endpoint) return null;
-    if (inputs.some((it) => it.inputUuid === saved.inputUuid && it.inputKind === saved.inputKind))
-      return saved;
     const managed = await obs.managedInputIdentity?.(name);
     if (
       managed &&
       inputs.some((it) => it.inputUuid === managed.uuid && it.inputKind === managed.kind)
     )
       return binding(managed.uuid, managed.kind);
-    if (reset || (managed?.uuid === saved.inputUuid && managed.kind === saved.inputKind))
-      return null;
+    if (!inputs.some((it) => it.inputName === name)) return null;
+    if (reset) return null;
     throw new Error('audio_binding_changed');
   };
   const managed = async ([name, kind]: readonly [string, string]) => {
@@ -151,7 +148,7 @@ export async function planAudioBindings(
   };
 }
 
-/** Resolve only the selected application, a unique TeamSpeak window, or an exact existing UUID. */
+/** Resolve only the selected application, a unique TeamSpeak window, or the owned commentary input. */
 export async function resolveCommentary(
   obs: ObsRpc,
   endpoint: string,
@@ -161,19 +158,6 @@ export async function resolveCommentary(
 > {
   const preference = state.commentary;
   if (preference.mode === 'disabled') return null;
-  if (preference.mode === 'existingInput') {
-    if (
-      preference.binding.collection !== OBS_COLLECTION ||
-      preference.binding.endpoint !== endpoint
-    )
-      return null;
-    const inputs = obsRecordArray((await obs.call('GetInputList')).inputs);
-    const input = inputs.find((row) => row.inputUuid === preference.binding.inputUuid);
-    const kind = String(input?.inputKind);
-    return AUDIO_KINDS.has(kind) || CAPTURE_AUDIO_KINDS.has(kind)
-      ? { binding: { ...preference.binding, inputKind: kind } }
-      : null;
-  }
   const inputs = obsRecordArray((await obs.call('GetInputList')).inputs);
   const ownedProcessSource = async (name: string) => {
     const role = await obs.managedInputIdentity?.(name);

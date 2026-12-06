@@ -100,7 +100,7 @@ export class ObsOutputController {
   private reading: Promise<void> | undefined;
   private closed = false;
   private ready = false;
-  private hasConnected = false;
+  private initializedEpoch: number | undefined;
   private programIdentity: { endpoint: string; collection: string; scene: string } | undefined;
   private outputVersion = 0;
   private configurationVersion = 0;
@@ -129,8 +129,8 @@ export class ObsOutputController {
         | 'collection'
         | 'collection-changing'
         | 'disconnected'
-        | 'reconnected'
-        | 'outputs-idle',
+        | 'outputs-idle'
+        | 'reconnected',
       name?: string,
       sceneName?: string,
     ) => void = () => undefined,
@@ -409,7 +409,7 @@ export class ObsOutputController {
       this.subscriptions.push(stop);
       return stop;
     };
-    const current = () => !this.closed && client.connected;
+    const current = () => !this.closed && client.authenticated;
     subscribe('StreamStateChanged', (event) => {
       if (current()) this.event('stream', event);
     });
@@ -449,6 +449,7 @@ export class ObsOutputController {
         this.mediaInputUuids.clear();
         this.configurationVersion++;
         this.warmupCollectionChanging = true;
+        this.ready = false;
         this.observeProgram('collection-changing', event.sceneCollectionName);
       }
     });
@@ -565,16 +566,20 @@ export class ObsOutputController {
                 : `name:${scene.currentProgramSceneName}`,
           }
         : undefined;
-    if (this.hasConnected)
+    const reconnected = this.initializedEpoch !== undefined && this.initializedEpoch !== epoch;
+    const collectionChanged = this.warmupCollectionChanging;
+    this.programIdentity = identity;
+    this.warmupCollectionChanging = false;
+    this.ready = true;
+    if (collectionChanged) this.observeProgram('collection', identity?.collection);
+    if (reconnected)
       this.observeProgram(
         'reconnected',
-        scene?.currentProgramSceneUuid,
+        identity?.collection,
         identity?.collection === OBS_COLLECTION ? scene?.currentProgramSceneName : undefined,
       );
-    this.programIdentity = identity;
-    this.ready = true;
-    this.outputVersion++;
-    this.hasConnected = true;
+    if (this.initializedEpoch !== epoch) this.outputVersion++;
+    this.initializedEpoch = epoch;
     this.onConfigurationChanged?.();
     if (this.hasConfirmedIdleOutputs()) this.observeProgram('outputs-idle');
     if (identity?.collection === OBS_COLLECTION)

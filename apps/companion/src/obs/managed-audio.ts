@@ -1,6 +1,11 @@
 import { AUDIO_KINDS, assertManagedGlobalAudioSilent, obsRecordArray } from './audio.js';
 import { inspectAudioSceneGraph } from './audio-scene-graph.js';
-import { OBS_COLLECTION, obsDesiredScenes, obsSceneName } from './desired-state.js';
+import {
+  OBS_CAPTURE_INPUT,
+  OBS_COLLECTION,
+  obsDesiredScenes,
+  obsSceneName,
+} from './desired-state.js';
 import type { ObsRpc } from './reconcile.js';
 
 export const CAPTURE_AUDIO_KINDS = new Set(['game_capture', 'window_capture']);
@@ -63,7 +68,22 @@ export async function preflightManagedAudio(
       direct.map(({ items }) => micState(items)).find((enabled) => enabled !== undefined) ??
       false);
 
-  const audioById = new Map(inputs.map((row) => [row.inputUuid, row.inputKind]));
+  const managedIdentities = obs.managedInputIdentity
+    ? new Set(
+        (
+          await Promise.all(
+            [OBS_CAPTURE_INPUT, '桌面声音', '麦克风', '游戏声音', '其他解说'].map((name) =>
+              obs.managedInputIdentity!(name),
+            ),
+          )
+        ).flatMap((role) => (role ? [role.uuid] : [])),
+      )
+    : new Set(inputs.map((row) => row.inputUuid));
+  const audioById = new Map(
+    inputs
+      .filter((row) => managedIdentities.has(row.inputUuid))
+      .map((row) => [row.inputUuid, row.inputKind]),
+  );
   const off = graph.flatMap((container) => {
     if (!container.managedRoots.size) return [];
     const root = direct.includes(container);
@@ -90,7 +110,11 @@ export async function preflightManagedAudio(
 
   const captures: { inputUuid: string; wanted: boolean; read: () => Promise<boolean> }[] = [];
   for (const input of inputs) {
-    if (!CAPTURE_AUDIO_KINDS.has(String(input.inputKind)) || typeof input.inputUuid !== 'string')
+    if (
+      !managedIdentities.has(input.inputUuid) ||
+      !CAPTURE_AUDIO_KINDS.has(String(input.inputKind)) ||
+      typeof input.inputUuid !== 'string'
+    )
       continue;
     // Changing capture_audio applies to the source everywhere, including nested references.
     const inputUuid = input.inputUuid;
@@ -128,6 +152,7 @@ export async function reconcileManagedAudio(
   target: AudioTarget,
   microphoneDefault = false,
   commentaryWindow?: { inputUuid: string; window: string },
+  createdDuringRepair?: ReadonlySet<string>,
 ): Promise<void> {
   const { direct, wanted, microphoneEnabled, off, captures } = await preflightManagedAudio(
     obs,
@@ -137,6 +162,12 @@ export async function reconcileManagedAudio(
     commentaryWindow?.inputUuid,
     microphoneDefault,
   );
+  if (
+    createdDuringRepair &&
+    (captures.length || off.some(({ item }) => !createdDuringRepair.has(item.sourceUuid)))
+  ) {
+    throw new Error('audio_mode_needs_operator');
+  }
   const setCapture = async ({ inputUuid, wanted, read }: (typeof captures)[number]) => {
     await obs.call('SetInputSettings', {
       inputUuid,
@@ -197,7 +228,11 @@ export async function reconcileManagedAudio(
           sourceName: name,
           sceneItemEnabled: enabled,
         });
-      } else if (enabled && (!item.sceneItemEnabled || uuid === commentaryWindow?.inputUuid)) {
+      } else if (
+        enabled &&
+        (!createdDuringRepair || createdDuringRepair.has(uuid)) &&
+        (!item.sceneItemEnabled || uuid === commentaryWindow?.inputUuid)
+      ) {
         await obs.call('SetSceneItemEnabled', {
           sceneName: container.name,
           sceneItemId: item.sceneItemId,

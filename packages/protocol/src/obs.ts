@@ -10,16 +10,8 @@ export const obsAudioBindingSchema = z
     endpoint: z.string().min(1).max(256),
   })
   .strict();
-export const obsAudioBindCommandSchema = z
-  .object({
-    role: obsAudioRoleSchema,
-    inputUuid: z.string().min(1).max(256).nullable(),
-    revision: z.string().uuid(),
-  })
-  .strict();
 export type ObsAudioRole = z.infer<typeof obsAudioRoleSchema>;
 export type ObsAudioBinding = z.infer<typeof obsAudioBindingSchema>;
-export type ObsAudioBindCommand = z.infer<typeof obsAudioBindCommandSchema>;
 export const obsGameAudioPolicySchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('keep') }).strict(),
   z.object({ mode: z.literal('mute') }).strict(),
@@ -28,7 +20,6 @@ export const obsGameAudioPolicySchema = z.discriminatedUnion('mode', [
 export const obsGameAudioPolicyCommandSchema = z
   .object({ revision: z.string().uuid(), policy: obsGameAudioPolicySchema })
   .strict();
-export const obsGameAudioReleaseSchema = z.object({ revision: z.string().uuid() }).strict();
 export interface ObsAudioRoutingStatus {
   revision: string;
   endpoint: string;

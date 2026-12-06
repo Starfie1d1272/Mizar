@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import type { ObsAudioBindCommand } from '@mizar/protocol/obs';
 import type { MixerChannelStatus, MixerCommand, MixerCommandResult } from '@mizar/protocol/mixer';
 import { AudioMeter } from './audio-meter.js';
 import {
   readAudioDevices,
+  reconcileMicrophone,
   readAudioDeviceDiagnostics,
   setAudioDevice,
   type AudioDeviceCommand,
@@ -13,6 +13,7 @@ import type { ObsAudioPreferences, ObsAudioRouting } from './audio-routing.js';
 import type { GameAudioController } from './audio-policy-controller.js';
 import { commentaryWindows } from './remote-commentary.js';
 import { OBS_COLLECTION } from './desired-state.js';
+import { obsRecordArray } from './audio.js';
 import { ensureAudioInput, planAudioBindings, resolveCommentary } from './audio-setup.js';
 import { preflightManagedAudio, reconcileManagedAudio } from './managed-audio.js';
 import type { ObsConfigStore } from './config.js';
@@ -42,6 +43,26 @@ export interface ObsAudioCoordinatorHost {
 export class ObsAudioCoordinator {
   private readonly warnings: Partial<Record<'setup' | 'commentary' | 'music', ObsFinding>> = {};
   private readonly audioMeter: AudioMeter;
+  private microphone: Awaited<ReturnType<typeof reconcileMicrophone>> = null;
+
+  microphoneSnapshot() {
+    return this.microphone;
+  }
+
+  clearMicrophoneObservation(): void {
+    this.microphone = null;
+  }
+
+  async recoverMicrophone(obs: ObsRpc) {
+    const routing = this.host.audioRouting;
+    if (!routing) return;
+    const current = await routing.preferences();
+    await reconcileMicrophone(obs, current.preferredMicrophone, async (preferred) => {
+      await routing.save(current, { ...current, preferredMicrophone: preferred });
+    }).then((value) => {
+      this.microphone = value;
+    });
+  }
 
   constructor(private readonly host: ObsAudioCoordinatorHost) {
     this.audioMeter = new AudioMeter(host.configStore, undefined, (error, password) =>
@@ -91,11 +112,25 @@ export class ObsAudioCoordinator {
   }
   setAudioDevice(command: AudioDeviceCommand) {
     return this.host.configurationMutation(() =>
-      this.host.withObs((obs) => setAudioDevice(obs, command), {
-        timeoutMs: 12_000,
-        diagnosticStage: 'audio_device_set',
-        observe: 'collection',
-      }),
+      this.host.withObs(
+        async (obs) => {
+          const current = await this.routing.preferences();
+          const result = await setAudioDevice(obs, command, undefined, async () => {
+            if (command.role === 'microphone')
+              await this.routing.save(current, {
+                ...current,
+                preferredMicrophone: command.deviceId,
+              });
+          });
+          if (command.role === 'microphone') await this.recoverMicrophone(obs);
+          return result;
+        },
+        {
+          timeoutMs: 12_000,
+          diagnosticStage: 'audio_device_set',
+          observe: 'collection',
+        },
+      ),
     );
   }
   readAudioRouting() {
@@ -154,8 +189,10 @@ export class ObsAudioCoordinator {
     {
       reset = false,
       saveIntent,
+      incremental = false,
     }: {
       reset?: boolean;
+      incremental?: boolean;
       saveIntent?: () => Promise<ObsAudioPreferences>;
     } = {},
   ): Promise<ObsFinding[]> {
@@ -163,6 +200,11 @@ export class ObsAudioCoordinator {
     const { mode } = requested;
     if ((await obs.call('GetSceneCollectionList')).currentSceneCollectionName !== OBS_COLLECTION)
       throw new Error('audio_collection_changed');
+    const before = incremental
+      ? new Set(
+          obsRecordArray((await obs.call('GetInputList')).inputs).map((input) => input.inputUuid),
+        )
+      : undefined;
     if (
       mode === 'independent' &&
       !saveIntent &&
@@ -235,14 +277,20 @@ export class ObsAudioCoordinator {
       ...(commentaryBinding ? { commentary: commentaryBinding.inputUuid } : {}),
       microphone: microphone.inputUuid,
     };
+    const created = before
+      ? new Set(Object.values(target).filter((uuid) => !before.has(uuid)))
+      : undefined;
     await reconcileManagedAudio(
       obs,
       browserBaseUrl,
       target,
       microphoneDefault,
-      commentary?.window && commentaryBinding
+      commentary?.window &&
+        commentaryBinding &&
+        (!created || created.has(commentaryBinding.inputUuid))
         ? { inputUuid: commentaryBinding.inputUuid, window: commentary.window }
         : undefined,
+      created,
     );
     await this.routing.save(intended, { ...preferences, revision: intended.revision });
     if (pending) this.setWarning('commentary', pending);
@@ -371,14 +419,7 @@ export class ObsAudioCoordinator {
         .catch(() => ({ status: 'unknown', message: '音频操作未确认，请刷新。' })),
     );
   }
-  bindAudio(command: ObsAudioBindCommand) {
-    return this.host.serial(() =>
-      this.host.withObs((obs, endpoint) => this.routing.bind(obs, command, endpoint), {
-        timeoutMs: 12000,
-        observe: 'audio',
-      }),
-    );
-  }
+
   async readCommentary() {
     const current = await this.routing.preferences();
     return { revision: current.revision, preference: current.commentary };
@@ -412,6 +453,7 @@ export class ObsAudioCoordinator {
   async prepareProgramAudio(options: {
     prepared: { ready: boolean; audioReady: boolean; findings: ObsFinding[] };
     reset: boolean;
+    incremental: boolean;
     current: () => boolean;
     checkOutput: () => void;
     preparationObs: (connection: ObsRpc) => ObsRpc;
@@ -419,14 +461,23 @@ export class ObsAudioCoordinator {
     prepareMusic?:
       ((valid: () => boolean, guard: (obs: ObsRpc) => ObsRpc) => Promise<void>) | undefined;
   }): Promise<void> {
-    const { prepared, reset, current, checkOutput, preparationObs, audioFailure, prepareMusic } =
-      options;
+    const {
+      prepared,
+      reset,
+      incremental,
+      current,
+      checkOutput,
+      preparationObs,
+      audioFailure,
+      prepareMusic,
+    } = options;
     if (prepared.ready && prepared.audioReady && this.host.audioRouting) {
       try {
         const findings = await this.host.withObs(
           async (connection, endpoint) =>
             this.converge(preparationObs(connection), endpoint, await this.routing.preferences(), {
               reset,
+              incremental,
             }),
           { timeoutMs: 45_000, observe: 'collection' },
         );

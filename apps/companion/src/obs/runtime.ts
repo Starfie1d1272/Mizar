@@ -17,6 +17,7 @@ export function createObsRuntime(
       adapter: undefined,
       gameAudio: undefined,
       audioRouting: undefined,
+      confirmStartup: undefined,
     };
   const configStore = new ObsConfigStore(configPath);
   const audioRouting = new ObsAudioRouting(`${configPath}.audio-routing.json`);
@@ -96,5 +97,22 @@ export function createObsRuntime(
         ),
       );
   });
-  return { configStore, adapter, gameAudio, audioRouting };
+  const confirmStartup = async () => {
+    const operations = await Promise.allSettled([
+      configStore.managedResources.confirmStartup(),
+      audioRouting.confirmStartup(),
+      gameAudio?.confirmStartup(),
+    ]);
+    for (const operation of operations)
+      if (operation.status === 'rejected')
+        app.log.warn(
+          {
+            event: 'obs',
+            stage: 'legacy_config_retirement',
+            diagnostic: obsErrorEvidence(operation.reason),
+          },
+          'OBS 旧配置留待下次启动清理',
+        );
+  };
+  return { configStore, adapter, gameAudio, audioRouting, confirmStartup };
 }

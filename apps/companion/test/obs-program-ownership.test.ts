@@ -1,13 +1,15 @@
 import { afterEach, expect, it, vi } from 'vitest';
 vi.mock('obs-websocket-js', async () => await import('obs-websocket-js/json'));
+import { randomUUID } from 'node:crypto';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ManagedObsResources } from '../src/obs/managed-resources.js';
 import { ObsConfigStore } from '../src/obs/config.js';
 import { ObsAdapter } from '../src/obs/adapter.js';
+import { GameAudioController } from '../src/obs/audio-policy-controller.js';
 import { ObsAudioRouting } from '../src/obs/audio-routing.js';
 import { ObsVideoTransaction } from '../src/obs/video-transaction.js';
 import { ObsMusicProvider } from '../src/obs/music-device.js';
@@ -42,6 +44,8 @@ async function rig() {
     collection: '个人',
     scene: 'personal-program',
     output: false,
+    volume: 1,
+    mute: false,
     failVirtualCamStatus: false,
     failNextSceneItemRead: false,
     marker: undefined as unknown,
@@ -72,6 +76,16 @@ async function rig() {
       if (type === 'GetVersion') {
         if (state.versionReadFailed) throw new Error('version unavailable');
         return { obsVersion: state.version };
+      }
+      if (type === 'GetInputVolume') return { inputVolumeMul: state.volume };
+      if (type === 'GetInputMute') return { inputMuted: state.mute };
+      if (type === 'SetInputVolume') {
+        state.volume = Number(data?.inputVolumeMul);
+        notify('InputVolumeChanged', { inputUuid: data?.inputUuid, inputVolumeMul: state.volume });
+      }
+      if (type === 'SetInputMute') {
+        state.mute = data?.inputMuted === true;
+        notify('InputMuteStateChanged', { inputUuid: data?.inputUuid, inputMuted: state.mute });
       }
       if (type === 'GetVideoSettings') return { ...state.video };
       if (type === 'GetProfileList') return { currentProfileName: '个人' };
@@ -298,36 +312,47 @@ it('reports unsupported or unknown OBS versions and blocks preparation before co
   for (const [version, code] of [
     ['30.2.3', 'obs_version_unsupported'],
     ['31.1.0', 'obs_version_unsupported'],
-    ['33.0.0-beta1', 'obs_version_unsupported'],
-    ['34.0.0', 'obs_version_unsupported'],
     [undefined, 'obs_version_unknown'],
   ] as const) {
     f.state.version = version;
+    f.store.connection.reset();
     expect(await adapter.check()).toEqual([{ code, message: expect.any(String) }]);
     await expect(adapter.videoPreflight(() => true)).rejects.toMatchObject({ code });
     await expect(adapter.prepareVideo(() => true)).rejects.toMatchObject({ code });
     await expect(
-      adapter.ensure(
+      adapter.prepare(
         () => 'waiting',
         () => true,
       ),
     ).rejects.toMatchObject({ code });
   }
   f.state.versionReadFailed = true;
-  expect(await adapter.check()).toEqual([
-    { code: 'obs_version_unknown', message: expect.stringContaining('重新检查连接') },
-  ]);
+  f.store.connection.reset();
+  await expect(adapter.check()).rejects.toMatchObject({ code: 600 });
   await expect(
-    adapter.ensure(
+    adapter.prepare(
       () => 'waiting',
       () => true,
     ),
-  ).rejects.toMatchObject({
-    code: 'obs_version_unknown',
-  });
+  ).rejects.toMatchObject({ code: 600 });
   expect(f.writes).toEqual([]);
   expect(f.state.collection).toBe('个人');
   expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
+});
+
+it('finishes one idle preparation after leaving the personal collection', async () => {
+  const f = await rig();
+  const adapter = new ObsAdapter(f.store, 'http://127.0.0.1:3000');
+  cleanups.push(() => adapter.close());
+  await adapter.prepare(
+    () => 'waiting',
+    () => true,
+  );
+  expect(f.state.collection).toBe(OBS_COLLECTION);
+  expect(f.scenes.get(OBS_COLLECTION)).toContain('赛前等待');
+  expect(f.writes.filter((type) => type === 'CreateSceneCollection')).toHaveLength(1);
+  expect(f.writes.filter((type) => type.startsWith('Stop'))).toEqual([]);
+  expect(f.scenes.get('个人')).toEqual(['personal-default', 'personal-program']);
 });
 
 it('reuses the visual input inventory for preparation observations', async () => {
@@ -362,7 +387,12 @@ it('rechecks after an OBS upgrade, prepares video on the supported major, and pe
     code: 'obs_version_unsupported',
     message: expect.stringContaining('OBS 32'),
   });
-  f.state.version = '32.2.2';
+  f.state.version = '35.2.2';
+  expect(await adapter.check()).toContainEqual({
+    code: 'obs_version_unsupported',
+    message: expect.any(String),
+  });
+  f.store.connection.reset();
   expect(await adapter.check()).toEqual([
     { code: 'collection_missing', message: expect.any(String) },
   ]);
@@ -392,7 +422,9 @@ it('keeps the original program across preparation retries and restores it after 
   await retry.prepareManagedCollection!(true, retry);
   expect(
     (
-      Object.values(JSON.parse(await readFile(f.path + '.collection.json', 'utf8')))[0] as {
+      Object.values(
+        JSON.parse(await readFile(f.path + '.collection.v2.json', 'utf8')).entries,
+      )[0] as {
         returnTo: unknown;
       }
     ).returnTo,
@@ -418,7 +450,7 @@ it.each(['CreateSceneCollection', 'SetCurrentSceneCollection'])(
   'persists the original collection and program before %s, so loss of that reply is recoverable',
   async (request) => {
     const f = await rig();
-    const path = f.path + '.collection.json';
+    const path = f.path + '.collection.v2.json';
     const creating = request === 'CreateSceneCollection';
     if (!creating) {
       const existing = await f.bind();
@@ -429,12 +461,12 @@ it.each(['CreateSceneCollection', 'SetCurrentSceneCollection'])(
     const managed = await f.bind(async (type, data) => {
       if (disconnected) throw new Error('OBS connection lost');
       if (type !== request) return f.rpc.call(type, data);
-      const [entry] = Object.values(JSON.parse(await readFile(path, 'utf8'))) as {
+      const [entry] = Object.values(JSON.parse(await readFile(path, 'utf8')).entries) as {
         returnTo?: unknown;
         roles?: Record<string, unknown>;
       }[];
       expect(entry!.returnTo).toEqual({ collection: '个人', sceneUuid: 'personal-program' });
-      if (creating) expect(entry!.roles).toEqual({});
+      expect(entry).not.toHaveProperty('roles');
       await f.rpc.call(type, data);
       disconnected = true;
       throw new Error('OBS connection lost');
@@ -444,9 +476,7 @@ it.each(['CreateSceneCollection', 'SetCurrentSceneCollection'])(
     expect(await f.store.managedResources.hasPendingReturn()).toBe(true);
 
     const restarted = await f.bind();
-    if (creating) {
-      await expect(restarted.observeManagedResources!()).resolves.toBe(false);
-    }
+    await expect(restarted.observeManagedResources!()).resolves.toBe(true);
     await restarted.restoreManagedCollection!();
     expect(f.state.collection).toBe('个人');
     expect(f.state.scene).toBe('personal-program');
@@ -455,7 +485,7 @@ it.each(['CreateSceneCollection', 'SetCurrentSceneCollection'])(
 );
 
 it.each([false, true])(
-  'clears the new snapshot when the failed switch stays in or returns to the original collection (rollback: %s)',
+  'preserves exit recovery without reversing an uncertain collection write (applied: %s)',
   async (rollback) => {
     const f = await rig();
     const initial = await f.bind();
@@ -470,10 +500,117 @@ it.each([false, true])(
     await expect(managed.prepareManagedCollection!(true, managed)).rejects.toThrow(
       'OBS switch failed',
     );
-    expect(f.state.collection).toBe('个人');
-    expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
+    expect(f.state.collection).toBe(rollback ? OBS_COLLECTION : '个人');
+    expect(await f.store.managedResources.hasPendingReturn()).toBe(true);
+    expect(f.writes.filter((type) => type === 'SetCurrentSceneCollection')).toHaveLength(
+      1 + Number(rollback),
+    );
   },
 );
+
+it('adopts a dedicated collection and restores the legacy normal mix after restart without returnTo', async () => {
+  const f = await rig();
+  seedManagedScenes(f);
+  f.state.collection = OBS_COLLECTION;
+  f.state.output = true;
+  f.state.scene = '比赛中';
+  const endpoint = `ws://127.0.0.1:${(await f.store.read()).port}`;
+  const binding = {
+    inputUuid: 'game',
+    inputKind: 'wasapi_process_output_capture',
+    endpoint,
+    collection: OBS_COLLECTION,
+  };
+  f.state.inputs = [
+    { inputName: '游戏声音', inputKind: binding.inputKind, inputUuid: binding.inputUuid },
+  ];
+  const managed = await f.bind();
+  await managed.activateManagedCollection!();
+  expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
+  const routing = new ObsAudioRouting(f.path + '.audio-routing.json');
+  const initial = await routing.preferences();
+  await routing.save(initial, {
+    ...initial,
+    mode: 'independent',
+    bindings: { ...initial.bindings, game: binding },
+  });
+  const path = f.path + '.game-audio.json';
+  const applied = Math.fround(0.4);
+  f.state.volume = applied;
+  await writeFile(path, JSON.stringify({ mode: 'attenuate', db: 6 }));
+  await writeFile(
+    path + '.lease',
+    JSON.stringify({
+      operation: randomUUID(),
+      binding,
+      revision: initial.revision,
+      epoch: 1,
+      field: 'volume',
+      before: 0.8,
+      applied,
+      phase: 'owned',
+    }),
+  );
+  const gameAudio = new GameAudioController(routing, f.store, path);
+  cleanups.push(() => {
+    gameAudio.close();
+    return f.store.connection.close();
+  });
+  await gameAudio.load();
+  gameAudio.tick('gameplay');
+  await vi.waitFor(() => expect(f.state.volume).toBeCloseTo(0.8));
+  expect(JSON.parse(await readFile(path + '.lease', 'utf8')).applied).toBe(applied);
+  await gameAudio.confirmStartup();
+  await expect(readFile(path + '.lease', 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(
+    JSON.parse(await readFile(f.path + '.game-audio.v2.json', 'utf8')).normal.volume,
+  ).toBeCloseTo(0.8);
+  expect(f.state.mute).toBe(false);
+});
+
+it('preserves an unreadable legacy mix and allows explicit mixer controls', async () => {
+  const f = await rig();
+  seedManagedScenes(f);
+  f.state.collection = OBS_COLLECTION;
+  f.state.output = true;
+  f.state.scene = '比赛中';
+  const routing = new ObsAudioRouting(f.path + '.audio-routing.json');
+  const initial = await routing.preferences();
+  const binding = {
+    inputUuid: 'game',
+    inputKind: 'wasapi_process_output_capture',
+    endpoint: `ws://127.0.0.1:${(await f.store.read()).port}`,
+    collection: OBS_COLLECTION,
+  };
+  f.state.inputs = [
+    { inputName: '游戏声音', inputKind: binding.inputKind, inputUuid: binding.inputUuid },
+  ];
+  await routing.save(initial, {
+    ...initial,
+    mode: 'independent',
+    bindings: { ...initial.bindings, game: binding },
+  });
+  const path = f.path + '.game-audio.json';
+  await writeFile(path, JSON.stringify({ mode: 'mute' }));
+  await writeFile(path + '.lease', '{');
+  const gameAudio = new GameAudioController(routing, f.store, path);
+  cleanups.push(() => {
+    gameAudio.close();
+    return f.store.connection.close();
+  });
+  await gameAudio.load();
+  expect(gameAudio.status()).toMatchObject({ ready: true, legacyMixUnverified: true });
+  gameAudio.tick('gameplay');
+  expect(f.writes).toEqual([]);
+  await gameAudio.manual(() =>
+    f.rpc.call('SetInputVolume', { inputUuid: 'game', inputVolumeMul: 0.65 }),
+  );
+  expect(f.state.volume).toBe(0.65);
+  await gameAudio.configure({ mode: 'keep' }, gameAudio.status().revision);
+  await gameAudio.confirmStartup();
+  expect(await readFile(path + '.lease', 'utf8')).toBe('{');
+  expect(f.writes).toEqual(['SetInputVolume']);
+});
 
 it('blocks scoped writes when OBS leaves the managed collection and supports idempotent restore', async () => {
   const f = await rig();
@@ -501,16 +638,16 @@ it('does not read back or persist source settings after writes', async () => {
   const initial = await f.bind();
   await initial.prepareManagedCollection!(true, initial);
   const mic = { uuid: 'mic-existing', kind: 'wasapi_input_capture' };
-  await seedManagedScenes(f, { 麦克风: mic });
+  seedManagedScenes(f);
   f.state.inputs = [{ inputName: '麦克风', inputUuid: mic.uuid, inputKind: mic.kind }];
-  const original = await readFile(f.path + '.collection.json', 'utf8');
+  const original = await readFile(f.path + '.collection.v2.json', 'utf8');
   const managed = await f.bind();
   await managed.call('SetInputSettings', {
     inputUuid: mic.uuid,
     inputSettings: { device_id: 'abc' },
   });
   expect(f.state.calls).not.toContain('GetInputSettings');
-  expect(await readFile(f.path + '.collection.json', 'utf8')).toBe(original);
+  expect(await readFile(f.path + '.collection.v2.json', 'utf8')).toBe(original);
 });
 
 it('returns to the owned collection without overwriting the original, and retains blocked restoration', async () => {
@@ -520,7 +657,9 @@ it('returns to the owned collection without overwriting the original, and retain
   f.state.collection = '个人';
   f.state.scene = 'personal-default';
   const reconnected = await f.bind();
-  await reconnected.activateManagedCollection!();
+  await expect(reconnected.activateManagedCollection!()).rejects.toThrow('无法确认');
+  expect(f.state.collection).toBe('个人');
+  await reconnected.prepareManagedCollection!(true, reconnected);
   expect(f.state.collection).toBe(OBS_COLLECTION);
   f.state.output = true;
   await expect(reconnected.restoreManagedCollection!()).rejects.toThrow();
@@ -690,25 +829,13 @@ it('production finish restores the original program after one failed website rel
   expect(production.get().mode).toBe('live');
 });
 
-async function seedManagedScenes(
-  f: Awaited<ReturnType<typeof rig>>,
-  extraRoles: Record<string, { uuid: string; kind: string }>,
-) {
+function seedManagedScenes(f: Awaited<ReturnType<typeof rig>>) {
   const desired = obsDesiredScenes('http://127.0.0.1:3000');
   f.scenes.set(
     OBS_COLLECTION,
     desired.map((s) => s.sceneName),
   );
   f.state.scene = desired[0]!.sceneName;
-  const { writeFile } = await import('node:fs/promises');
-  const raw = JSON.parse(await readFile(f.path + '.collection.json', 'utf8')) as Record<
-    string,
-    { roles: Record<string, { uuid: string; kind: string }> }
-  >;
-  const entry = Object.values(raw)[0]!;
-  Object.assign(entry.roles, extraRoles);
-  for (const s of desired) entry.roles[s.sceneName] = { uuid: s.sceneName, kind: 'scene' };
-  await writeFile(f.path + '.collection.json', JSON.stringify(raw));
   return desired;
 }
 
@@ -717,9 +844,7 @@ it('syncs managed microphone across all scenes on OBS SceneItemEnableStateChange
   const managed = await f.bind();
   await managed.prepareManagedCollection!(true, managed);
   const micUuid = 'mic-uuid-live';
-  const desired = await seedManagedScenes(f, {
-    麦克风: { uuid: micUuid, kind: 'wasapi_input_capture' },
-  });
+  const desired = seedManagedScenes(f);
   f.state.inputs = [{ inputUuid: micUuid, inputName: '麦克风', inputKind: 'wasapi_input_capture' }];
   for (const s of desired) {
     f.state.sceneItems.set(s.sceneName, [
@@ -759,7 +884,7 @@ it('retries recovery after a transient scene item RPC failure and converges micr
   const managed = await f.bind();
   await managed.prepareManagedCollection!(true, managed);
   const mic = { uuid: 'mic-uuid-live', kind: 'wasapi_input_capture' };
-  const desired = await seedManagedScenes(f, { 麦克风: mic });
+  const desired = seedManagedScenes(f);
   f.state.inputs = [{ inputUuid: mic.uuid, inputName: '麦克风', inputKind: mic.kind }];
   for (const [index, scene] of desired.entries()) {
     f.state.sceneItems.set(scene.sceneName, [
@@ -797,15 +922,7 @@ it('returns structured preview reasons, deduplicates preview diagnostics, and wa
   const desired = obsDesiredScenes('http://127.0.0.1:3000');
   f.state.output = false;
   await managed.prepareManagedCollection!(true, managed);
-  await seedManagedScenes(
-    f,
-    Object.fromEntries(
-      desired.map((s) => [
-        s.browserInput,
-        { uuid: `uuid-${s.browserInput}`, kind: 'browser_source' },
-      ]),
-    ),
-  );
+  seedManagedScenes(f);
   f.state.inputs = desired.map((s) => ({
     inputUuid: `uuid-${s.browserInput}`,
     inputName: s.browserInput,
@@ -935,64 +1052,74 @@ it('adopts existing dedicated collection, preserves extra scenes, conflicting cu
   expect(f.writes).not.toContain('RemoveSourceFilter');
 });
 
-it('resets only the dedicated collection in place even while streaming or recording', async () => {
-  const f = await rig();
-  const personal = [...f.scenes.get('个人')!];
-  const baseUrl = 'http://127.0.0.1:3000';
-  const desired = obsDesiredScenes(baseUrl);
-  const waiting = desired[0]!.sceneName;
-  f.scenes.set(OBS_COLLECTION, [waiting, '旧的自定义场景']);
-  f.state.collection = OBS_COLLECTION;
-  f.state.scene = '旧的自定义场景';
-  f.state.inputs = [
-    { inputName: '用户贴片', inputUuid: 'custom', inputKind: 'image_source' },
-    { inputName: '麦克风', inputUuid: 'old-mic', inputKind: 'wasapi_input_capture' },
-  ];
-  f.state.sceneItems.set(waiting, [
-    { sceneItemId: 1, sourceName: '用户贴片', sourceUuid: 'custom', sceneItemEnabled: true },
-  ]);
-  f.state.output = true;
-  const routing = new ObsAudioRouting(join(dirname(f.path), 'audio-routing.json'));
-  const prefs = await routing.preferences();
-  await routing.save(prefs, {
-    ...prefs,
-    desktopMicrophone: {
-      inputUuid: 'old-mic',
-      inputKind: 'wasapi_input_capture',
-      collection: OBS_COLLECTION,
-      endpoint: `ws://127.0.0.1:${(await f.store.read()).port}`,
-    },
-  });
-  const adapter = new ObsAdapter(f.store, baseUrl, undefined, routing);
-  const provider = new ObsMusicProvider(f.store);
-  cleanups.push(
-    () => adapter.close(),
-    () => provider.close(),
-  );
-  const music = new MusicStore(dirname(f.path));
-  await music.load();
-  await adapter.ensure(
-    () => 'bp',
-    () => true,
-    (valid, guard) =>
-      provider.session((device) => device.prepareResources(music, 'bgm', valid), guard),
-    true,
-  );
-  expect(f.scenes.get(OBS_COLLECTION)).toEqual(desired.map(({ sceneName }) => sceneName));
-  expect(f.state.inputs.map(({ inputName }) => inputName)).not.toContain('用户贴片');
-  expect({
-    mic: (await routing.preferences()).desktopMicrophone?.inputUuid,
-    music: music.state.sources.bgm,
-    scene: f.state.scene,
-    stopRequests: f.writes.filter((type) => type.startsWith('Stop')),
-  }).toEqual({
-    mic: '麦克风',
-    music: '音乐',
-    scene: '地图禁选',
-    stopRequests: [],
-  });
-  expect(f.scenes.get('个人')).toEqual(personal);
-});
+it.each([false, true])(
+  'repairs owned scenes and audio without stopping outputs (explicit reset: %s)',
+  async (reset) => {
+    const f = await rig();
+    const personal = [...f.scenes.get('个人')!];
+    const baseUrl = 'http://127.0.0.1:3000';
+    const desired = obsDesiredScenes(baseUrl);
+    const waiting = desired[0]!.sceneName;
+    f.scenes.set(OBS_COLLECTION, [waiting, '旧的自定义场景']);
+    f.state.collection = OBS_COLLECTION;
+    f.state.scene = '旧的自定义场景';
+    f.state.inputs = [
+      { inputName: '用户贴片', inputUuid: 'custom', inputKind: 'image_source' },
+      ...(reset
+        ? [{ inputName: '麦克风', inputUuid: 'old-mic', inputKind: 'wasapi_input_capture' }]
+        : []),
+    ];
+    f.state.sceneItems.set(waiting, [
+      { sceneItemId: 1, sourceName: '用户贴片', sourceUuid: 'custom', sceneItemEnabled: true },
+    ]);
+    f.state.output = true;
+    const routing = new ObsAudioRouting(join(dirname(f.path), 'audio-routing.json'));
+    const prefs = await routing.preferences();
+    await routing.save(prefs, {
+      ...prefs,
+      desktopMicrophone: {
+        inputUuid: 'old-mic',
+        inputKind: 'wasapi_input_capture',
+        collection: OBS_COLLECTION,
+        endpoint: `ws://127.0.0.1:${(await f.store.read()).port}`,
+      },
+    });
+    const adapter = new ObsAdapter(f.store, baseUrl, undefined, routing);
+    const provider = new ObsMusicProvider(f.store);
+    cleanups.push(
+      () => adapter.close(),
+      () => provider.close(),
+    );
+    const music = new MusicStore(dirname(f.path));
+    await music.load();
+    await adapter.prepare(
+      () => 'bp',
+      () => true,
+      (valid, guard) =>
+        provider.session((device) => device.prepareResources(music, 'bgm', valid), guard),
+      reset,
+    );
+    expect(new Set(f.scenes.get(OBS_COLLECTION))).toEqual(
+      new Set([
+        ...desired.map(({ sceneName }) => sceneName),
+        ...(!reset ? ['旧的自定义场景'] : []),
+      ]),
+    );
+    expect(f.state.inputs.some(({ inputName }) => inputName === '用户贴片')).toBe(!reset);
+    expect({
+      mic: (await routing.preferences()).desktopMicrophone?.inputUuid,
+      music: music.state.sources.bgm,
+      scene: f.state.scene,
+      stopRequests: f.writes.filter((type) => type.startsWith('Stop')),
+    }).toEqual({
+      mic: '麦克风',
+      music: '音乐',
+      scene: reset ? '地图禁选' : '旧的自定义场景',
+      stopRequests: [],
+    });
+    expect(f.scenes.get('个人')).toEqual(personal);
+  },
+);
 
 it('refuses switching collection while streaming or recording is active, but allows live repair inside verified collection', async () => {
   const f = await rig();

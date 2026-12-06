@@ -21,8 +21,9 @@ vi.mock('../workspace/client', () => ({
 
 vi.mock('../workspace/obs-client', () => ({
   useObsStatus: () => mockObsStatus,
+  useObsStatusRead: () => ({ value: mockObsStatus, refreshing: false, requestFailed: false }),
   obsCommand: vi.fn().mockResolvedValue({ ok: true }),
-  refreshObsStatus: vi.fn().mockResolvedValue(null),
+  obsStreamLabel: () => '待确认',
 }));
 
 vi.mock('../workspace/obs-preparation', () => ({
@@ -37,7 +38,7 @@ vi.mock('../operator/useRivalHubAuth', () => ({
 }));
 
 import { desktopInvoke } from '../workspace/client';
-import { obsCommand, refreshObsStatus } from '../workspace/obs-client';
+import { obsCommand } from '../workspace/obs-client';
 import { prepareObs } from '../workspace/obs-preparation';
 import { FirstRunWizard, ONBOARDING_DISMISSED_KEY } from './FirstRunWizard';
 
@@ -171,35 +172,35 @@ describe('FirstRunWizard', () => {
     expect(container?.querySelector('dialog')).toBeNull();
   });
 
-  it('stays hidden silently when both GSI and OBS are already ready on startup', async () => {
+  it('persists the upgrade skip if configured OBS is currently offline', async () => {
     vi.mocked(desktopInvoke).mockResolvedValue(makeGsiStatus({ installed: true }) as never);
-    mockObsStatus = makeObsStatus({ connection: 'connected' });
+    mockObsStatus = makeObsStatus({ connection: 'unavailable', configured: true });
 
     await renderWizard({ desktopHost: true });
     expect(container?.querySelector('dialog')).toBeNull();
+    expect(window.localStorage.getItem(ONBOARDING_DISMISSED_KEY)).toBe('1');
   });
 
   it('shows step 1 when GSI is not ready and supports selecting directory and configuring GSI', async () => {
-    vi.mocked(desktopInvoke)
-      .mockResolvedValueOnce(makeGsiStatus({ detected: false, installed: false }) as never)
-      .mockResolvedValueOnce('C:\\CS2' as never)
-      .mockResolvedValueOnce(makeGsiStatus({ detected: true, installed: false }) as never)
-      .mockResolvedValueOnce(undefined as never)
-      .mockResolvedValueOnce(makeGsiStatus({ detected: true, installed: true }) as never);
+    let configured = false;
+    vi.mocked(desktopInvoke).mockImplementation(async (command) => {
+      if (command === 'configure_gsi') configured = true;
+      if (command === 'select_cs2_installation') return 'C:\\CS2' as never;
+      return makeGsiStatus({ installed: configured }) as never;
+    });
 
     await renderWizard({ desktopHost: true });
 
-    expect(container?.textContent).toContain('步骤 1：CS2 与 GSI');
-    expect(container?.textContent).toContain('未自动发现 CS2 安装目录');
+    expect(container?.textContent).toContain('待安装 GSI');
 
-    const selectBtn = findButton('选择 CS2 目录');
+    const selectBtn = findButton('选择 CS2 安装目录');
     expect(selectBtn).toBeDefined();
     await act(async () => {
       selectBtn?.click();
     });
     expect(desktopInvoke).toHaveBeenCalledWith('select_cs2_installation', { executable: false });
 
-    const configBtn = findButton('一键配置 GSI');
+    const configBtn = findButton('安装 GSI');
     expect(configBtn).toBeDefined();
     await act(async () => {
       configBtn?.click();
@@ -208,7 +209,7 @@ describe('FirstRunWizard', () => {
       restore: false,
       choose: false,
     });
-    expect(container?.textContent).toContain('已就绪');
+    expect(container?.textContent).toContain('CS2 与 GSI （已就绪）');
   });
 
   it('opens step 2 directly when GSI is ready but OBS is unavailable, and supports local connection & preparation', async () => {
@@ -217,16 +218,15 @@ describe('FirstRunWizard', () => {
 
     await renderWizard({ desktopHost: true });
 
-    expect(container?.textContent).toContain('步骤 2：OBS 连接');
-    expect(container?.textContent).toContain('开启 WebSocket 服务');
+    expect(container?.textContent).toContain('OBS 控制连接');
+    expect(container?.textContent).toContain('启用 WebSocket 服务器');
 
-    const useLocalBtn = findButton('采用本机 OBS');
+    const useLocalBtn = findButton('使用本机 OBS 连接设置');
     expect(useLocalBtn).toBeDefined();
     await act(async () => {
       useLocalBtn?.click();
     });
     expect(obsCommand).toHaveBeenCalledWith('use-local-connection', { useLocalSettings: true });
-    expect(refreshObsStatus).toHaveBeenCalled();
 
     // 模拟 OBS 已连接，进入场景准备
     mockObsStatus = makeObsStatus({
@@ -237,7 +237,7 @@ describe('FirstRunWizard', () => {
       root?.render(<FirstRunWizard desktopHost />);
     });
 
-    const prepareBtn = findButton('准备 Mizar 制播场景');
+    const prepareBtn = findButton('配置 Mizar 场景');
     expect(prepareBtn).toBeDefined();
     await act(async () => {
       prepareBtn?.click();
@@ -277,7 +277,7 @@ describe('FirstRunWizard', () => {
     await renderWizard({ desktopHost: true });
 
     expect(container?.textContent).toContain('可选 · 在线赛事平台');
-    expect(container?.textContent).toContain('如使用 RivalHub 线上赛事，可在此直接完成授权');
+    expect(container?.textContent).toContain('可在此完成授权');
     const connectBtn = findButton('连接 RivalHub');
     expect(connectBtn).toBeDefined();
     await act(async () => {

@@ -3,22 +3,26 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { renameObsJournal } from './atomic-rename.js';
-import { AUDIO_KINDS } from './audio.js';
 import { OBS_CAPTURE_INPUT, OBS_COLLECTION, obsDesiredScenes } from './desired-state.js';
 import type { ObsRpc, ObsVisualProtection } from './reconcile.js';
 import { assertNoVideoOutput, ObsVideoError } from './video-transaction.js';
 
 type Row = Record<string, unknown>;
-const identitySchema = z.object({ uuid: z.string().min(1), kind: z.string().min(1) });
 const registrySchema = z.object({
   endpoint: z.string().url(),
-  roles: z.record(z.string(), identitySchema),
   returnTo: z
     .object({ collection: z.string().min(1), sceneUuid: z.string().min(1) })
     .strict()
     .optional(),
 });
 type Registry = z.infer<typeof registrySchema>;
+type Roles = Record<string, { uuid: string; kind: string }>;
+const register = z.record(z.string(), registrySchema);
+const recoverySchema = z.object({
+  schemaVersion: z.literal(2),
+  entries: register,
+  configured: z.boolean().default(false),
+});
 const rows = (value: unknown): Row[] => {
   if (!Array.isArray(value)) throw new Error('OBS 来源列表未确认。');
   return value as Row[];
@@ -30,7 +34,50 @@ const audioNames = new Set(['桌面声音', '麦克风', '游戏声音', '其他
 export class ManagedObsResources {
   private queue: Promise<unknown> = Promise.resolve();
   private initialization: Promise<unknown> = Promise.resolve();
-  constructor(private readonly path: string) {}
+  private readonly path: string;
+  private confirmed = false;
+
+  constructor(private readonly legacyPath: string) {
+    this.path = legacyPath.replace(/\.json$/, '.v2.json');
+  }
+
+  async hasSavedCollection(): Promise<boolean> {
+    try {
+      const saved = recoverySchema.parse(JSON.parse(await readFile(this.path, 'utf8')));
+      if (saved.configured || Object.keys(saved.entries).length) return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    return this.hasLegacyPreparation();
+  }
+
+  private async hasLegacyPreparation(): Promise<boolean> {
+    try {
+      const saved: unknown = JSON.parse(await readFile(this.legacyPath, 'utf8'));
+      const entries = Array.isArray(saved)
+        ? saved
+        : Object.values(z.record(z.string(), z.unknown()).parse(saved));
+      return entries.some((value) => {
+        const entry = registrySchema
+          .extend({
+            roles: z.record(
+              z.string(),
+              z.object({
+                uuid: z.string().min(1),
+                kind: z.string().min(1),
+              }),
+            ),
+          })
+          .safeParse(value);
+        return (
+          entry.success && Object.values(entry.data.roles).some((role) => role.kind === 'scene')
+        );
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  }
 
   async hasPendingReturn(): Promise<boolean> {
     return Object.values(await this.load()).some((item) => item.returnTo !== undefined);
@@ -38,31 +85,55 @@ export class ManagedObsResources {
 
   private async load(): Promise<Record<string, Registry>> {
     try {
-      const parsed: unknown = JSON.parse(await readFile(this.path, 'utf8'));
-      if (Array.isArray(parsed)) {
-        const migrated: Record<string, Registry> = {};
-        for (const item of parsed) {
-          const res = registrySchema.safeParse(item);
-          if (res.success && !migrated[res.data.endpoint]) migrated[res.data.endpoint] = res.data;
-        }
-        return migrated;
-      }
-      return z.record(z.string(), registrySchema).parse(parsed);
+      return recoverySchema.parse(JSON.parse(await readFile(this.path, 'utf8'))).entries;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    try {
+      const parsed: unknown = JSON.parse(await readFile(this.legacyPath, 'utf8'));
+      const entries = Array.isArray(parsed)
+        ? parsed
+        : Object.values(z.record(z.string(), z.unknown()).parse(parsed));
+      return Object.fromEntries(
+        entries.flatMap((item) => {
+          const parsedItem = registrySchema.safeParse(item);
+          return parsedItem.success &&
+            parsedItem.data.returnTo &&
+            parsedItem.data.returnTo.collection !== OBS_COLLECTION
+            ? [[parsedItem.data.endpoint, parsedItem.data]]
+            : [];
+        }),
+      );
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
       throw error;
     }
   }
 
-  private async save(registry: Registry): Promise<void> {
+  async confirmStartup(): Promise<void> {
+    this.confirmed = true;
+    try {
+      await readFile(this.legacyPath, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    await this.save();
+  }
+
+  private async save(registry?: Registry): Promise<void> {
     const task = this.queue.then(async () => {
       const all = await this.load();
-      all[registry.endpoint] = structuredClone(registry);
+      if (registry?.returnTo) all[registry.endpoint] = registry;
+      else if (registry) delete all[registry.endpoint];
       await mkdir(dirname(this.path), { recursive: true });
       const temp = `${this.path}.${randomUUID()}.tmp`;
       try {
-        await writeFile(temp, JSON.stringify(all), { flag: 'wx', mode: 0o600, flush: true });
+        const configured = Boolean(registry?.returnTo) || (await this.hasSavedCollection());
+        const value = recoverySchema.parse({ schemaVersion: 2, entries: all, configured });
+        await writeFile(temp, JSON.stringify(value), { flag: 'wx', mode: 0o600, flush: true });
         await renameObsJournal(temp, this.path);
+        if (this.confirmed) await rm(this.legacyPath, { force: true });
       } finally {
         await rm(temp, { force: true });
       }
@@ -87,27 +158,20 @@ export class ManagedObsResources {
       ['音乐', 'ffmpeg_source'],
       ['音效', 'ffmpeg_source'],
     ]);
-    let registry = (await this.load())[endpoint];
+    let roles: Roles | undefined;
+    let indexedGeneration: number | undefined;
+    let indexPending: Promise<Roles> | undefined;
     const inventory = async () => ({
       inputs: rows((await raw.call('GetInputList')).inputs),
       scenes: rows((await raw.call('GetSceneList')).scenes),
     });
     const active = async () =>
       (await raw.call('GetSceneCollectionList')).currentSceneCollectionName === OBS_COLLECTION;
-    const hasRegisteredIdentity = (item: Registry | undefined, inputs: Row[], scenes: Row[]) =>
-      Boolean(
-        item &&
-        Object.values(item.roles).some((role) =>
-          role.kind === 'scene'
-            ? scenes.some((row) => row.sceneUuid === role.uuid)
-            : inputs.some((row) => row.inputUuid === role.uuid && row.inputKind === role.kind),
-        ),
-      );
     const verify = async () => {
       if (!(await active())) throw unconfirmed();
     };
-    const scanRoles = (inputs: Row[], scenes: Row[]): Registry['roles'] => {
-      const roles: Registry['roles'] = {};
+    const scanRoles = (inputs: Row[], scenes: Row[]): Roles => {
+      const roles: Roles = {};
       for (const [name, kind] of specs) {
         if (kind === 'scene') {
           const scene = scenes.find(
@@ -120,10 +184,7 @@ export class ManagedObsResources {
               row.inputName === name &&
               typeof row.inputUuid === 'string' &&
               row.inputUuid &&
-              (row.inputKind === kind ||
-                (audioNames.has(name) &&
-                  typeof row.inputKind === 'string' &&
-                  AUDIO_KINDS.has(row.inputKind))),
+              row.inputKind === kind,
           );
           if (input) roles[name] = { uuid: String(input.inputUuid), kind: String(input.inputKind) };
         }
@@ -131,12 +192,30 @@ export class ManagedObsResources {
       return roles;
     };
 
-    const prepare = async (
-      allowChange: boolean,
-      writer: ObsRpc,
-      dispatch: ObsRpc['call'],
-    ): Promise<void> => {
-      const saved = (await this.load())[endpoint];
+    const indexRoles = () => {
+      if (indexPending) return indexPending;
+      const generation = raw.observationContext?.().collectionGeneration;
+      indexPending = (async () => {
+        const { inputs, scenes } = await inventory();
+        const globals = new Set(Object.values(await raw.call('GetSpecialInputs')));
+        if (generation !== raw.observationContext?.().collectionGeneration) throw unconfirmed();
+        roles = scanRoles(
+          inputs.filter((input) => !globals.has(input.inputName)),
+          scenes,
+        );
+        indexedGeneration = generation;
+        return roles;
+      })().finally(() => {
+        indexPending = undefined;
+      });
+      return indexPending;
+    };
+    const getRoles = () =>
+      roles && indexedGeneration === raw.observationContext?.().collectionGeneration
+        ? roles
+        : indexRoles();
+
+    const prepare = async (allowChange: boolean, writer: ObsRpc): Promise<void> => {
       const collection = await raw.call('GetSceneCollectionList');
       if (
         typeof collection.currentSceneCollectionName !== 'string' ||
@@ -145,59 +224,35 @@ export class ManagedObsResources {
       )
         throw unconfirmed();
       const original = collection.currentSceneCollectionName;
-      const exists = collection.sceneCollections.includes(OBS_COLLECTION);
-      if (!allowChange && (!exists || original !== OBS_COLLECTION)) throw unconfirmed();
-      if (!exists || original !== OBS_COLLECTION) await assertNoVideoOutput(raw);
-
-      let returnTo = saved?.returnTo;
-      const saveReturn = allowChange && !returnTo && original !== OBS_COLLECTION;
-      if (saveReturn) {
-        const { currentProgramSceneUuid } = await raw.call('GetCurrentProgramScene');
-        if (typeof currentProgramSceneUuid !== 'string' || !currentProgramSceneUuid)
-          throw unconfirmed();
-        returnTo = { collection: original, sceneUuid: currentProgramSceneUuid };
-      }
-      const base: Registry = { endpoint, roles: saved?.roles ?? {}, returnTo };
-      let switched = false;
-      try {
-        if (!exists || original !== OBS_COLLECTION) {
-          if (saveReturn) {
-            await this.save(base);
-            registry = base;
-          }
-          await assertNoVideoOutput(writer);
-          await dispatch(
-            exists ? 'SetCurrentSceneCollection' : 'CreateSceneCollection',
+      if (original !== OBS_COLLECTION) {
+        if (!allowChange) throw unconfirmed();
+        await assertNoVideoOutput(raw);
+        const saved = (await this.load())[endpoint];
+        if (!saved?.returnTo) {
+          const { currentProgramSceneUuid } = await raw.call('GetCurrentProgramScene');
+          if (typeof currentProgramSceneUuid !== 'string' || !currentProgramSceneUuid)
+            throw unconfirmed();
+          await this.save({
+            endpoint,
+            returnTo: { collection: original, sceneUuid: currentProgramSceneUuid },
+          });
+        }
+        await assertNoVideoOutput(writer);
+        let timeout: unknown;
+        try {
+          await writer.call(
+            collection.sceneCollections.includes(OBS_COLLECTION)
+              ? 'SetCurrentSceneCollection'
+              : 'CreateSceneCollection',
             { sceneCollectionName: OBS_COLLECTION },
-            () => {
-              switched = true;
-            },
           );
+        } catch (error) {
+          if (!(error instanceof Error) || !/timeout/i.test(error.message)) throw error;
+          timeout = error;
         }
-        if (!(await active())) throw unconfirmed();
-        const { inputs, scenes } = await inventory();
-        const updated: Registry = { ...base, roles: scanRoles(inputs, scenes) };
-        await this.save(updated);
-        registry = updated;
-      } catch (cause) {
-        if (switched || saveReturn) {
-          try {
-            const current = (await raw.call('GetSceneCollectionList')).currentSceneCollectionName;
-            if (current !== original && switched && current === OBS_COLLECTION) {
-              await assertNoVideoOutput(writer);
-              await dispatch('SetCurrentSceneCollection', { sceneCollectionName: original });
-            }
-            if (
-              (await raw.call('GetSceneCollectionList')).currentSceneCollectionName === original
-            ) {
-              if (saveReturn) await this.save({ ...base, returnTo: undefined });
-            }
-          } catch {
-            // Preserve persisted returnTo on recovery failure so restoreManagedCollection can recover.
-          }
-        }
-        throw cause;
+        if (!(await active())) throw timeout ?? unconfirmed();
       }
+      await indexRoles();
     };
 
     const visualName = (name: string) => specs.has(name) && !audioNames.has(name);
@@ -226,20 +281,15 @@ export class ManagedObsResources {
         });
     };
 
-    const normalize = async (writer: ObsRpc) => {
+    const normalize = async () => {
       await verify();
-      const globals = await globalInputs();
-      for (const input of globals) {
-        await writer.call('SetInputMute', { inputUuid: input.inputUuid, inputMuted: true });
-        await writer.call('SetInputAudioMonitorType', {
-          inputUuid: input.inputUuid,
-          monitorType: 'OBS_MONITORING_TYPE_NONE',
-        });
-      }
+      const globalUuids = new Set((await globalInputs()).map((input) => input.inputUuid));
       const blocked: string[] = [];
       const listed = await inventory();
+      const currentRoles = scanRoles(listed.inputs, listed.scenes);
       for (const [name] of specs) {
-        const role = registry?.roles[name];
+        const role = currentRoles[name];
+        if (role && globalUuids.has(role.uuid)) blocked.push(name);
         const collision = [...listed.inputs, ...listed.scenes].find(
           (row) =>
             (row.inputName ?? row.sceneName) === name &&
@@ -258,13 +308,13 @@ export class ManagedObsResources {
       await verify();
       const protectedSources = new Set(protection.sourceUuids);
       const { inputs, scenes } = await inventory();
-      const roles = registry?.roles ?? {};
+      const roles = scanRoles(inputs, scenes);
       const managedRoleUuids = new Set(Object.values(roles).map((r) => r.uuid));
       const audioRoles = visualsOnly
         ? []
         : Object.values(roles).filter(
             ({ uuid, kind }) =>
-              AUDIO_KINDS.has(kind) && inputs.some((input) => input.inputUuid === uuid),
+              kind.startsWith('wasapi_') && inputs.some((input) => input.inputUuid === uuid),
           );
       if (audioRoles.length) {
         const sceneUuid = roles[desired[0]!.sceneName]?.uuid;
@@ -362,11 +412,11 @@ export class ManagedObsResources {
           }, customDispatch ?? exclusive),
         observeManagedResources: async () => {
           if (!(await active())) return false;
-          const { inputs, scenes } = await inventory();
-          return hasRegisteredIdentity(registry, inputs, scenes);
+          await indexRoles();
+          return true;
         },
         prepareManagedCollection: (allowChange, writer) => {
-          const task = this.initialization.then(() => prepare(allowChange, writer, dispatch));
+          const task = this.initialization.then(() => prepare(allowChange, writer));
           this.initialization = task.catch(() => undefined);
           return task;
         },
@@ -396,21 +446,9 @@ export class ManagedObsResources {
           for (const input of rows((await raw.call('GetInputList')).inputs))
             if (!globals.has(input.inputName))
               await writer.call('RemoveInput', { inputUuid: input.inputUuid });
-          const remaining = await inventory();
-          registry = {
-            endpoint,
-            returnTo: registry?.returnTo,
-            roles: scanRoles(remaining.inputs, remaining.scenes),
-          };
-          await this.save(registry);
+          await indexRoles();
         },
         activateManagedCollection: async () => {
-          registry = (await this.load())[endpoint];
-          if (!registry?.returnTo) throw unconfirmed();
-          if (!(await active())) {
-            await prepare(true, raw, dispatch);
-            return;
-          }
           await verify();
         },
         restoreManagedCollection: async () => {
@@ -449,12 +487,11 @@ export class ManagedObsResources {
           const cleared: Registry = { ...currentRegistry };
           delete cleared.returnTo;
           await this.save(cleared);
-          registry = cleared;
         },
         managedResourcesDrift: async () => {
           await verify();
           const { inputs, scenes } = await inventory();
-          const roles = registry?.roles ?? {};
+          const roles = scanRoles(inputs, scenes);
           const managedRoleUuids = new Set(Object.values(roles).map((r) => r.uuid));
           for (const [name, kind] of specs) {
             if (audioNames.has(name)) continue;
@@ -483,7 +520,7 @@ export class ManagedObsResources {
         managedResourceConflicts: async () => {
           await verify();
           const { inputs, scenes } = await inventory();
-          const roles = registry?.roles ?? {};
+          const roles = scanRoles(inputs, scenes);
           return [...specs]
             .filter(([name, kind]) => {
               if (audioNames.has(name)) return false;
@@ -496,7 +533,7 @@ export class ManagedObsResources {
         },
         pruneManagedResources: (writer, protection) => prune(writer, true, protection),
         reconcileManagedAudioResources: async (writer, protection) => {
-          if ((await normalize(writer)).length)
+          if ((await normalize()).length)
             throw new ObsVideoError(
               'audio_resource_conflict',
               '音频恢复仍持有同名来源，请先核对并恢复该音频来源。',
@@ -505,7 +542,7 @@ export class ManagedObsResources {
         },
         managedInputIdentity: async (name) => {
           await verify();
-          const role = registry?.roles[name];
+          const role = (await getRoles())[name];
           return role ? { uuid: role.uuid, kind: role.kind } : null;
         },
         ownershipScope: async () => {
@@ -517,9 +554,13 @@ export class ManagedObsResources {
           if (!/Scene|Input|Source|Filter/.test(type) || type === 'GetSceneCollectionList') {
             return dispatch(type, args, onDispatch);
           }
+          if (type === 'SetCurrentSceneCollection' || type === 'CreateSceneCollection')
+            return dispatch(type, args, onDispatch);
+          const generation = raw.observationContext?.().collectionGeneration;
           if (mutating) await verify();
           let data = args;
           if (mutating) {
+            const currentRoles = await getRoles();
             data = { ...data };
             for (const prefix of ['scene', 'input', 'source']) {
               if (
@@ -529,14 +570,18 @@ export class ManagedObsResources {
                 continue;
               const key = `${prefix}Name`;
               const role =
-                typeof data[key] === 'string' ? registry?.roles[data[key] as string] : undefined;
+                typeof data[key] === 'string' ? currentRoles[data[key] as string] : undefined;
               if (role) {
                 data[`${prefix}Uuid`] = role.uuid;
                 delete data[key];
               }
             }
           }
-          const result = await dispatch(type, data, onDispatch);
+          const result = await dispatch(type, data, () => {
+            if (mutating && generation !== raw.observationContext?.().collectionGeneration)
+              throw unconfirmed();
+            onDispatch?.();
+          });
           if (type === 'CreateScene' || type === 'CreateInput') {
             const name = String(type === 'CreateScene' ? args?.sceneName : args?.inputName);
             const kind =
@@ -545,11 +590,16 @@ export class ManagedObsResources {
                 : specs.get(name);
             const uuid = result[type === 'CreateScene' ? 'sceneUuid' : 'inputUuid'];
             if (kind && typeof uuid === 'string') {
-              registry ??= { endpoint, roles: {} };
-              registry.roles[name] = { uuid, kind };
-              await this.save(registry);
+              if (roles) roles[name] = { uuid, kind };
             }
           }
+          if (
+            type === 'RemoveInput' ||
+            type === 'SetInputName' ||
+            type === 'RemoveScene' ||
+            type === 'SetSceneName'
+          )
+            roles = undefined;
           return result;
         },
       };

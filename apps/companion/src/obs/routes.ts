@@ -3,9 +3,7 @@ import { preparationCancelled } from '../program-scenes/preparation-cancellation
 import { z } from 'zod';
 import { createObsCaptureDiagnosticReader } from './capture-diagnostic.js';
 import {
-  obsAudioBindCommandSchema,
   obsGameAudioPolicyCommandSchema,
-  obsGameAudioReleaseSchema,
   obsOutputCommandSchema,
   type ObsPreparationResult,
   type ObsPreparationTaskStatus,
@@ -64,6 +62,7 @@ export function registerObsRoutes(
     readonly readCaptureEvidence?: () => Promise<ObsNativeEvidence>;
   },
 ) {
+  options.adapter.setRecoveryTargets(options.activeScene, options.prepareMusic);
   let preparationTask: Promise<ObsPreparationResult> | undefined;
   let preparation: ObsPreparationTaskStatus | null = null;
   const captureDiagnostic = createObsCaptureDiagnosticReader(options.readCaptureEvidence);
@@ -112,20 +111,7 @@ export function registerObsRoutes(
         .send({ error: 'audio_policy_unavailable', message: '设置未确认，请稍后重新核对。' });
     }
   });
-  app.post('/operator/obs/game-audio-release', { bodyLimit: 2048 }, async (request, reply) => {
-    if (!allowed(request.headers.origin))
-      return reply.code(403).send({ error: 'operator_origin_forbidden' });
-    try {
-      const parsed = obsGameAudioReleaseSchema.parse(request.body);
-      if (!options.gameAudio) throw new Error('unavailable');
-      await options.gameAudio.releaseHeld(parsed.revision);
-      return options.gameAudio.status();
-    } catch {
-      return reply
-        .code(409)
-        .send({ error: 'audio_policy_unavailable', message: '控制权未恢复，请稍后核对。' });
-    }
-  });
+
   app.post('/operator/obs/commentary-prepare', { bodyLimit: 2048 }, async (request, reply) => {
     if (!allowed(request.headers.origin))
       return reply.code(403).send({ error: 'operator_origin_forbidden' });
@@ -340,21 +326,7 @@ export function registerObsRoutes(
       return reply.code(409).send({ error: 'audio_routing_unavailable' });
     }
   });
-  app.post('/operator/obs/audio-routing', { bodyLimit: 2048 }, async (request, reply) => {
-    if (!allowed(request.headers.origin))
-      return reply.code(403).send({ error: 'operator_origin_forbidden' });
-    const parsed = obsAudioBindCommandSchema.safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ error: 'audio_binding_invalid' });
-    try {
-      await options.adapter.audio.bindAudio(parsed.data);
-      return { ok: true };
-    } catch {
-      return reply.code(409).send({
-        error: 'audio_binding_changed',
-        message: '绑定结果未确认，请刷新 OBS 来源后核对。',
-      });
-    }
-  });
+
   app.get('/local/v1/obs/outputs', async (_request, reply) =>
     reply.header('cache-control', 'no-store').send(await options.adapter.outputStatus()),
   );
@@ -393,17 +365,7 @@ export function registerObsRoutes(
   );
   app.get('/local/v1/obs', async (_request, reply) => {
     const diagnostic = allowedRead(_request) ? captureDiagnostic() : Promise.resolve(null);
-    const status = await options.adapter.status().catch((error: unknown) => {
-      if (!(error instanceof ObsVideoError) || error.code !== 'obs_observation_changed')
-        throw error;
-      return null;
-    });
-    if (!status)
-      return reply.code(409).send({
-        error: 'obs_observation_changed',
-        message: 'OBS 状态已变化，请重新检查。',
-        preparationTask: preparation,
-      });
+    const status = await options.adapter.status();
     return reply.header('cache-control', 'no-store').send({
       ...status,
       preparationTask: preparation,
@@ -713,7 +675,7 @@ export function registerObsRoutes(
         );
         preparation = { action, running: true, result: null };
         preparationTask = options.adapter
-          .ensure(options.activeScene, valid, options.prepareMusic, action === 'reset')
+          .prepare(options.activeScene, valid, options.prepareMusic, action === 'reset')
           .then((findings): ObsPreparationResult => {
             request.log.info(
               {

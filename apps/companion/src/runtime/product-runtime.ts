@@ -2,7 +2,8 @@ import type { CaptureRecorder } from '../telemetry/capture-recorder.js';
 import type { CstvSourceManagers } from '../telemetry/cstv-source-manager.js';
 import { timingSafeEqual } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { isLoopbackBindHost } from '../local-web/origin-policy.js';
 import { replaceDurableJson } from '../match-context/durable-json.js';
 import type { createProduction } from '../program-scenes/production.js';
 
@@ -15,6 +16,31 @@ export interface ProductRuntime {
   readonly stop: () => void;
 }
 
+function hasRuntimeIdentity(request: FastifyRequest, controlToken: string): boolean {
+  const token = request.headers['x-runtime-token'];
+  const expected = Buffer.from(controlToken);
+  const supplied = Buffer.from(typeof token === 'string' ? token : '');
+  return (
+    request.headers.origin === undefined &&
+    expected.length > 0 &&
+    supplied.length === expected.length &&
+    timingSafeEqual(supplied, expected)
+  );
+}
+
+export function registerProductStartupConfirmation(
+  app: FastifyInstance,
+  product: Pick<ProductRuntime, 'controlToken'>,
+  confirmStartup: () => Promise<void>,
+): void {
+  app.post('/runtime/startup-confirmed', async (request, reply) => {
+    if (!isLoopbackBindHost(request.ip) || !hasRuntimeIdentity(request, product.controlToken))
+      return reply.code(403).send({ error: 'runtime-control-denied' });
+    await confirmStartup();
+    return { status: 'confirmed' };
+  });
+}
+
 export function registerProductStop(
   app: FastifyInstance,
   product: Pick<ProductRuntime, 'controlToken' | 'stop'>,
@@ -25,16 +51,8 @@ export function registerProductStop(
   },
 ): void {
   app.post('/operator/runtime/stop', async (request, reply) => {
-    const token = request.headers['x-runtime-token'];
-    const expected = Buffer.from(product.controlToken);
-    const supplied = Buffer.from(typeof token === 'string' ? token : '');
     // Only the local supervisor holds this per-launch capability. Browsers cannot stop it.
-    if (
-      request.headers.origin !== undefined ||
-      supplied.length !== expected.length ||
-      expected.length === 0 ||
-      !timingSafeEqual(supplied, expected)
-    ) {
+    if (!hasRuntimeIdentity(request, product.controlToken)) {
       return reply.code(403).send({ error: 'runtime-control-denied' });
     }
     // Host must finish the owned game and configuration transaction while

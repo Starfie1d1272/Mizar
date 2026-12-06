@@ -1,9 +1,10 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   checkObsAudio,
   syncManagedMicrophoneAcrossScenes,
   type ObsInventorySnapshot,
 } from '../src/obs/audio.js';
+import { reconcileMicrophone } from '../src/obs/audio-device-settings.js';
 import { reconcileManagedAudio } from '../src/obs/managed-audio.js';
 import { checkObsConfiguration } from '../src/obs/reconcile.js';
 import { OBS_COLLECTION, obsDesiredScenes } from '../src/obs/desired-state.js';
@@ -279,4 +280,46 @@ it('shares OBS inventory snapshot across checkObsConfiguration and checkObsAudio
   expect(counts.get('GetInputList')).toBe(1);
   expect(counts.get('GetSceneCollectionList')).toBe(1);
   expect(counts.get('GetSceneItemList')).toBe(rig.desired.length);
+});
+
+it('preserves preferred selection, gain and mute across default microphone fallback and return', async () => {
+  let selected = 'preferred';
+  let devices = ['another', 'default'];
+  const settingsWrites: unknown[] = [];
+  const obs: ObsRpc = {
+    managedInputIdentity: async () => ({ uuid: 'owned-mic', kind: 'wasapi_input_capture' }),
+    call: async (type, args) => {
+      expect(args?.inputUuid).toBe('owned-mic');
+      if (type === 'GetInputSettings') return { inputSettings: { device_id: selected } };
+      if (type === 'GetInputPropertiesListPropertyItems')
+        return {
+          propertyItems: devices.map((id) => ({ itemValue: id, itemName: id, itemEnabled: true })),
+        };
+      if (type === 'SetInputSettings') {
+        settingsWrites.push(args?.inputSettings);
+        selected = (args?.inputSettings as { device_id: string }).device_id;
+        return {};
+      }
+      throw new Error(`unexpected ${type}`);
+    },
+  };
+  const save = vi.fn(async () => undefined);
+  expect(await reconcileMicrophone(obs, null, save)).toMatchObject({
+    preferred: 'preferred',
+    actual: 'default',
+    reason: 'preferred_unavailable',
+  });
+  expect(save).toHaveBeenCalledExactlyOnceWith('preferred');
+  devices = ['default'];
+  expect(await reconcileMicrophone(obs, 'preferred', save)).toMatchObject({
+    reason: 'unavailable',
+  });
+  devices = ['preferred', 'default'];
+  expect(await reconcileMicrophone(obs, 'preferred', save)).toMatchObject({
+    preferred: 'preferred',
+    actual: 'preferred',
+    reason: null,
+  });
+  expect(settingsWrites).toEqual([{ device_id: 'default' }, { device_id: 'preferred' }]);
+  expect(save).toHaveBeenCalledOnce();
 });
