@@ -596,10 +596,25 @@ export function resolveIdentity(
   return createResolution(state, evidence, allResolved, resolved.unresolved, sideMapping, issues);
 }
 
+function matchVerificationKey(context: MatchContext): string {
+  const ids = (players: readonly { steam64: string | null }[]) =>
+    players
+      .map((player) => player.steam64)
+      .filter((id): id is string => id !== null && STEAM64_PATTERN.test(id))
+      .sort();
+  return JSON.stringify([
+    context.matchId,
+    context.entrants.a.entryId,
+    context.entrants.b.entryId,
+    ids(context.entrants.a.players),
+    ids(context.entrants.b.players),
+  ]);
+}
+
 export class IdentityResolver {
   private context: MatchContext | undefined;
   private resolution: IdentityResolution;
-  private matchVerified = false;
+  private verifiedMatchKey: string | null = null;
 
   constructor(context?: MatchContext) {
     this.context = context;
@@ -609,21 +624,25 @@ export class IdentityResolver {
 
   bind(context: MatchContext): IdentityResolution {
     this.context = context;
-    this.matchVerified = false;
+    if (this.verifiedMatchKey !== matchVerificationKey(context)) this.verifiedMatchKey = null;
     this.resolution = initialResolvingResolution();
     return this.resolution;
   }
 
   unbind(): IdentityResolution {
     this.context = undefined;
-    this.matchVerified = false;
+    this.verifiedMatchKey = null;
     this.resolution = unboundIdentityResolution();
     return this.resolution;
   }
 
   resolve(input: IdentityObservationInput): IdentityResolution {
-    this.resolution = resolveIdentity(this.context, input, this.resolution, this.matchVerified);
-    if (this.resolution.state === 'matched') this.matchVerified = true;
+    const matchKey = this.context === undefined ? null : matchVerificationKey(this.context);
+    const matchVerified = matchKey !== null && this.verifiedMatchKey === matchKey;
+    this.resolution = resolveIdentity(this.context, input, this.resolution, matchVerified);
+    if (this.resolution.state === 'matched' && matchKey !== null) {
+      this.verifiedMatchKey = matchKey;
+    }
     return this.resolution;
   }
 

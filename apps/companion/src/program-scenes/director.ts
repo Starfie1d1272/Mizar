@@ -118,7 +118,6 @@ export class ProgramDirector {
   private ggUntil = 0;
   private generation = 0;
   private readonly preferencePath: string | undefined;
-  private preferenceReadable = true;
 
   constructor(
     private readonly projections: ProjectionCoordinator,
@@ -150,7 +149,6 @@ export class ProgramDirector {
       this.warmupChoice = saved.warmupScene;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
-      this.preferenceReadable = false;
       log.warn({ err }, '热身画面偏好无法读取，保留原文件。');
     }
   }
@@ -169,7 +167,6 @@ export class ProgramDirector {
       );
       if (!saved) return false;
     }
-    this.preferenceReadable = true;
     this.warmupChoice = scene;
     this.warmupChanged = true;
     this.interrupt();

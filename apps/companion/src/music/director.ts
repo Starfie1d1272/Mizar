@@ -267,13 +267,12 @@ export class MusicDirector implements MusicMixerControl {
       const sourceId = this.store.state.sources.bgm!;
       const read = await obs.mediaStatus({ sourceId });
       if (!current()) return;
+      this.status.playback = observedPlayback(read.state);
       if (withDetails) {
         this.status.cursorMs = read.cursorMs;
         const volume = await obs.volume({ sourceId });
         if (current() && typeof volume === 'number' && Number.isFinite(volume))
           this.appliedVolumes.set('bgm', volume);
-      } else {
-        this.status.playback = observedPlayback(read.state);
       }
     }
   }
@@ -1019,9 +1018,14 @@ export class MusicDirector implements MusicMixerControl {
           return;
         }
         if (this.unknownControl) {
-          await this.refreshBgmPlaybackStatus(obs, valid);
-          this.status.message = '音乐控制未确认，请在 OBS 核对后停止音乐或恢复自动。';
-          return;
+          await this.refreshBgmPlaybackStatus(obs, valid, true);
+          if (!valid()) return;
+          if (this.status.playback === 'unknown') {
+            this.status.message = '音乐控制未确认，请在 OBS 核对后停止音乐或恢复自动。';
+            return;
+          }
+          this.unknownControl = false;
+          this.status.message = null;
         }
         // Observe both existing layers before changing a cue or attributing a stop to the system.
         const observed = await this.observeManualControls(obs, valid, previewOwned);

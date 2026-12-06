@@ -34,6 +34,9 @@ export type {
   MapPlayerStatsCurrentRound,
   MapPlayerStatsFrameContinuity,
   MapPlayerStatsTelemetryInput,
+  RegulationBreakBoundary,
+  RegulationBreakFact,
+  RegulationBreakPlayerFact,
 } from './player-stats.js';
 export type {
   LiveSessionBinding,

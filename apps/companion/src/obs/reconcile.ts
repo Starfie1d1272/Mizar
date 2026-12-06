@@ -56,7 +56,6 @@ export interface ObsRpc {
   observeManagedResources?(): Promise<boolean>;
   prepareManagedCollection?(allowChange: boolean, writer: ObsRpc): Promise<void>;
   resetManagedCollection?(writer: ObsRpc): Promise<void>;
-  activateManagedCollection?(): Promise<void>;
   restoreManagedCollection?(): Promise<void>;
   managedResourcesDrift?(): Promise<boolean>;
   managedResourceConflicts?(): Promise<readonly string[]>;

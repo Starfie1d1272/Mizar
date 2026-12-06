@@ -55,7 +55,8 @@ export function settledRegulationBreak(
 ): NonNullable<MapSummary['boundary']> | null {
   const { ct, t } = p.map.score;
   const round = p.map.roundNumber;
-  if (ct === null || t === null) return null;
+  if (ct === null || t === null || p.round?.phase === 'live' || p.clock?.phase === 'live')
+    return null;
   const boundary = ct + t === 12 ? 'halftime' : ct === 12 && t === 12 ? 'overtime_break' : null;
   if (boundary === null) return null;
   const settled = boundary === 'halftime' ? 12 : 24;
@@ -174,16 +175,59 @@ export class ProgramPresentationStore {
     this.value.series = programPresentationSchema.shape.series.parse(p.series);
     this.value.seriesWinner = seriesWinnerSide(p.series);
     if (p.status.telemetry !== 'fresh' || p.series.bindingState !== 'bound') return;
-    const boundary = settledRegulationBreak(p);
     const currentMap = p.series.maps.find((map) => map.mapOrder === p.series?.currentMapOrder);
-    if (
-      boundary &&
-      currentMap?.status === 'current' &&
-      currentMap.mapName === p.map.name &&
-      this.value.halftime?.boundary !== boundary
-    ) {
-      const snapshot = summarizeMap(p, currentMap.mapOrder);
-      if (snapshot) this.value.halftime = { ...snapshot, boundary };
+    if (currentMap?.status === 'current' && currentMap.mapName === p.map.name) {
+      const coreBreak =
+        p.regulationBreaks?.overtime_break ?? p.regulationBreaks?.halftime ?? undefined;
+      if (
+        coreBreak &&
+        coreBreak.mapEpoch === p.cursor.mapEpoch &&
+        this.value.halftime?.boundary !== coreBreak.boundary
+      ) {
+        const entryA = p.series.entrants.a.entryId;
+        const entryB = p.series.entrants.b.entryId;
+        const playersFor = (entryId: string) =>
+          coreBreak.players
+            .filter((player) => player.entryId === entryId)
+            .slice(0, 5)
+            .map((player) => ({
+              id: player.sourcePlayerId,
+              name: player.displayName,
+              avatarUrl: player.avatarUrl,
+              kills: player.kills,
+              assists: player.assists,
+              deaths: player.deaths,
+              statistics: structuredClone(player.statistics),
+            }));
+        const sideForFrozen = (entryId: string): 'CT' | 'T' | null => {
+          const sides = new Set(
+            coreBreak.players
+              .filter((player) => player.entryId === entryId)
+              .map((player) => player.side),
+          );
+          return sides.size === 1 ? [...sides][0]! : sideForEntry(p, entryId);
+        };
+        const sideA = sideForFrozen(entryA);
+        const sideB = sideForFrozen(entryB);
+        this.value.halftime = {
+          matchId: p.match.matchId,
+          mapOrder: currentMap.mapOrder,
+          mapName: p.map.name ?? '',
+          cursor: { ...p.cursor },
+          boundary: coreBreak.boundary,
+          score: {
+            a: sideA === 'CT' ? coreBreak.score.ct : sideA === 'T' ? coreBreak.score.t : null,
+            b: sideB === 'CT' ? coreBreak.score.ct : sideB === 'T' ? coreBreak.score.t : null,
+          },
+          players: { a: playersFor(entryA), b: playersFor(entryB) },
+        };
+      } else if (!coreBreak) {
+        const boundary = settledRegulationBreak(p);
+        if (boundary && this.value.halftime?.boundary !== boundary) {
+          const snapshot = summarizeMap(p, currentMap.mapOrder);
+          if (snapshot) this.value.halftime = { ...snapshot, boundary };
+        }
+      }
     }
     const completed = completedMapResult(p);
     if (!completed?.finalScore) return;

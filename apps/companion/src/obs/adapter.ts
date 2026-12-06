@@ -586,8 +586,10 @@ export class ObsAdapter {
             this.outputs.hasRunningOutput() &&
             this.outputs.canObservePreparation();
           void this.prepare(targets.activeScene, repairValid, targets.prepareMusic)
-            .then(() => {
-              this.recoveryConfiguration = this.outputs.configurationEpoch;
+            .then((findings) => {
+              if (obsFindingReadiness(findings).blockingFindings.length === 0) {
+                this.recoveryConfiguration = this.outputs.configurationEpoch;
+              }
             })
             .catch((error: unknown) => {
               if (!repairValid()) return;

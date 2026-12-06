@@ -767,7 +767,12 @@ test('automatic music recovers after an offline connection, and manual pause and
   failSeek = true;
   await assert.rejects(rig.director.seek(4000, key), /obs_seek_lost/);
   assert.equal(rig.director.get().playback, 'unknown');
-  assert.equal(rig.director.get().held, true);
+  assert.equal(rig.director.get().held, false);
+  failSeek = false;
+  await rig.tick();
+  assert.equal(rig.director.get().playback, 'playing');
+  await rig.director.seek(4000, key);
+  assert.equal(rig.director.get().cursorMs, 4000);
 });
 
 test('music prepares an owned audio-only source idempotently after a lost transform response', async (t) => {

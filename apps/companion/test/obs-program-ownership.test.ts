@@ -525,7 +525,7 @@ it('adopts a dedicated collection and restores the legacy normal mix after resta
     { inputName: '游戏声音', inputKind: binding.inputKind, inputUuid: binding.inputUuid },
   ];
   const managed = await f.bind();
-  await managed.activateManagedCollection!();
+  await managed.prepareManagedCollection!(false, managed);
   expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
   const routing = new ObsAudioRouting(f.path + '.audio-routing.json');
   const initial = await routing.preferences();
@@ -657,7 +657,9 @@ it('returns to the owned collection without overwriting the original, and retain
   f.state.collection = '个人';
   f.state.scene = 'personal-default';
   const reconnected = await f.bind();
-  await expect(reconnected.activateManagedCollection!()).rejects.toThrow('无法确认');
+  await expect(reconnected.prepareManagedCollection!(false, reconnected)).rejects.toThrow(
+    '无法确认',
+  );
   expect(f.state.collection).toBe('个人');
   await reconnected.prepareManagedCollection!(true, reconnected);
   expect(f.state.collection).toBe(OBS_COLLECTION);

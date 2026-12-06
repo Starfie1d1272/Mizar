@@ -356,3 +356,188 @@ it('freezes halftime and permits only same-execution final evidence to settle', 
     final.cursor.programReceiveSequence,
   );
 });
+
+it('freezes R12 regulation break in Core without R13 contamination and clears on new mapEpoch', async () => {
+  const { createMapPlayerStatsAccumulator, reduceMapPlayerStats, projectPlayerStatistics } =
+    await import('@mizar/core/runtime');
+  const makeObs = (
+    sequence: number,
+    phase: 'freezetime' | 'live' | 'over',
+    roundNumber: number,
+    score: { ct: number; t: number },
+    damage0: number,
+    kills0: number,
+    swapped = false,
+  ): TelemetryObservation => ({
+    receive: { sequence, receivedAt: '2026-01-01T00:00:00Z', receivedMonotonicMs: sequence },
+    source: { kind: 'cs2-gsi' },
+    coverage: {
+      provider: 'present',
+      map: 'present',
+      round: 'present',
+      phaseCountdowns: 'absent',
+      player: 'absent',
+      allPlayers: 'present',
+      bomb: 'absent',
+      grenades: 'absent',
+    },
+    telemetry: {
+      map: {
+        name: 'de_mirage',
+        phase: 'live',
+        roundNumber,
+        sides: { ct: { score: score.ct }, t: { score: score.t } },
+      },
+      round: { phase },
+      allPlayers: ids.map((sourcePlayerId, i) => ({
+        sourcePlayerId,
+        side: swapped ? (i < 5 ? 'T' : 'CT') : i < 5 ? 'CT' : 'T',
+        activity: 'playing',
+        observerSlot: (i % 5) + 1,
+        state: {
+          health: 100,
+          roundTotalDamage: i === 0 ? damage0 : 0,
+          money: 3000,
+          equipValue: 2500,
+        },
+        matchStats: { kills: i === 0 ? kills0 : 0, assists: 0, deaths: 0 },
+      })),
+    },
+  });
+
+  let acc = createMapPlayerStatsAccumulator(1);
+  // Settle R12 (6:6) with 100 damage and 10 kills for player 0.
+  acc = reduceMapPlayerStats(acc, {
+    mapEpoch: 1,
+    continuity: 'baseline',
+    observation: makeObs(1, 'freezetime', 11, { ct: 5, t: 6 }, 0, 9),
+  });
+  acc = reduceMapPlayerStats(acc, {
+    mapEpoch: 1,
+    continuity: 'contiguous',
+    observation: makeObs(2, 'live', 11, { ct: 5, t: 6 }, 100, 10),
+  });
+  acc = reduceMapPlayerStats(acc, {
+    mapEpoch: 1,
+    continuity: 'contiguous',
+    observation: makeObs(3, 'over', 12, { ct: 6, t: 6 }, 100, 10),
+  });
+  const frozen = acc.regulationBreaks?.halftime;
+  expect(frozen).toBeDefined();
+  expect(frozen!.score).toEqual({ ct: 6, t: 6 });
+  expect(frozen!.players[ids[0]!]?.kills).toBe(10);
+  expect(frozen!.players[ids[0]!]?.side).toBe('CT');
+  expect(frozen!.completedRounds).toHaveLength(1);
+
+  // R13 starts after side-swap and player 0 deals 250 damage & gets 3 more kills.
+  acc = reduceMapPlayerStats(acc, {
+    mapEpoch: 1,
+    continuity: 'contiguous',
+    observation: makeObs(4, 'freezetime', 12, { ct: 6, t: 6 }, 0, 10, true),
+  });
+  acc = reduceMapPlayerStats(acc, {
+    mapEpoch: 1,
+    continuity: 'contiguous',
+    observation: makeObs(5, 'live', 12, { ct: 6, t: 6 }, 250, 13, true),
+  });
+  acc = reduceMapPlayerStats(acc, {
+    mapEpoch: 1,
+    continuity: 'contiguous',
+    observation: makeObs(6, 'over', 13, { ct: 7, t: 6 }, 250, 13, true),
+  });
+
+  // Frozen halftime fact remains completely uncontaminated by R13.
+  const stillFrozen = acc.regulationBreaks?.halftime!;
+  expect(stillFrozen).toEqual(frozen);
+  const frozenStats = projectPlayerStatistics(
+    {
+      mapEpoch: stillFrozen.mapEpoch,
+      countedCompletedRounds: stillFrozen.countedCompletedRounds,
+      coverage: stillFrozen.coverage,
+      currentRound: null,
+      completedDamageBySteam64: stillFrozen.completedDamageBySteam64,
+      completedRounds: stillFrozen.completedRounds,
+    },
+    ids[0]!,
+    { kills: stillFrozen.players[ids[0]!]!.kills ?? undefined, assists: 0, deaths: 0 },
+    null,
+  );
+  expect(frozenStats.scoreboard.kills.value).toBe(10);
+  expect(frozenStats.completed.adr.value).toBe(100);
+
+  // New mapEpoch clears regulationBreaks automatically.
+  acc = reduceMapPlayerStats(acc, {
+    mapEpoch: 2,
+    continuity: 'baseline',
+    observation: makeObs(7, 'freezetime', 0, { ct: 0, t: 0 }, 0, 0),
+  });
+  expect(acc.regulationBreaks?.halftime).toBeUndefined();
+});
+
+it('preserves first match identity verification across context metadata refresh and mapEpoch changes', async () => {
+  const { createIdentityResolver } = await import('@mizar/core/identity');
+  const context: MatchContext = JSON.parse(
+    readFileSync(
+      new URL('../../../packages/protocol/test/fixtures/match-document-v1.json', import.meta.url),
+      'utf8',
+    ),
+  );
+  const playersA = context.entrants.a.players.slice(0, 5);
+  const playersB = context.entrants.b.players.slice(0, 5);
+  const makePlayers = (countA: number, countB: number) => [
+    ...playersA.slice(0, countA).map((p, i) => ({
+      sourcePlayerId: p.steam64!,
+      displayName: p.displayName ?? `A${i}`,
+      side: 'CT' as const,
+      observerSlot: i + 1,
+    })),
+    ...playersB.slice(0, countB).map((p, i) => ({
+      sourcePlayerId: p.steam64!,
+      displayName: p.displayName ?? `B${i}`,
+      side: 'T' as const,
+      observerSlot: i + 6,
+    })),
+  ];
+
+  const resolver = createIdentityResolver(context);
+  const map1 = resolver.resolve({
+    sourceGeneration: 0,
+    mapEpoch: 1,
+    mapName: context.maps[0]?.mapName,
+    mapPhase: 'live',
+    allPlayersCoverage: 'present',
+    allPlayers: makePlayers(5, 5),
+  });
+  expect(map1.state).toBe('matched');
+
+  // Ordinary metadata refresh re-binds same matchId & rosters.
+  resolver.bind({
+    ...context,
+    entrants: {
+      ...context.entrants,
+      a: { ...context.entrants.a, name: 'Refreshed Name A' },
+    },
+  });
+  // Map 2 with 9 players still stays matched once both sides are proven.
+  const map2 = resolver.resolve({
+    sourceGeneration: 1,
+    mapEpoch: 2,
+    mapName: context.maps[1]?.mapName ?? context.maps[0]?.mapName,
+    mapPhase: 'live',
+    allPlayersCoverage: 'present',
+    allPlayers: makePlayers(5, 4),
+  });
+  expect(map2.state).toBe('matched');
+
+  // Switching to a different matchId resets verification and requires 5v5 again.
+  resolver.bind({ ...context, matchId: `${context.matchId}-other` });
+  const otherMatch = resolver.resolve({
+    sourceGeneration: 2,
+    mapEpoch: 3,
+    mapName: context.maps[0]?.mapName,
+    mapPhase: 'live',
+    allPlayersCoverage: 'present',
+    allPlayers: makePlayers(5, 4),
+  });
+  expect(otherMatch.state).toBe('degraded');
+});

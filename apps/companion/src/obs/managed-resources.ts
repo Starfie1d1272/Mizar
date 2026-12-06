@@ -448,9 +448,6 @@ export class ManagedObsResources {
               await writer.call('RemoveInput', { inputUuid: input.inputUuid });
           await indexRoles();
         },
-        activateManagedCollection: async () => {
-          await verify();
-        },
         restoreManagedCollection: async () => {
           const currentRegistry = (await this.load())[endpoint];
           if (!currentRegistry?.returnTo) return;

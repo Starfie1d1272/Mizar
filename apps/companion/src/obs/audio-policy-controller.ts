@@ -312,7 +312,9 @@ export class GameAudioController {
       (stream.outputActive === true || record.outputActive === true);
     if (!halftime) this.manualOverride = false;
     this.observedPhase = halftime ? 'halftime' : 'gameplay';
-    let normal: Mix = this.state.normal ? { ...this.state.normal, ...this.manualMix } : { ...actual };
+    let normal: Mix = this.state.normal
+      ? { ...this.state.normal, ...this.manualMix }
+      : { ...actual };
     const legacy = this.lease;
     if (legacy) {
       const matchesApplied = same(actual[legacy.field], legacy.applied);
@@ -327,7 +329,7 @@ export class GameAudioController {
     await this.save({
       ...this.state,
       normal,
-      migratedLease: this.state.migratedLease || Boolean(legacy),
+      migratedLease: this.state.migratedLease || Boolean(legacy) || this.leaseUnreadable,
     });
     this.lease = null;
     if (!valid()) return;
