@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import type { MatchContext } from '@mizar/core/match-context';
 import { createSeriesProgress, syncSeriesProgress } from '@mizar/core/series-progress';
 import { projectSeries } from '@mizar/core/projection';
+import type { ProgramProjection, ProgramRegulationBreakProjection } from '@mizar/core/projection';
 
 const ids = Array.from(
   { length: 10 },
@@ -275,24 +276,92 @@ it('freezes halftime and permits only same-execution final evidence to settle', 
     round: { phase: 'over' as const, winnerSide: 'CT' as const },
     clock: null,
   };
+  const entryForSide = (side: 'CT' | 'T') => {
+    const team = side === 'CT' ? base.teams.ct : base.teams.t;
+    return team.mode === 'canonical'
+      ? team.entryId
+      : base.series!.entrants[side === 'CT' ? 'a' : 'b'].entryId;
+  };
+  const settledMetrics = (
+    player: ProgramProjection['players'][number],
+    adr: number,
+    rating2Approx: number,
+  ): ProgramProjection['players'][number]['statistics'] => ({
+    ...player.statistics,
+    completed: {
+      ...player.statistics.completed,
+      adr: { ...player.statistics.completed.adr, value: adr, reason: null },
+      rating2Approx: {
+        ...player.statistics.completed.rating2Approx,
+        value: rating2Approx,
+        reason: null,
+      },
+    },
+  });
+  const regulationBreak = (
+    boundary: ProgramRegulationBreakProjection['boundary'],
+    score: { ct: number; t: number },
+    statistics: (
+      player: ProgramProjection['players'][number],
+    ) => ProgramProjection['players'][number]['statistics'] = (player) => player.statistics,
+  ): ProgramRegulationBreakProjection => ({
+    boundary,
+    mapEpoch: halftime.cursor.mapEpoch,
+    score,
+    players: halftime.players.flatMap((player) => {
+      if (player.side === 'unknown') return [];
+      const metrics = statistics(player);
+      return [
+        {
+          sourcePlayerId: player.sourcePlayerId,
+          entryId: entryForSide(player.side),
+          side: player.side,
+          displayName: player.displayName,
+          avatarUrl: player.avatarUrl,
+          kills: metrics.scoreboard.kills.value,
+          assists: metrics.scoreboard.assists.value,
+          deaths: metrics.scoreboard.deaths.value,
+          statistics: metrics,
+        },
+      ];
+    }),
+  });
   const recovery = new ProgramPresentationStore();
-  const partial = { ...halftime, players: halftime.players.slice(0, 2) };
-  recovery.update({ ...partial, map: { ...partial.map, roundHistory: null } }, 'r');
-  expect(recovery.get().halftime).toBeNull();
-  recovery.update(partial, 'r');
-  const frozen = recovery.get().halftime!;
+  const halftimeBreak = regulationBreak('halftime', { ct: 6, t: 6 });
+  recovery.update({ ...halftime, regulationBreaks: { halftime: halftimeBreak } }, 'r');
+  const frozen = recovery.get().halftime;
+  expect(frozen).toBeDefined();
+  if (!frozen) throw new Error('expected halftime summary');
   expect(frozen.boundary).toBe('halftime');
-  expect(frozen.players.a.length + frozen.players.b.length).toBe(2);
+  expect(frozen.score).toEqual({ a: 6, b: 6 });
+  expect(frozen.players.a).toHaveLength(5);
+  expect(frozen.players.b).toHaveLength(5);
+
+  // A late trusted Core projection settles the same boundary; the presentation
+  // follows the completed Core break rather than a stale live snapshot.
+  const settledBreak = regulationBreak('halftime', { ct: 6, t: 6 }, (player) =>
+    settledMetrics(player, 80, 1.25),
+  );
   recovery.update(
     {
       ...halftime,
       cursor: { ...halftime.cursor, runtimeSeq: halftime.cursor.runtimeSeq + 1 },
       round: { phase: 'live', winnerSide: 'unknown' },
       players: halftime.players.map((p) => ({ ...p, displayName: 'second half' })),
+      regulationBreaks: { halftime: settledBreak },
     },
     'r',
   );
-  expect(recovery.get().halftime).toEqual(frozen);
+  const settled = recovery.get().halftime;
+  expect(settled?.boundary).toBe('halftime');
+  const corePlayer = halftime.players.find((player) => player.side === 'CT');
+  expect(corePlayer).toBeDefined();
+  if (!corePlayer) throw new Error('expected a CT player');
+  const projected = settled?.players.a.find((player) => player.id === corePlayer.sourcePlayerId);
+  expect(projected).toBeDefined();
+  expect(projected?.name).toBe(corePlayer.displayName);
+  expect(projected?.statistics.completed.adr.value).toBe(80);
+  expect(projected?.statistics.completed.rating2Approx.value).toBe(1.25);
 
   const overtime = {
     ...halftime,
@@ -303,13 +372,24 @@ it('freezes halftime and permits only same-execution final evidence to settle', 
       roundHistory: { completeness: 'partial' as const, rounds: [settledRound(24)] },
     },
   };
-  recovery.update(overtime, 'r');
+  recovery.update(
+    {
+      ...overtime,
+      regulationBreaks: {
+        halftime: settledBreak,
+        overtime_break: regulationBreak('overtime_break', { ct: 12, t: 12 }),
+      },
+    },
+    'r',
+  );
   expect(recovery.get().halftime?.boundary).toBe('overtime_break');
+  expect(recovery.get().halftime?.score).toEqual({ a: 12, b: 12 });
   recovery.update(
     {
       ...halftime,
       cursor: { ...halftime.cursor, mapEpoch: halftime.cursor.mapEpoch + 1 },
       map: { ...halftime.map, roundNumber: 0, score: { ct: 0, t: 0 } },
+      regulationBreaks: { halftime: halftimeBreak },
     },
     'r',
   );
@@ -447,8 +527,11 @@ it('freezes R12 regulation break in Core without R13 contamination and clears on
   });
 
   // Frozen halftime fact remains completely uncontaminated by R13.
-  const stillFrozen = acc.regulationBreaks?.halftime!;
+  const stillFrozen = acc.regulationBreaks?.halftime;
+  expect(stillFrozen).toBeDefined();
+  if (!stillFrozen) throw new Error('expected halftime break');
   expect(stillFrozen).toEqual(frozen);
+  const frozenPlayer = stillFrozen.players[ids[0]!]!;
   const frozenStats = projectPlayerStatistics(
     {
       mapEpoch: stillFrozen.mapEpoch,
@@ -459,7 +542,11 @@ it('freezes R12 regulation break in Core without R13 contamination and clears on
       completedRounds: stillFrozen.completedRounds,
     },
     ids[0]!,
-    { kills: stillFrozen.players[ids[0]!]!.kills ?? undefined, assists: 0, deaths: 0 },
+    {
+      ...(frozenPlayer.kills !== null ? { kills: frozenPlayer.kills } : {}),
+      assists: 0,
+      deaths: 0,
+    },
     null,
   );
   expect(frozenStats.scoreboard.kills.value).toBe(10);
@@ -476,12 +563,38 @@ it('freezes R12 regulation break in Core without R13 contamination and clears on
 
 it('preserves first match identity verification across context metadata refresh and mapEpoch changes', async () => {
   const { createIdentityResolver } = await import('@mizar/core/identity');
-  const context: MatchContext = JSON.parse(
+  const template: MatchContext = JSON.parse(
     readFileSync(
       new URL('../../../packages/protocol/test/fixtures/match-document-v1.json', import.meta.url),
       'utf8',
     ),
   );
+  const lineups = (steam64: readonly string[], prefix: string) =>
+    steam64.map((id, index) => ({
+      playerId: `player-${prefix}-${index + 1}`,
+      displayName: `${prefix.toUpperCase()}${index + 1}`,
+      avatarUrl: null,
+      isStarter: true,
+      steam64: id,
+    }));
+  const mapNames = ['de_ancient', 'de_mirage', 'de_overpass'] as const;
+  const context: MatchContext = {
+    ...template,
+    entrants: {
+      a: { ...template.entrants.a, players: lineups(ids.slice(0, 5), 'a') },
+      b: { ...template.entrants.b, players: lineups(ids.slice(5, 10), 'b') },
+    },
+    maps: mapNames.map((mapName, index) => ({
+      mapId: `map-${index + 1}`,
+      mapOrder: index + 1,
+      mapName,
+      pickedByEntryId: null,
+      teamAStartSide: null,
+      scoreA: null,
+      scoreB: null,
+      completedAt: null,
+    })),
+  };
   const playersA = context.entrants.a.players.slice(0, 5);
   const playersB = context.entrants.b.players.slice(0, 5);
   const makePlayers = (countA: number, countB: number) => [
@@ -503,7 +616,7 @@ it('preserves first match identity verification across context metadata refresh 
   const map1 = resolver.resolve({
     sourceGeneration: 0,
     mapEpoch: 1,
-    mapName: context.maps[0]?.mapName,
+    mapName: mapNames[0],
     mapPhase: 'live',
     allPlayersCoverage: 'present',
     allPlayers: makePlayers(5, 5),
@@ -522,7 +635,7 @@ it('preserves first match identity verification across context metadata refresh 
   const map2 = resolver.resolve({
     sourceGeneration: 1,
     mapEpoch: 2,
-    mapName: context.maps[1]?.mapName ?? context.maps[0]?.mapName,
+    mapName: mapNames[1],
     mapPhase: 'live',
     allPlayersCoverage: 'present',
     allPlayers: makePlayers(5, 4),
@@ -534,7 +647,7 @@ it('preserves first match identity verification across context metadata refresh 
   const otherMatch = resolver.resolve({
     sourceGeneration: 2,
     mapEpoch: 3,
-    mapName: context.maps[0]?.mapName,
+    mapName: mapNames[0],
     mapPhase: 'live',
     allPlayersCoverage: 'present',
     allPlayers: makePlayers(5, 4),

@@ -179,11 +179,7 @@ export class ProgramPresentationStore {
     if (currentMap?.status === 'current' && currentMap.mapName === p.map.name) {
       const coreBreak =
         p.regulationBreaks?.overtime_break ?? p.regulationBreaks?.halftime ?? undefined;
-      if (
-        coreBreak &&
-        coreBreak.mapEpoch === p.cursor.mapEpoch &&
-        this.value.halftime?.boundary !== coreBreak.boundary
-      ) {
+      if (coreBreak && coreBreak.mapEpoch === p.cursor.mapEpoch) {
         const entryA = p.series.entrants.a.entryId;
         const entryB = p.series.entrants.b.entryId;
         const playersFor = (entryId: string) =>
@@ -221,12 +217,6 @@ export class ProgramPresentationStore {
           },
           players: { a: playersFor(entryA), b: playersFor(entryB) },
         };
-      } else if (!coreBreak) {
-        const boundary = settledRegulationBreak(p);
-        if (boundary && this.value.halftime?.boundary !== boundary) {
-          const snapshot = summarizeMap(p, currentMap.mapOrder);
-          if (snapshot) this.value.halftime = { ...snapshot, boundary };
-        }
       }
     }
     const completed = completedMapResult(p);

@@ -77,7 +77,9 @@ export class GameAudioController {
   private expected: Partial<Mix> = {};
   private manualMix: Partial<Mix> = {};
   private manualOverride = false;
-  private busy = false;
+  private tail: Promise<void> = Promise.resolve();
+  private pendingManual = 0;
+  private reconcileQueued = false;
   private ready = false;
   private closed = false;
   private confirmed = false;
@@ -210,14 +212,22 @@ export class GameAudioController {
   }
 
   async manualControl<T>(operation: () => Promise<T>): Promise<T> {
-    if (!this.ready || this.closed || this.busy) throw new Error('audio_policy_busy');
-    this.busy = true;
-    try {
-      return await operation();
-    } finally {
-      this.busy = false;
-      this.nextRead = 0;
-    }
+    if (!this.ready || this.closed) throw new Error('audio_policy_busy');
+    this.generation++;
+    this.pendingManual++;
+    const run = this.tail.then(async () => {
+      try {
+        return await operation();
+      } finally {
+        this.pendingManual--;
+        this.nextRead = 0;
+      }
+    });
+    this.tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   manual<T>(operation: () => Promise<T>): Promise<T> {
@@ -245,15 +255,28 @@ export class GameAudioController {
       this.generation++;
       this.nextRead = 0;
     }
-    if (!this.ready || this.closed || this.busy || Date.now() < this.nextRead) return;
+    if (
+      !this.ready ||
+      this.closed ||
+      this.pendingManual > 0 ||
+      this.reconcileQueued ||
+      Date.now() < this.nextRead
+    )
+      return;
     if (desired === 'unknown' && !this.lease && !this.state.normal) return;
-    this.busy = true;
+    this.reconcileQueued = true;
     this.nextRead = Date.now() + 1500;
-    void this.reconcile()
-      .catch(() => undefined)
-      .finally(() => {
-        this.busy = false;
-      });
+    const run = this.tail.then(async () => {
+      try {
+        if (this.pendingManual > 0 || this.closed) return;
+        await this.reconcile();
+      } catch {
+        // Automatic reconciliation is best-effort; the next tick retries.
+      } finally {
+        this.reconcileQueued = false;
+      }
+    });
+    this.tail = run;
   }
 
   private async reconcile(restore = false) {
