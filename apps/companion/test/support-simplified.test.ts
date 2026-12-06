@@ -24,27 +24,151 @@ import { registerSupportRoutes } from '../src/support/routes.js';
 import { projectObsCaptureDiagnostic } from '../src/obs/capture-diagnostic.js';
 import { collectObsNativeEvidence, redactObsNativeText } from '../src/obs/native-evidence.js';
 import { ProgramChatNativeInput } from '../src/program-chat/native-input.js';
-import { SessionJournal } from '../src/support/session-journal.js';
+import { SESSION_LIMITS, SessionJournal } from '../src/support/session-journal.js';
+import { registerOperationDiagnostics } from '../src/support/operation-diagnostics.js';
 import { createSupportBundle } from '../src/support/support-bundle.js';
 
-test('journal rotates within five files, cleans old metadata and redacts credentials', async (t) => {
+test('journal rotates within configured retention, cleans old metadata and redacts credentials', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'mizar-journal-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, 'session-retention.json'), '{}');
   await mkdir(join(root, 'host-pins'));
-  for (let i = 0; i < 6; i++) await writeFile(join(root, `session-old-${i}.ndjson`), 'old\n');
+  for (let i = 0; i < SESSION_LIMITS.segments + 1; i++)
+    await writeFile(join(root, `session-old-${i}.ndjson`), 'old\n');
   const journal = new SessionJournal(root);
   for (let i = 0; i < 30; i++)
     await journal.recordCommitted('test', { token: 'private-value', text: 'x'.repeat(190_000) });
   await journal.close();
   const names = await readdir(root);
   const files = names.filter((name) => name.startsWith('session-') && name.endsWith('.ndjson'));
-  assert.ok(files.length <= 5);
+  assert.equal(files.length, SESSION_LIMITS.segments);
+  assert.equal(journal.health().rotatedSegments, 3);
   assert.ok(!names.includes('host-pins') && !names.includes('session-retention.json'));
   for (const name of files) {
     assert.ok((await stat(join(root, name))).size <= 5 * 1024 * 1024);
     assert.ok(!(await readFile(join(root, name), 'utf8')).includes('private-value'));
   }
+});
+
+test('steady native pulses never read control snapshots, while renewal transitions remain observable', async (t) => {
+  const { logsDirectory } = await logsRoot(t, 'mizar-renewal-');
+  const journal = new SessionJournal(logsDirectory);
+  const entries: { stage: string; evidence: Record<string, unknown> }[] = [];
+  journal.subscribe((line) => entries.push(JSON.parse(line)));
+  const app = Fastify();
+  t.after(() => app.close());
+  t.after(() => journal.close());
+  let readCount = 0;
+  const flush = registerOperationDiagnostics(app, journal, () => {
+    readCount++;
+    return { production: null, program: null, runtime: null, hud: null, match: null };
+  });
+  let state = 'active';
+  app.post('/operator/runtime/observer', (_request, reply) =>
+    state === 'failed'
+      ? reply.code(409).send({ error: 'observer_unavailable' })
+      : { ok: true, enabled: true, active: state === 'active', timestamp: performance.now() },
+  );
+  const pulse = () =>
+    app.inject({
+      method: 'POST',
+      url: '/operator/runtime/observer',
+      payload: { action: 'pulse' },
+    });
+  for (const next of ['active', 'active', 'failed', 'failed', 'inactive', 'inactive']) {
+    state = next;
+    await pulse();
+  }
+  flush();
+  await journal.flush();
+  assert.equal(readCount, 0);
+  assert.deepEqual(
+    entries.map(({ stage }) => stage),
+    [
+      'session_start',
+      'runtime_renewal_changed',
+      'runtime_renewal_failed',
+      'runtime_renewal_failed',
+      'runtime_renewal_recovered',
+      'runtime_renewal_changed',
+    ],
+  );
+  assert.equal(entries[3]?.evidence.totalOccurrences, 2);
+});
+
+test('diagnostic snapshot failures preserve the control handler and its response', async (t) => {
+  const { logsDirectory } = await logsRoot(t, 'mizar-control-diagnostic-');
+  const journal = new SessionJournal(logsDirectory);
+  const entries: { stage: string; evidence: Record<string, unknown> }[] = [];
+  journal.subscribe((line) => entries.push(JSON.parse(line)));
+  const app = Fastify();
+  t.after(() => app.close());
+  t.after(() => journal.close());
+  registerOperationDiagnostics(app, journal, () => {
+    throw new Error('snapshot unavailable');
+  });
+  app.post('/operator/control-test', (_request, reply) => reply.code(202).send({ applied: true }));
+
+  const response = await app.inject({ method: 'POST', url: '/operator/control-test' });
+  assert.equal(response.statusCode, 202);
+  assert.deepEqual(response.json(), { applied: true });
+  await journal.flush();
+  const failure = { error: 'control_snapshot_unavailable' };
+  assert.deepEqual(
+    entries.find(({ stage }) => stage === 'operation_received')?.evidence.before,
+    failure,
+  );
+  assert.deepEqual(
+    entries.find(({ stage }) => stage === 'operation_result')?.evidence.after,
+    failure,
+  );
+});
+
+test('local export keeps more than 12 MiB of source logs and reports the retained three-hour window', async (t) => {
+  const { logsDirectory } = await logsRoot(t, 'mizar-local-retention-');
+  const lastAt = Date.now();
+  const firstAt = lastAt - 3 * 60 * 60 * 1000;
+  const observed = [firstAt, firstAt + 3_600_000, firstAt + 7_200_000, lastAt];
+  const rawPadding = 'x'.repeat(18 * 1024);
+  for (const [index, timestamp] of observed.entries()) {
+    const row = JSON.stringify({
+      time: new Date(timestamp).toISOString(),
+      evidence: rawPadding,
+      journalRetention: { rotatedSegments: index, writeFailures: 1, dropped: 2 },
+    });
+    const path = join(logsDirectory, `session-test-${index}.ndjson`);
+    await writeFile(path, (row + '\n').repeat(192));
+    await utimes(path, timestamp / 1000, timestamp / 1000);
+  }
+  await writeFile(
+    join(logsDirectory, 'companion.log'),
+    JSON.stringify({ time: firstAt + 90_000, msg: 'companion ready' }) + '\n',
+  );
+  const generated = await createSupportBundle({ logsDirectory, local: true });
+  const zip = unzipSync(await readFile(generated.path));
+  const manifest = JSON.parse(Buffer.from(zip['manifest.json']!).toString('utf8'));
+  const source = manifest.sources.companion;
+  assert.ok(source.bytes > 12 * 1024 * 1024);
+  assert.equal(source.files, observed.length + 1);
+  assert.equal(source.truncated, false);
+  assert.deepEqual(source.coverage, {
+    firstAt: new Date(firstAt).toISOString(),
+    lastAt: new Date(lastAt).toISOString(),
+  });
+  assert.equal(
+    source.filesCoverage.find(({ path }: { path: string }) => path === 'logs/session-test-3.ndjson')
+      .journalRetention.rotatedSegments,
+    3,
+  );
+  assert.deepEqual(
+    source.filesCoverage.find(({ path }: { path: string }) => path === 'logs/companion.log')
+      .coverage,
+    {
+      firstAt: new Date(firstAt + 90_000).toISOString(),
+      lastAt: new Date(firstAt + 90_000).toISOString(),
+    },
+  );
+  assert.ok(zip['logs/session-test-0.ndjson']);
 });
 
 test('support bundle is bounded and contains snapshot and storage summary', async (t) => {

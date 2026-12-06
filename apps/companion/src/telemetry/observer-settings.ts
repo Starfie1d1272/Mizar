@@ -41,7 +41,13 @@ export class ObserverSettingsStore {
       const saved: unknown = JSON.parse(await readFile(this.path, 'utf8'));
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
         const record = saved as Record<string, unknown>;
-        this.settings = observerSettingsSchema.parse(record.settings ?? record);
+        const settings = record.settings ?? record;
+        if (settings && typeof settings === 'object' && !Array.isArray(settings)) {
+          const current = { ...settings } as Record<string, unknown>;
+          // Preview builds recorded the expected delay as a separate diagnostic hint.
+          delete current.expectedDelaySeconds;
+          this.settings = observerSettingsSchema.parse(current);
+        } else this.settings = observerSettingsSchema.parse(settings);
         this.gameAutomation = gameAutomationSettingsSchema.parse(
           record.gameAutomation ?? DEFAULT_GAME_AUTOMATION_SETTINGS,
         );

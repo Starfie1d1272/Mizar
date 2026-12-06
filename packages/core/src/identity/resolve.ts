@@ -367,22 +367,20 @@ export function resolveIdentity(
   context: MatchContext | undefined,
   input: IdentityObservationInput,
   previous?: IdentityResolution,
+  matchVerified = false,
 ): IdentityResolution {
   if (context === undefined) return unboundIdentityResolution();
 
   const evidence = normalizeIdentityEvidence(input);
   const issues: IdentityIssue[] = [];
-  const compatiblePrevious =
-    previous !== undefined &&
-    previous.sourceGeneration === evidence.sourceGeneration &&
-    previous.mapEpoch === evidence.mapEpoch;
+  const compatiblePrevious = previous !== undefined && previous.mapEpoch === evidence.mapEpoch;
 
   if (previous !== undefined && previous.sourceGeneration !== evidence.sourceGeneration) {
     issues.push(
       issue(
         'source_generation_changed',
         'info',
-        'source generation 已变化；旧 identity proof 不作为新 baseline。',
+        'source generation 已变化；仅保留同一地图已确认的阵容。',
       ),
     );
   }
@@ -572,6 +570,20 @@ export function resolveIdentity(
   if (currentPositiveContradiction) {
     state = 'mismatch';
   } else if (
+    compatiblePrevious &&
+    previous?.state === 'matched' &&
+    !currentObservedFiveVsFiveEvidence &&
+    !resolved.unexpectedHuman
+  ) {
+    state = 'matched';
+  } else if (
+    (matchVerified || previous?.state === 'matched') &&
+    sideComplete &&
+    !resolved.unexpectedHuman &&
+    new Set(resolved.currentResolved.map((player) => player.entryId)).size === 2
+  ) {
+    state = 'matched';
+  } else if (
     canonicalRosterComplete &&
     canonicalFiveSteam64Ready &&
     currentCanonicalFiveVsFiveEvidence
@@ -584,9 +596,25 @@ export function resolveIdentity(
   return createResolution(state, evidence, allResolved, resolved.unresolved, sideMapping, issues);
 }
 
+function matchVerificationKey(context: MatchContext): string {
+  const ids = (players: readonly { steam64: string | null }[]) =>
+    players
+      .map((player) => player.steam64)
+      .filter((id): id is string => id !== null && STEAM64_PATTERN.test(id))
+      .sort();
+  return JSON.stringify([
+    context.matchId,
+    context.entrants.a.entryId,
+    context.entrants.b.entryId,
+    ids(context.entrants.a.players),
+    ids(context.entrants.b.players),
+  ]);
+}
+
 export class IdentityResolver {
   private context: MatchContext | undefined;
   private resolution: IdentityResolution;
+  private verifiedMatchKey: string | null = null;
 
   constructor(context?: MatchContext) {
     this.context = context;
@@ -596,18 +624,25 @@ export class IdentityResolver {
 
   bind(context: MatchContext): IdentityResolution {
     this.context = context;
+    if (this.verifiedMatchKey !== matchVerificationKey(context)) this.verifiedMatchKey = null;
     this.resolution = initialResolvingResolution();
     return this.resolution;
   }
 
   unbind(): IdentityResolution {
     this.context = undefined;
+    this.verifiedMatchKey = null;
     this.resolution = unboundIdentityResolution();
     return this.resolution;
   }
 
   resolve(input: IdentityObservationInput): IdentityResolution {
-    this.resolution = resolveIdentity(this.context, input, this.resolution);
+    const matchKey = this.context === undefined ? null : matchVerificationKey(this.context);
+    const matchVerified = matchKey !== null && this.verifiedMatchKey === matchKey;
+    this.resolution = resolveIdentity(this.context, input, this.resolution, matchVerified);
+    if (this.resolution.state === 'matched' && matchKey !== null) {
+      this.verifiedMatchKey = matchKey;
+    }
     return this.resolution;
   }
 

@@ -40,6 +40,8 @@ export type {
   ProgramPlayerStateProjection,
   ProgramProjection,
   ProgramProjectionInput,
+  ProgramRegulationBreakPlayerProjection,
+  ProgramRegulationBreakProjection,
   ProgramRoundHistoryItem,
   ProgramSeriesEntrant,
   ProgramSeriesMap,

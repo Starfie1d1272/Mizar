@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { renewalDiagnostics } from './repeated-diagnostic.js';
+import { RepeatedDiagnostic } from './repeated-diagnostic.js';
+import { object } from './business-evidence.js';
 import { diagnosticValue, type SessionJournal } from './session-journal.js';
 
 type ControlState = {
@@ -50,92 +50,40 @@ export function registerOperationDiagnostics(
     request.method !== 'GET' &&
     /^(?:\/operator\/|\/runtime\/)/.test(request.routeOptions.url ?? '');
   const renewalRoutes = ['/operator/runtime/observer', '/operator/runtime/camera-session'];
-  const renewalRoute = (request: FastifyRequest) =>
+  const isRenewalRoute = (request: FastifyRequest) =>
     request.method === 'POST' && renewalRoutes.includes(request.routeOptions.url ?? '');
-  // Body parsing happens after onRequest. Keep the original state in memory so
-  // rejected commands and failed renewals retain their complete before/after evidence.
-  const renewalRequests = new WeakMap<
-    FastifyRequest,
-    {
-      before: ReturnType<typeof readState>;
-      startedAt: number;
-      receivedAt: string;
-      compact: boolean;
-      beforeRecorded: boolean;
-      handlerStartedAt: string | null;
-      identity?: string;
-      beforeContext?: string;
+  const isPulse = (request: FastifyRequest) =>
+    isRenewalRoute(request) && object(request.body).action === 'pulse';
+  const renewals = new Map(
+    renewalRoutes.map((route) => [
+      route,
+      {
+        last: '',
+        failures: new RepeatedDiagnostic((stage, evidence) =>
+          sessionJournal?.withSystem(() => sessionJournal?.record(stage, evidence)),
+        ),
+      },
+    ]),
+  );
+  const readControlEvidence = () => {
+    try {
+      return readState();
+    } catch {
+      return { error: 'control_snapshot_unavailable' };
     }
-  >();
-  const renewalContext = (state: ReturnType<typeof readState>) =>
-    JSON.stringify({
-      production: state.production,
-      program: state.program,
-      hud: state.hud,
-      match: state.match,
-    });
-  const renewalObservations = renewalDiagnostics(renewalRoutes, sessionJournal);
-  const recordRenewalStart = (request: FastifyRequest, deferredUntilResult = false) => {
-    const renewal = renewalRequests.get(request);
-    if (!renewal || renewal.beforeRecorded) return;
+  };
+  const recordReceived = (request: FastifyRequest) =>
     sessionJournal?.record('operation_received', {
       ...requestEvidence(request),
-      before: renewal.before,
-      receivedAt: renewal.receivedAt,
-      ...(deferredUntilResult ? { deferredUntilResult: true } : {}),
+      before: readControlEvidence(),
     });
-    if (renewal.handlerStartedAt)
-      sessionJournal?.record('operation_begin', {
-        ...requestEvidence(request),
-        parameters: diagnosticValue(request.body),
-        startedAt: renewal.handlerStartedAt,
-        ...(deferredUntilResult ? { deferredUntilResult: true } : {}),
-      });
-    renewal.beforeRecorded = true;
-  };
   app.addHook('onRequest', (request, _reply, done) => {
-    if (sessionJournal && isControl(request)) {
-      const before = readState();
-      if (renewalRoute(request))
-        renewalRequests.set(request, {
-          before: structuredClone(before),
-          startedAt: performance.now(),
-          receivedAt: new Date().toISOString(),
-          compact: false,
-          beforeRecorded: false,
-          handlerStartedAt: null,
-        });
-      else
-        sessionJournal?.record('operation_received', {
-          ...requestEvidence(request),
-          before,
-        });
-    }
+    if (isControl(request) && !isRenewalRoute(request)) recordReceived(request);
     done();
   });
   app.addHook('preHandler', (request, _reply, done) => {
-    if (isControl(request)) {
-      const renewal = renewalRequests.get(request);
-      if (renewal) {
-        renewal.handlerStartedAt = new Date().toISOString();
-        // Only uncorrelated system pulses are observations. User/task commands,
-        // new identities and changed control contexts keep the full start chain.
-        if (
-          (request.body as { action?: unknown } | null)?.action === 'pulse' &&
-          !['operation-id', 'task-id', 'parent-operation-id', 'attempt-id', 'trigger'].some(
-            (field) => request.headers[`x-mizar-${field}`] !== undefined,
-          )
-        ) {
-          renewal.beforeContext = renewalContext(renewal.before);
-          renewal.identity = createHash('sha256')
-            .update(JSON.stringify([request.body, renewal.beforeContext]))
-            .digest('hex');
-          if (renewalObservations.get(request.routeOptions.url!)?.identity === renewal.identity)
-            return done();
-        }
-        recordRenewalStart(request);
-        return done();
-      }
+    if (isControl(request) && !isPulse(request)) {
+      if (isRenewalRoute(request)) recordReceived(request);
       sessionJournal?.record('operation_begin', {
         ...requestEvidence(request),
         parameters: diagnosticValue(request.body),
@@ -154,58 +102,49 @@ export function registerOperationDiagnostics(
           result = { bytes: Buffer.byteLength(payload) };
         }
       }
-      const renewal = renewalRequests.get(request);
-      const after = readState();
-      const outcome = result as { ok?: unknown; failed?: unknown } | null;
-      const compact = Boolean(
-        renewal &&
-        renewal.identity &&
-        reply.statusCode >= 200 &&
-        reply.statusCode < 300 &&
-        outcome?.ok === true &&
-        outcome.failed !== true &&
-        renewal.beforeContext === renewalContext(after),
-      );
-      if (renewal) renewal.compact = compact;
-      const evidence = {
-        ...requestEvidence(request),
-        httpStatus: reply.statusCode,
-        result,
-        ...(renewal ? { durationMs: performance.now() - renewal.startedAt } : {}),
-        ...(compact
-          ? { renewal: true, controlContextUnchanged: true }
-          : { ...(renewal && !renewal.beforeRecorded ? { before: renewal.before } : {}) }),
-        after,
-      };
-      const observation = renewalObservations.get(request.routeOptions.url ?? '');
-      if (compact && observation) {
-        const key = createHash('sha256')
-          .update(JSON.stringify([renewal!.identity, result]))
-          .digest('hex');
-        if (observation.key !== key) recordRenewalStart(request, true);
-        observation.identity = renewal!.identity!;
-        observation.key = key;
-        observation.repeated.record('runtime_renewal', key, {
-          ...evidence,
-          parameters: diagnosticValue(request.body),
-          renewalIdentity: renewal!.identity,
-        });
-      } else {
-        if (observation) {
-          observation.clear();
-          recordRenewalStart(request, true);
+      const renewal = renewals.get(request.routeOptions.url ?? '');
+      if (renewal && isPulse(request)) {
+        const outcome = object(result);
+        const reason =
+          typeof outcome.error === 'string'
+            ? outcome.error
+            : typeof outcome.stopReason === 'string'
+              ? outcome.stopReason
+              : null;
+        const state = {
+          httpStatus: reply.statusCode,
+          enabled: outcome.enabled !== false,
+          active: typeof outcome.active === 'boolean' ? outcome.active : null,
+          reason,
+        };
+        const key = JSON.stringify(state);
+        const evidence = { ...requestEvidence(request), ...state };
+        if (reply.statusCode >= 400 || outcome.ok !== true || outcome.failed === true) {
+          renewal.last = '';
+          renewal.failures.record('runtime_renewal_failed', key, evidence);
+        } else {
+          renewal.failures.clear(state.enabled ? 'runtime_renewal_recovered' : undefined);
+          if (key !== renewal.last) sessionJournal.record('runtime_renewal_changed', evidence);
+          renewal.last = key;
         }
-        sessionJournal.record('operation_result', evidence);
+      } else {
+        // Control handoffs, unlike pulses, are retained as individual operations.
+        if (renewal) renewal.last = '';
+        sessionJournal.record('operation_result', {
+          ...requestEvidence(request),
+          httpStatus: reply.statusCode,
+          result,
+          ...(renewal && request.body === undefined ? {} : { after: readControlEvidence() }),
+        });
       }
     }
     done(null, payload);
   });
   app.addHook('onResponse', async (request, reply) => {
     if (
-      reply.statusCode >= 400 ||
-      (request.method !== 'GET' &&
-        request.routeOptions.url?.startsWith('/operator/') &&
-        !renewalRequests.get(request)?.compact)
+      !isPulse(request) &&
+      (reply.statusCode >= 400 ||
+        (request.method !== 'GET' && request.routeOptions.url?.startsWith('/operator/')))
     )
       request.log.info(
         {
@@ -217,11 +156,14 @@ export function registerOperationDiagnostics(
       );
   });
   app.addHook('onError', async (request, _reply, error) => {
+    if (isPulse(request)) return;
     sessionJournal?.record('request_error', {
       ...requestEvidence(request),
       error,
     });
     request.log.error({ err: error, route: request.routeOptions.url }, 'Local operation failed');
   });
-  return renewalObservations.clear;
+  return () => {
+    for (const renewal of renewals.values()) renewal.failures.flush();
+  };
 }

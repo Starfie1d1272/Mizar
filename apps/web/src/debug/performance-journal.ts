@@ -3,6 +3,21 @@ import { sendControlEvidence } from './control-journal';
 
 // One bounded aggregate per document/window. No snapshot bodies or per-frame logging.
 let active = false;
+type SourceActivity = 'outside-obs' | 'unknown' | 'active' | 'inactive';
+let sourceActive: boolean | null = null;
+let activeSourceAnomalies = 0;
+const activityListeners = new Set<() => void>();
+
+export function readObsSourceActivity(): SourceActivity {
+  if (sourceActive !== null) return sourceActive ? 'active' : 'inactive';
+  return 'obsstudio' in window ? 'unknown' : 'outside-obs';
+}
+
+export function subscribeObsSourceActivity(listener: () => void): () => void {
+  activityListeners.add(listener);
+  return () => activityListeners.delete(listener);
+}
+
 let started = 0;
 let previousFrame: number | null = null;
 let frames = 0;
@@ -31,7 +46,13 @@ const channels = new Map<
 const anomalies: unknown[] = [];
 const surfaces = new Map<
   HTMLCanvasElement,
-  { id: number; sequence: number | null; changedAt: number; stalled: boolean }
+  {
+    id: number;
+    sequence: number | null;
+    changedAt: number;
+    stalled: boolean;
+    diagnostic: string | undefined;
+  }
 >();
 let nextSurfaceId = 1;
 
@@ -51,7 +72,13 @@ function sampleSurfaces() {
     const sequence = raw && /^\d+$/.test(raw) ? Number(raw) : null;
     let state = surfaces.get(element);
     if (!state) {
-      state = { id: nextSurfaceId++, sequence, changedAt: now, stalled: false };
+      state = {
+        id: nextSurfaceId++,
+        sequence,
+        changedAt: now,
+        stalled: false,
+        diagnostic: undefined,
+      };
       surfaces.set(element, state);
     }
     if (sequence !== state.sequence) {
@@ -60,7 +87,7 @@ function sampleSurfaces() {
       state.stalled = false;
     }
     const diagnostic = element.dataset.radarDiagnostic;
-    if (diagnostic && diagnostic !== 'none') {
+    if (diagnostic && diagnostic !== 'none' && diagnostic !== state.diagnostic) {
       anomaly({
         time: new Date().toISOString(),
         kind: 'radar_diagnostic',
@@ -68,6 +95,7 @@ function sampleSurfaces() {
         diagnostic,
       });
     }
+    state.diagnostic = diagnostic;
     const paused = element.dataset.radarPaused === 'true';
     const source = element.dataset.radarSource;
     const visible = document.visibilityState === 'visible' && element.getClientRects().length > 0;
@@ -75,7 +103,7 @@ function sampleSurfaces() {
     // A static preview, an intentional pause or absent input is not a draw failure.
     const stalled =
       source === 'client' &&
-      visible &&
+      (sourceActive ?? visible) &&
       !paused &&
       channel?.state === 'live' &&
       now - channel.lastReceived < 1000 &&
@@ -107,10 +135,12 @@ function sampleSurfaces() {
   return { observed: result, omittedSurfaces: Math.max(0, (elements?.length ?? 0) - 8) };
 }
 
-function anomaly(value: unknown): void {
+function anomaly(value: Record<string, unknown>): void {
+  const sourceActivity = readObsSourceActivity();
+  if (sourceActivity === 'active') activeSourceAnomalies++;
   anomalyCount++;
   if (anomalies.length === 8) anomalies.shift();
-  anomalies.push(value);
+  anomalies.push({ ...value, sourceActivity });
 }
 
 export function recordChannelConsumption(
@@ -167,14 +197,17 @@ export function recordChannelConsumption(
 export async function flushPerformanceJournal(reason = 'export'): Promise<void> {
   if (!active) return;
   const now = performance.now();
+  const surfaces = sampleSurfaces();
   const evidence = {
     page: location.pathname,
     reason,
     windowMs: now - started,
     visibility: document.visibilityState,
+    sourceActivity: readObsSourceActivity(),
+    activeSourceAnomalies,
     frames: { callbacks: frames, maxGapMs: maxFrameGapMs, over50ms: slowFrames },
     longTasks: { supported: longTaskSupport, count: longTasks, maxDurationMs: maxLongTaskMs },
-    surfaces: sampleSurfaces(),
+    surfaces,
     channels: [...channels].map(([channel, value]) => ({
       channel,
       ...value,
@@ -187,7 +220,7 @@ export async function flushPerformanceJournal(reason = 'export'): Promise<void> 
       'own document RAF cadence, accepted channel cursors and completed radar Canvas draw sequence; not GPU paint, screen capture, OBS or glass-to-glass latency',
   };
   started = now;
-  anomalyCount = 0;
+  anomalyCount = activeSourceAnomalies = 0;
   frames = maxFrameGapMs = slowFrames = longTasks = maxLongTaskMs = 0;
   for (const value of channels.values()) {
     value.firstChannelSeq = null;
@@ -206,8 +239,16 @@ export function installPerformanceJournal(): void {
   if (active) return;
   active = true;
   started = performance.now();
+  window.addEventListener('obsSourceActiveChanged', (event) => {
+    const value = (event as CustomEvent<{ active?: unknown }>).detail?.active;
+    if (typeof value !== 'boolean' || sourceActive === value) return;
+    sourceActive = value;
+    previousFrame = null;
+    surfaces.clear();
+    for (const listener of activityListeners) listener();
+  });
   const frame = (now: number) => {
-    if (document.visibilityState === 'visible') {
+    if (sourceActive ?? document.visibilityState === 'visible') {
       frames++;
       if (previousFrame !== null) {
         const gap = now - previousFrame;
@@ -221,7 +262,7 @@ export function installPerformanceJournal(): void {
   };
   requestAnimationFrame(frame);
   document.addEventListener('visibilitychange', () => {
-    previousFrame = null;
+    if (sourceActive !== true) previousFrame = null;
   });
   try {
     longTaskSupport = PerformanceObserver.supportedEntryTypes.includes('longtask');

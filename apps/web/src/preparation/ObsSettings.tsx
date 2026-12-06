@@ -7,12 +7,18 @@ import {
   beginObsConfiguration,
   obsCommand,
   obsStreamLabel,
-  useObsStatus,
+  useObsStatusRead,
 } from '../workspace/obs-client';
 import { desktopInvoke } from '../workspace/client';
 
-export function ObsSettings() {
-  const obs = useObsStatus();
+export function ObsSettings({
+  onboarding = false,
+  onAction,
+}: {
+  onboarding?: boolean;
+  onAction?: () => void;
+}) {
+  const { value: obs, requestFailed } = useObsStatusRead();
   const versionFinding = obs?.findings.find((item) => item.code.startsWith('obs_version_'));
   const evidence = obs?.programEvidence;
   const programIssue =
@@ -44,7 +50,7 @@ export function ObsSettings() {
   const configuration = useRef<ReturnType<typeof beginObsConfiguration> | null>(null);
   const latestConfiguration = useRef<ReturnType<typeof beginObsConfiguration> | null>(null);
   useEffect(() => {
-    if (!isDesktopHost()) return;
+    if (onboarding || !isDesktopHost()) return;
     let active = true;
     let opened = false;
     const session = beginObsConfiguration();
@@ -82,7 +88,7 @@ export function ObsSettings() {
             window.dispatchEvent(new Event('mizar:obs-configuration-finished'));
         });
     };
-  }, []);
+  }, [onboarding]);
 
   const preparation = useObsPreparation(obs?.preparationTask);
   const preparing = preparation.phase === 'running';
@@ -119,6 +125,7 @@ export function ObsSettings() {
 
   async function action(run: () => Promise<unknown>) {
     if (busy) return;
+    onAction?.();
     setBusy(true);
     setFailed(false);
     setMessage('');
@@ -157,7 +164,11 @@ export function ObsSettings() {
               ? 'OBS 已连接'
               : obs?.connection === 'invalid_password'
                 ? 'OBS 密码无效'
-                : 'OBS 未连接'}
+                : obs?.rpcState === 'switching'
+                  ? 'OBS 正在切换集合'
+                  : obs?.rpcState === 'initializing'
+                    ? 'OBS 正在就绪'
+                    : 'OBS 未连接'}
           </StatusPill>
           <span>直播 · {obsStreamLabel(obs)}</span>
           <span>
@@ -173,6 +184,9 @@ export function ObsSettings() {
           打开 OBS
         </Button>
       </div>
+      {requestFailed && !message && !preparing ? (
+        <StatusBanner tone="info">OBS 状态刷新暂未完成，面板暂时显示上次确认的状态。</StatusBanner>
+      ) : null}
       {message &&
       !(
         failed &&
@@ -408,7 +422,8 @@ export function ObsSettings() {
                   )}
                   {!versionFinding && !preparing ? (
                     <div className="preparation-actions">
-                      {sceneRepairNeeded && !sceneRepairBlocked ? (
+                      {(sceneRepairNeeded || (onboarding && !obs.readiness?.ready)) &&
+                      !sceneRepairBlocked ? (
                         <Button
                           variant="primary"
                           loading={busy || preparing}
@@ -423,9 +438,11 @@ export function ObsSettings() {
                           配置 Mizar 场景
                         </Button>
                       ) : null}
-                      <Button disabled={busy || preparing} onClick={() => setResetOpen(true)}>
-                        重置 Mizar 默认场景
-                      </Button>
+                      {!onboarding && (
+                        <Button disabled={busy || preparing} onClick={() => setResetOpen(true)}>
+                          重置 Mizar 默认场景
+                        </Button>
+                      )}
                     </div>
                   ) : null}
                 </>
@@ -447,42 +464,44 @@ export function ObsSettings() {
           </details>
         </Panel>
       </div>
-      <Dialog
-        open={resetOpen}
-        title="重置 Mizar 默认场景？"
-        onClose={() => {
-          if (!busy && !preparing) setResetOpen(false);
-        }}
-        actions={
-          <>
-            <Button
-              disabled={busy || preparing}
-              onClick={() => {
-                if (!busy && !preparing) setResetOpen(false);
-              }}
-            >
-              取消
-            </Button>
-            <Button
-              variant="primary"
-              loading={busy || preparing}
-              disabled={busy || preparing}
-              onClick={() => {
-                setResetOpen(false);
-                void action(async () => {
-                  await resetObs();
-                  setMessage('已重置 Mizar 默认场景并重新检查。');
-                });
-              }}
-            >
-              确认重置
-            </Button>
-          </>
-        }
-      >
-        <p>将清空「Mizar 制播」场景集合内的自定义来源并恢复默认配置。</p>
-      </Dialog>
-      {isDesktopHost() ? (
+      {!onboarding && (
+        <Dialog
+          open={resetOpen}
+          title="重置 Mizar 默认场景？"
+          onClose={() => {
+            if (!busy && !preparing) setResetOpen(false);
+          }}
+          actions={
+            <>
+              <Button
+                disabled={busy || preparing}
+                onClick={() => {
+                  if (!busy && !preparing) setResetOpen(false);
+                }}
+              >
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                loading={busy || preparing}
+                disabled={busy || preparing}
+                onClick={() => {
+                  setResetOpen(false);
+                  void action(async () => {
+                    await resetObs();
+                    setMessage('已重置 Mizar 默认场景并重新检查。');
+                  });
+                }}
+              >
+                确认重置
+              </Button>
+            </>
+          }
+        >
+          <p>将清空「Mizar 制播」场景集合内的自定义来源并恢复默认配置。</p>
+        </Dialog>
+      )}
+      {!onboarding && isDesktopHost() ? (
         <details className="obs-settings-session">
           <summary>OBS 配置窗口管理</summary>
           <p>

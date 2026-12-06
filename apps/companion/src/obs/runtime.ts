@@ -17,6 +17,7 @@ export function createObsRuntime(
       adapter: undefined,
       gameAudio: undefined,
       audioRouting: undefined,
+      confirmStartup: undefined,
     };
   const configStore = new ObsConfigStore(configPath);
   const audioRouting = new ObsAudioRouting(`${configPath}.audio-routing.json`);
@@ -42,6 +43,45 @@ export function createObsRuntime(
     new ObsCaptureWarmup(),
     options.appVersion,
   );
+  const connection = configStore.connection;
+  const stopEvidence = [
+    connection.subscribe('CurrentSceneCollectionChanging', ({ sceneCollectionName }) =>
+      app.log.info(
+        {
+          stage: 'obs_collection_change',
+          phase: 'changing',
+          collection: sceneCollectionName,
+          connectionEpoch: connection.epoch,
+        },
+        'OBS scene collection changing',
+      ),
+    ),
+    connection.subscribe('CurrentSceneCollectionChanged', ({ sceneCollectionName }) =>
+      app.log.info(
+        {
+          stage: 'obs_collection_change',
+          phase: 'changed',
+          collection: sceneCollectionName,
+          connectionEpoch: connection.epoch,
+        },
+        'OBS scene collection observed',
+      ),
+    ),
+    connection.subscribe('CurrentProgramSceneChanged', ({ sceneName, sceneUuid }) =>
+      app.log.info(
+        {
+          stage: 'obs_program_scene_observed',
+          sceneName,
+          sceneUuid,
+          connectionEpoch: connection.epoch,
+        },
+        'OBS program scene observed',
+      ),
+    ),
+  ];
+  app.addHook('onClose', async () => {
+    for (const stop of stopEvidence) stop();
+  });
   app.addHook('onReady', async () => {
     await adapter
       .restoreVideo()
@@ -57,5 +97,22 @@ export function createObsRuntime(
         ),
       );
   });
-  return { configStore, adapter, gameAudio, audioRouting };
+  const confirmStartup = async () => {
+    const operations = await Promise.allSettled([
+      configStore.managedResources.confirmStartup(),
+      audioRouting.confirmStartup(),
+      gameAudio?.confirmStartup(),
+    ]);
+    for (const operation of operations)
+      if (operation.status === 'rejected')
+        app.log.warn(
+          {
+            event: 'obs',
+            stage: 'legacy_config_retirement',
+            diagnostic: obsErrorEvidence(operation.reason),
+          },
+          'OBS 旧配置留待下次启动清理',
+        );
+  };
+  return { configStore, adapter, gameAudio, audioRouting, confirmStartup };
 }

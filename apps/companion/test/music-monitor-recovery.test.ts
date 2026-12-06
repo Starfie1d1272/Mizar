@@ -274,10 +274,12 @@ test('default device, custom scene items, auto-prepare stinger, audition lifecyc
   let failStingerWrite = true;
   let failBgmRead = false;
   let outputsIdle = true;
+  let phase: MusicTruth['phase'] = 'warmup';
   const rig = await createMusicRig(
     t,
     () => ({
       active: 'waiting',
+      phase,
       production: true,
       program: {
         map: { name: 'de_test', phase: 'warmup', roundNumber: 0, score: { ct: 0, t: 0 } },
@@ -401,7 +403,8 @@ test('default device, custom scene items, auto-prepare stinger, audition lifecyc
   await rig.director.previewRequest(makeReq(6, 'stop'));
   outputsIdle = true;
 
-  // Active opening blocks preview with music_preview_opening_busy.
+  // The actual opening Take starts after the Director enters gameplay.
+  phase = 'gameplay';
   rig.director.opening('opening:active', track);
   await assert.rejects(
     rig.director.previewRequest(makeReq(7, 'start')),
@@ -437,6 +440,7 @@ test('monitorPreference is the single source of truth across mixed/failed writes
     t,
     () => ({
       active: 'waiting',
+      phase: 'prematch',
       production: inProduction,
       program: {
         map: { name: 'de_test', phase: null },
@@ -684,6 +688,7 @@ test('automatic music recovers after an offline connection, and manual pause and
     () =>
       ({
         active: 'waiting',
+        phase: 'prematch',
         production: true,
         program: {
           map: { name: 'de_test', phase: null },
@@ -722,6 +727,7 @@ test('automatic music recovers after an offline connection, and manual pause and
     t,
     () => ({
       active: 'waiting',
+      phase: 'warmup',
       production: true,
       program: {
         map: { name: 'de_test', phase: 'warmup', roundNumber: 0, score: { ct: 0, t: 0 } },
@@ -761,7 +767,168 @@ test('automatic music recovers after an offline connection, and manual pause and
   failSeek = true;
   await assert.rejects(rig.director.seek(4000, key), /obs_seek_lost/);
   assert.equal(rig.director.get().playback, 'unknown');
+  assert.equal(rig.director.get().held, false);
+  failSeek = false;
+  await rig.tick();
+  assert.equal(rig.director.get().playback, 'playing');
+  await rig.director.seek(4000, key);
+  assert.equal(rig.director.get().cursorMs, 4000);
+});
+
+test('OBS external control yields only the current phase while explicit stop stays stopped', async (t) => {
+  type Phase = MusicTruth['phase'];
+  let phase: Phase = 'warmup';
+  let mediaState: 'stopped' | 'playing' | 'paused' = 'stopped';
+  let mediaVolume = 1;
+  let mediaMuted = false;
+  let loadedFile = '';
+  const writes: string[] = [];
+  const waitingTrack = {
+    id: `${'a'.repeat(64)}.mp3`,
+    name: 'Waiting',
+    startMs: 0,
+    endMs: null,
+    gain: 1,
+  };
+  const halftimeTrack = {
+    id: `${'b'.repeat(64)}.mp3`,
+    name: 'Halftime',
+    startMs: 0,
+    endMs: null,
+    gain: 1,
+  };
+  const rig = await createMusicRig(
+    t,
+    () => ({
+      active: 'gameplay',
+      phase,
+      production: true,
+      program: {
+        map: { name: 'de_test', phase: 'live', roundNumber: 6, score: { ct: 3, t: 3 } },
+        cursor: { mapEpoch: 1 },
+        match: { matchId: 'm1' },
+        series: {
+          bindingState: 'bound',
+          currentMapOrder: 1,
+          entrants: { a: { entryId: 'a' }, b: { entryId: 'b' } },
+        },
+        clock: { phase: 'live', endsInSeconds: 60 },
+        status: { context: 'fresh', telemetry: 'fresh', identity: 'matched' },
+      } as MusicTruth['program'],
+    }),
+    {
+      hasSource: async (_s, layer) => layer === 'bgm',
+      mediaFile: async () => loadedFile,
+      loadMedia: async ({ path }) => {
+        loadedFile = path;
+      },
+      mediaStatus: async () => ({ state: mediaState, cursorMs: 0, durationMs: 10_000 }),
+      mute: async () => mediaMuted,
+      volume: async () => mediaVolume,
+      setMute: async ({ muted }) => {
+        writes.push('setMute');
+        mediaMuted = muted;
+      },
+      setVolume: async ({ gain }) => {
+        writes.push('setVolume');
+        mediaVolume = gain;
+      },
+      controlMedia: async ({ action }) => {
+        if (action === 'restart' || action === 'play') mediaState = 'playing';
+        else if (action === 'pause') mediaState = 'paused';
+        else if (action === 'stop') mediaState = 'stopped';
+      },
+    },
+  );
+  rig.store.trackPath = async (id) =>
+    id === waitingTrack.id ? '/tmp/waiting.mp3' : '/tmp/halftime.mp3';
+  await rig.store.update((s) => {
+    s.sources.bgm = 'bgm-uuid';
+    s.config.groups.waiting = {
+      ...s.config.groups.waiting,
+      enabled: true,
+      tracks: [waitingTrack],
+    };
+    s.config.groups.halftime = {
+      ...s.config.groups.halftime,
+      enabled: true,
+      tracks: [halftimeTrack],
+    };
+  });
+
+  await rig.tick();
+  assert.equal(rig.store.state.bgm?.track.id, waitingTrack.id);
+  assert.equal(mediaState, 'playing');
+
+  // An external pause is respected for the current phase and never persisted.
+  mediaState = 'paused';
+  writes.length = 0;
+  await rig.tick();
   assert.equal(rig.director.get().held, true);
+  assert.equal(rig.store.state.held, false);
+  assert.equal(rig.store.state.holdReason, undefined);
+  assert.deepEqual(writes, []);
+
+  // The next phase resumes automatic music even while OBS is still paused.
+  phase = 'halftime';
+  for (let i = 0; i < 6; i++) await rig.tick(1000);
+  assert.equal(rig.director.get().held, false);
+  assert.equal(mediaState, 'playing');
+  assert.equal(rig.store.state.bgm?.track.id, halftimeTrack.id);
+
+  // External mute also yields only for the current phase; the next phase
+  // restores the mixer according to Mizar's own mute state.
+  mediaMuted = true;
+  writes.length = 0;
+  await rig.tick();
+  assert.equal(rig.director.get().held, true);
+  assert.equal(rig.store.state.held, false);
+  assert.deepEqual(writes, []);
+  phase = 'warmup';
+  for (let i = 0; i < 6; i++) await rig.tick(1000);
+  assert.equal(rig.director.get().held, false);
+  assert.equal(mediaMuted, false);
+  assert.equal(mediaState, 'playing');
+  assert.equal(rig.store.state.bgm?.track.id, waitingTrack.id);
+
+  // Explicit stop survives further phase changes until resume.
+  await rig.director.command('stop');
+  assert.equal(rig.store.state.held, true);
+  assert.equal(rig.store.state.holdReason, 'stop');
+  phase = 'gameplay';
+  for (let i = 0; i < 4; i++) await rig.tick(1000);
+  assert.equal(rig.director.get().held, true);
+  assert.equal(rig.store.state.holdReason, 'stop');
+  await rig.director.command('resume');
+  assert.equal(rig.store.state.held, false);
+  await rig.tick(1000);
+  assert.equal(rig.director.get().held, false);
+});
+
+test('legacy external hold is released on startup recovery', async (t) => {
+  const rig = await createMusicRig(t, () => ({
+    active: 'waiting',
+    phase: 'prematch',
+    production: false,
+    program: {
+      map: { name: null, phase: null },
+      cursor: { mapEpoch: 1 },
+      match: null,
+      clock: null,
+      status: { telemetry: 'fresh' },
+    } as MusicTruth['program'],
+  }));
+  await rig.store.update((s) => {
+    s.held = true;
+    s.holdReason = 'external';
+    s.stingerHeld = true;
+  });
+  assert.equal(rig.director.get().held, true);
+  await rig.tick();
+  assert.equal(rig.store.state.held, false);
+  assert.equal(rig.store.state.holdReason, undefined);
+  assert.equal(rig.store.state.stingerHeld, undefined);
+  assert.equal(rig.director.get().held, false);
 });
 
 test('music prepares an owned audio-only source idempotently after a lost transform response', async (t) => {

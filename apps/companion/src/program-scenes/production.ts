@@ -61,6 +61,7 @@ export type ProductionDependencies = {
     wait: () => Promise<void>;
   };
   onModeChange?: (mode: 'preparation' | 'live' | 'hidden') => void;
+  onResourceActivationAvailable?: () => void;
   warn: (details: object, message: string) => void;
   error: (details: object, message: string) => void;
 };
@@ -181,6 +182,7 @@ export function createProduction(options: ProductionDependencies) {
       )
       .finally(() => {
         current.promise = undefined;
+        options.onResourceActivationAvailable?.();
       });
   }
   function invalidateObsExit() {
@@ -492,6 +494,7 @@ export function createProduction(options: ProductionDependencies) {
     } finally {
       if (shutdown && !committed && shutdownIntent === exitIntentGeneration) shuttingDown = false;
       busy = false;
+      options.onResourceActivationAvailable?.();
     }
   }
   let activeExitChange:
@@ -616,6 +619,7 @@ export function createProduction(options: ProductionDependencies) {
     },
     releaseTrialOperation: () => {
       busy = false;
+      options.onResourceActivationAvailable?.();
     },
     setTrialPlaying: () => {
       obsExitGeneration++;
@@ -658,6 +662,7 @@ export function createProduction(options: ProductionDependencies) {
     },
     setTrialPending: (value: boolean) => {
       trialPending = value;
+      if (!value) options.onResourceActivationAvailable?.();
     },
 
     withMulnxSelection: async (commit: () => Promise<void>): Promise<boolean> => {
@@ -711,6 +716,7 @@ export function createProduction(options: ProductionDependencies) {
     },
     releaseUpdate: () => {
       updatePending = false;
+      options.onResourceActivationAvailable?.();
     },
     shutdown: async () => {
       let cancel: () => Promise<unknown> = () => Promise.resolve();

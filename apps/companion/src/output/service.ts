@@ -96,6 +96,7 @@ export class OutputService {
 
   async setQuarantined(value: boolean): Promise<void> {
     this.trialQuarantined = value;
+    if (value) for (const consumer of this.consumers.keys()) consumer.discardPending();
   }
 
   setBinding(binding: MatchContextBinding | undefined): void {
@@ -165,9 +166,18 @@ export class OutputService {
       }
     };
 
+    const { program } = bundle;
+    const liveEligible = liveSnapshotBlockedReason(bundle, activeBinding) === null;
+    const warmupForSelectedMap =
+      program.map.phase === 'warmup' &&
+      program.series?.maps.some(
+        (map) =>
+          map.mapOrder === program.series?.currentMapOrder && map.mapName === program.map.name,
+      );
     if (
-      bundle.program.series?.status === 'live' &&
-      bundle.program.status.identity === 'matched' &&
+      program.series?.status === 'live' &&
+      program.status.identity === 'matched' &&
+      (liveEligible || warmupForSelectedMap) &&
       this.lastMatchStartedScope !== matchScope &&
       enqueueKind('match_started')
     ) {
@@ -175,12 +185,10 @@ export class OutputService {
     }
 
     const scope = JSON.stringify([matchScope, cursor.mapEpoch, bundle.program.map.name]);
-    const lineupReady =
-      bundle.operator.activeLineup.ctCount === 5 && bundle.operator.activeLineup.tCount === 5;
     if (
-      bundle.program.map.phase === 'live' &&
-      lineupReady &&
-      bundle.program.status.identity === 'matched' &&
+      program.map.phase === 'live' &&
+      liveEligible &&
+      program.status.identity === 'matched' &&
       this.lastMapStartedScope !== scope &&
       enqueueKind('map_started')
     ) {
@@ -353,6 +361,7 @@ export class OutputService {
     for (const [consumer, includeRadar] of this.consumers) {
       const snapshot = this.current(includeRadar);
       if (snapshot) consumer.offer(snapshot);
+      else consumer.discardPending();
     }
   }
 

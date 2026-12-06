@@ -1,6 +1,6 @@
 import { isDesktopHost } from './desktop-transport';
 import type { DesktopResult } from '@mizar/protocol/desktop-ipc';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type {
   ObsOutputCommand,
   ObsOutputPhase,
@@ -21,6 +21,13 @@ export interface ObsPreparationResponse {
 }
 
 export interface ObsStatus {
+  readonly configured?: boolean;
+  readonly microphone?: {
+    readonly preferred: string;
+    readonly actual: string;
+    readonly reason: 'unavailable' | 'preferred_unavailable' | null;
+  } | null;
+  readonly rpcState?: 'disconnected' | 'connecting' | 'initializing' | 'ready' | 'switching';
   readonly facts?: ObsConnectionFacts;
   readonly readiness?: {
     readonly ready: boolean;
@@ -77,56 +84,98 @@ export function obsStreamLabel(status: ObsStatus | null): string {
   )[status.streamPhase ?? 'unknown'];
 }
 
-export function useObsStatus(): ObsStatus | null {
-  const [value, setValue] = useState<ObsStatus | null>(null);
-  useEffect(() => {
-    let active = true;
-    let revision = 0;
-    const checked = (event: Event) => {
-      const diagnostic = (event as CustomEvent<ObsCaptureDiagnostic>).detail;
-      revision++;
-      setValue((current) => (current ? { ...current, captureDiagnostic: diagnostic } : current));
-    };
-    window.addEventListener('mizar:obs-capture-checked', checked);
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      const requestRevision = revision;
-      try {
-        const response = await fetch('/local/v1/obs', {
-          cache: 'no-store',
-          signal: AbortSignal.timeout(5000),
-        });
-        if (!response.ok) throw new Error('OBS unavailable');
-        const status = (await response.json()) as ObsStatus;
-        if (active && requestRevision === revision) setValue(status);
-      } catch {
-        if (active && requestRevision === revision) setValue(null);
-      } finally {
-        if (active) {
-          clearTimeout(timer);
-          timer = setTimeout(() => void poll(), 3000);
-        }
-      }
+const obsListeners = new Set<() => void>();
+let readModel: { value: ObsStatus | null; refreshing: boolean; requestFailed: boolean } = {
+  value: null,
+  refreshing: false,
+  requestFailed: false,
+};
+let statusRevision = 0;
+let statusPending: Promise<ObsStatus | null> | undefined;
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
+
+function publishObs(next: typeof readModel) {
+  readModel = next;
+  for (const listener of obsListeners) listener();
+}
+
+function scheduleObsPoll() {
+  clearTimeout(pollTimer);
+  if (obsListeners.size) pollTimer = setTimeout(() => void pollObsStatus(), 3000);
+}
+
+function pollObsStatus(): Promise<ObsStatus | null> {
+  if (statusPending) return statusPending;
+  const revision = statusRevision;
+  publishObs({ ...readModel, refreshing: true });
+  statusPending = (async () => {
+    try {
+      const response = await fetch('/local/v1/obs', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw new Error('OBS unavailable');
+      const value = (await response.json()) as ObsStatus;
+      if (revision === statusRevision)
+        publishObs({ value, refreshing: false, requestFailed: false });
+      return value;
+    } catch {
+      if (revision === statusRevision)
+        publishObs({ ...readModel, refreshing: false, requestFailed: true });
+      return null;
     }
-    const refresh = (event: Event) => {
-      const detail = (event as CustomEvent<ObsStatus | undefined>).detail;
-      if (detail) {
-        revision++;
-        setValue(detail);
-      } else {
-        void poll();
-      }
-    };
-    window.addEventListener('mizar:obs-refresh', refresh);
-    void poll();
-    return () => {
-      active = false;
-      window.removeEventListener('mizar:obs-capture-checked', checked);
-      window.removeEventListener('mizar:obs-refresh', refresh);
-      clearTimeout(timer);
-    };
-  }, []);
-  return value;
+  })().finally(() => {
+    statusPending = undefined;
+    scheduleObsPoll();
+  });
+  return statusPending;
+}
+
+function captureChecked(event: Event) {
+  if (!readModel.value) return;
+  statusRevision++;
+  const diagnostic = (event as CustomEvent<ObsCaptureDiagnostic>).detail;
+  publishObs({
+    ...readModel,
+    refreshing: false,
+    value: { ...readModel.value, captureDiagnostic: diagnostic },
+  });
+}
+
+function refreshRequested(event: Event) {
+  const detail = (event as CustomEvent<ObsStatus | undefined>).detail;
+  if (!detail) {
+    void pollObsStatus();
+    return;
+  }
+  statusRevision++;
+  publishObs({ value: detail, refreshing: false, requestFailed: false });
+}
+
+function subscribeObs(listener: () => void) {
+  if (!obsListeners.size) {
+    window.addEventListener('mizar:obs-capture-checked', captureChecked);
+    window.addEventListener('mizar:obs-refresh', refreshRequested);
+    void pollObsStatus();
+  }
+  obsListeners.add(listener);
+  return () => {
+    obsListeners.delete(listener);
+    if (!obsListeners.size) {
+      clearTimeout(pollTimer);
+      window.removeEventListener('mizar:obs-capture-checked', captureChecked);
+      window.removeEventListener('mizar:obs-refresh', refreshRequested);
+    }
+  };
+}
+
+const getObsReadModel = () => readModel;
+export function useObsStatusRead() {
+  return useSyncExternalStore(subscribeObs, getObsReadModel, getObsReadModel);
+}
+
+export function useObsStatus(): ObsStatus | null {
+  return useObsStatusRead().value;
 }
 
 type ObsAction =
@@ -199,19 +248,8 @@ async function performObsCommand(
   return value;
 }
 
-export async function refreshObsStatus(): Promise<ObsStatus | null> {
-  try {
-    const response = await fetch('/local/v1/obs', {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok) return null;
-    const status = (await response.json()) as ObsStatus;
-    window.dispatchEvent(new CustomEvent('mizar:obs-refresh', { detail: status }));
-    return status;
-  } catch {
-    return null;
-  }
+export function refreshObsStatus(): Promise<ObsStatus | null> {
+  return pollObsStatus();
 }
 
 export type ObsConfigurationResult = DesktopResult<'finish_obs_configuration'>;
@@ -302,7 +340,7 @@ export function useObsOutputs(enabled = true) {
           if (value.preparation !== 'cleanup_pending') setRecoveryError('');
         }
       } catch {
-        if (active && requestRevision === revision.current) setOutputs(null);
+        // Keep the last observed output phases while the next poll retries.
       } finally {
         if (active) timer = setTimeout(() => void poll(), 1000);
       }
@@ -395,7 +433,6 @@ export function useObsOutputs(enabled = true) {
       setOutputs(result.outputs);
     } catch (error) {
       revision.current++;
-      setOutputs(null);
       setRecoveryError(
         error instanceof Error && error.name === 'Error'
           ? error.message

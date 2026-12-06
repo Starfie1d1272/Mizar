@@ -88,6 +88,22 @@ use tauri_plugin_dialog::DialogExt;
 use windows_host::GameTracker;
 use windows_startup::{failure_dialog, DesktopMutex, ExitRequest, ExitSignal, RuntimeJob};
 
+fn confirm_companion_startup(log: &DesktopLog) -> Result<(), String> {
+    let token = companion_http::runtime_token(log)?;
+    let (status, _) = companion_http::request_with_identity(
+        log,
+        "POST",
+        "/runtime/startup-confirmed",
+        "{}",
+        Instant::now() + Duration::from_secs(5),
+        Some(&token),
+    )?;
+    if status != 200 {
+        return Err(format!("启动确认未被本地制播服务接受（HTTP {status}）。"));
+    }
+    Ok(())
+}
+
 fn supervisor(
     root: &Path,
     argument: &str,
@@ -861,6 +877,17 @@ fn run_desktop(
                             "failure",
                             Some(&error.to_string()),
                         );
+                    } else {
+                        let startup_log = log.clone();
+                        thread::spawn(move || {
+                            if let Err(error) = confirm_companion_startup(&startup_log) {
+                                startup_log.event(
+                                    "companion_startup_confirmation",
+                                    "failure",
+                                    Some(&error),
+                                );
+                            }
+                        });
                     }
                 }
                 Err(error) => {

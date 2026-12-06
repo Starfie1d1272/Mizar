@@ -31,7 +31,10 @@ import type {
 } from '../telemetry/index.js';
 import {
   projectPlayerStatistics,
+  type MapPlayerStatsAccumulator,
   type PlayerStatistics,
+  type RegulationBreakBoundary,
+  type RegulationBreakFact,
   getObjectiveClockLeaseMs,
   remainingFromObjectiveAnchor,
   type RuntimeContinuityPolicy,
@@ -202,8 +205,30 @@ export interface ProgramBombProjection {
   readonly action: ProgramBombActionProjection | null;
 }
 
+export interface ProgramRegulationBreakPlayerProjection {
+  readonly sourcePlayerId: string;
+  readonly entryId: string | null;
+  readonly side: 'CT' | 'T';
+  readonly displayName: string | null;
+  readonly avatarUrl: string | null;
+  readonly kills: number | null;
+  readonly assists: number | null;
+  readonly deaths: number | null;
+  readonly statistics: PlayerStatistics;
+}
+
+export interface ProgramRegulationBreakProjection {
+  readonly boundary: RegulationBreakBoundary;
+  readonly mapEpoch: number;
+  readonly score: { readonly ct: number; readonly t: number };
+  readonly players: readonly ProgramRegulationBreakPlayerProjection[];
+}
+
 export interface ProgramProjection {
   readonly bombDamage: BombDamageProjection;
+  readonly regulationBreaks?: Readonly<
+    Partial<Record<RegulationBreakBoundary, ProgramRegulationBreakProjection>>
+  >;
   readonly cursor: ProjectionCursor;
   readonly status: {
     readonly telemetry: ProgramSafeRuntimeFreshness;
@@ -711,6 +736,107 @@ export function shouldNeutralizeGameplayProjection(
   return telemetryFreshness === 'fresh' && mapName !== undefined && identityState === 'mismatch';
 }
 
+function projectRegulationBreaks(
+  regulationBreaks:
+    Readonly<Partial<Record<RegulationBreakBoundary, RegulationBreakFact>>> | undefined,
+  identity: IdentityResolution,
+  identityIsCurrent: boolean,
+  context: MatchContext | undefined,
+  preferCanonicalPlayerNames: boolean,
+):
+  Readonly<Partial<Record<RegulationBreakBoundary, ProgramRegulationBreakProjection>>> | undefined {
+  if (!regulationBreaks) return undefined;
+  const entries = Object.entries(regulationBreaks).filter(
+    (entry): entry is [RegulationBreakBoundary, RegulationBreakFact] => entry[1] !== undefined,
+  );
+  if (entries.length === 0) return undefined;
+  const contextBySteam64 = new Map<
+    string,
+    {
+      readonly entryId: string;
+      readonly entrantName: string;
+      readonly displayName: string | null;
+      readonly avatarUrl: string | null;
+    }
+  >();
+  if (context !== undefined && identity.state !== 'mismatch') {
+    for (const entrant of [context.entrants.a, context.entrants.b]) {
+      for (const player of entrant.players) {
+        if (player.steam64) {
+          contextBySteam64.set(player.steam64, {
+            entryId: entrant.entryId,
+            entrantName: entrant.name,
+            displayName: player.displayName,
+            avatarUrl: player.avatarUrl,
+          });
+        }
+      }
+    }
+  }
+  const projected: Partial<Record<RegulationBreakBoundary, ProgramRegulationBreakProjection>> = {};
+  for (const [boundary, fact] of entries) {
+    const frozenAccumulator: MapPlayerStatsAccumulator = {
+      mapEpoch: fact.mapEpoch,
+      countedCompletedRounds: fact.countedCompletedRounds,
+      coverage: fact.coverage,
+      currentRound: null,
+      completedDamageBySteam64: fact.completedDamageBySteam64,
+      completedRounds: fact.completedRounds,
+    };
+    const players: ProgramRegulationBreakPlayerProjection[] = Object.entries(fact.players)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([sourcePlayerId, playerFact]) => {
+        const canonical = canonicalPlayerFor(sourcePlayerId, identity, identityIsCurrent);
+        const fromContext = contextBySteam64.get(sourcePlayerId);
+        const entryId = canonical?.entryId ?? fromContext?.entryId ?? null;
+        const avatarUrl = canonical?.avatarUrl ?? fromContext?.avatarUrl ?? null;
+        const canonicalDisplayName = canonical?.displayName ?? fromContext?.displayName ?? null;
+        const entrantName =
+          fromContext?.entrantName ??
+          (entryId && context
+            ? [context.entrants.a, context.entrants.b].find((item) => item.entryId === entryId)
+                ?.name
+            : undefined);
+        const { displayName } = livePlayerDisplayName(
+          playerFact.displayName,
+          preferCanonicalPlayerNames
+            ? matchPlayerDisplayName(context, sourcePlayerId)
+            : canonicalDisplayName,
+          [entrantName],
+          preferCanonicalPlayerNames,
+        );
+        const statistics = projectPlayerStatistics(
+          frozenAccumulator,
+          sourcePlayerId,
+          {
+            ...(playerFact.kills !== null ? { kills: playerFact.kills } : {}),
+            ...(playerFact.assists !== null ? { assists: playerFact.assists } : {}),
+            ...(playerFact.deaths !== null ? { deaths: playerFact.deaths } : {}),
+          },
+          null,
+        );
+        return {
+          sourcePlayerId,
+          entryId,
+          side: playerFact.side,
+          displayName,
+          avatarUrl,
+          kills: statistics.scoreboard.kills.value,
+          assists: statistics.scoreboard.assists.value,
+          deaths: statistics.scoreboard.deaths.value,
+          statistics,
+        };
+      });
+    projected[boundary] = {
+      boundary,
+      mapEpoch: fact.mapEpoch,
+      score: { ...fact.score },
+      players,
+    };
+  }
+  return projected;
+}
+
 export function projectProgram(input: ProgramProjectionInput): ProgramProjection {
   const telemetry = input.runtime.telemetry;
   const contextFreshness =
@@ -778,9 +904,18 @@ export function projectProgram(input: ProgramProjectionInput): ProgramProjection
           : (map?.sides?.t?.consecutiveRoundLosses ?? null),
     );
 
+  const regulationBreaks = projectRegulationBreaks(
+    input.runtime.playerStats.regulationBreaks,
+    input.identity,
+    identityIsCurrent && !unboundGameplay,
+    unboundGameplay ? undefined : input.context,
+    input.preferCanonicalPlayerNames === true,
+  );
+
   return {
     cursor: input.runtime.cursor,
     bombDamage: projectBombDamage(input),
+    ...(regulationBreaks ? { regulationBreaks } : {}),
     status: {
       telemetry: telemetryFreshness,
       context: contextFreshness,

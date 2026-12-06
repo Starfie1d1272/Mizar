@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { CameraShot, OrchestrationStatus } from '@mizar/protocol/orchestration';
-import { musicCue, musicPause, musicSafe, type MusicTruth } from '../music/cues.js';
+import { musicCue, musicPause, type MusicTruth } from '../music/cues.js';
 import {
   cameraControlScope,
   cameraExecutionScope,
@@ -144,11 +144,16 @@ export class CameraDirector {
     return cameraControlScope(t.program, this.store.revision, this.controlEpoch);
   }
   private safe(t: CameraTruth, audition = false) {
+    const { program, demoAudition } = t;
+    const bound =
+      program.status.context === 'fresh' &&
+      program.status.identity !== 'mismatch' &&
+      program.series?.bindingState === 'bound';
     return (
       this.nativeReady() &&
-      (audition ? true : t.production) &&
-      (t.demoAudition === undefined ? audition || musicSafe(t.program) : t.demoAudition) &&
-      (audition ? Boolean(t.program.map.name) : t.program.status.telemetry === 'fresh')
+      (audition || t.production) &&
+      (demoAudition ?? (audition || bound)) &&
+      (audition ? Boolean(program.map.name) : program.status.telemetry === 'fresh')
     );
   }
   private edge(t: CameraTruth) {

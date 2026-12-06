@@ -50,14 +50,25 @@ export function hasFrozenMapResult(
   );
 }
 
-export function isRegulationHalftime(p: ProgramProjection): boolean {
+export function settledRegulationBreak(
+  p: ProgramProjection,
+): NonNullable<MapSummary['boundary']> | null {
   const { ct, t } = p.map.score;
-  return (
-    ct !== null &&
-    t !== null &&
-    ct + t === 12 &&
-    (p.map.phase === 'intermission' || p.clock?.phase === 'paused')
-  );
+  const round = p.map.roundNumber;
+  if (ct === null || t === null || p.round?.phase === 'live' || p.clock?.phase === 'live')
+    return null;
+  const boundary = ct + t === 12 ? 'halftime' : ct === 12 && t === 12 ? 'overtime_break' : null;
+  if (boundary === null) return null;
+  const settled = boundary === 'halftime' ? 12 : 24;
+  if (round !== null && round !== settled && round !== settled - 1) return null;
+  const history = p.series?.roundHistory;
+  const hasSettled = (rounds: NonNullable<typeof history>['rounds'] | undefined) =>
+    rounds?.some((item) => item.roundNumber === settled) &&
+    !rounds.some((item) => item.roundNumber > settled);
+  return hasSettled(p.map.roundHistory?.rounds) ||
+    (history?.mapOrder === p.series?.currentMapOrder && hasSettled(history?.rounds))
+    ? boundary
+    : null;
 }
 
 function sideForEntry(p: ProgramProjection, entryId: string) {
@@ -110,51 +121,13 @@ export function summarizeMap(
   };
 }
 
-/** Fill missing halftime roster entries only while the same execution is at halftime. */
-function supplementHalftime(prior: MapSummary, next: MapSummary): MapSummary {
-  const before = prior.cursor;
-  const after = next.cursor;
-  if (
-    prior.matchId !== next.matchId ||
-    prior.mapOrder !== next.mapOrder ||
-    (prior.mapName !== '' && prior.mapName !== next.mapName) ||
-    before.producerInstanceId !== after.producerInstanceId ||
-    before.liveSessionId !== after.liveSessionId ||
-    before.mapEpoch !== after.mapEpoch ||
-    before.programSourceGeneration !== after.programSourceGeneration ||
-    before.programReceiveSequence === null ||
-    after.programReceiveSequence === null ||
-    after.programReceiveSequence < before.programReceiveSequence ||
-    after.runtimeSeq <= before.runtimeSeq ||
-    (prior.score.a !== null && prior.score.a !== next.score.a) ||
-    (prior.score.b !== null && prior.score.b !== next.score.b)
-  )
-    return prior;
-  const nextIds = [...next.players.a, ...next.players.b].map((player) => player.id);
-  if (new Set(nextIds).size !== nextIds.length) return prior;
-  for (const side of ['a', 'b'] as const) {
-    if (prior.players[side].some((player) => !next.players[side].some((p) => p.id === player.id)))
-      return prior;
-  }
-  const players = (side: 'a' | 'b') => {
-    const old = prior.players[side];
-    return [...old, ...next.players[side].filter((player) => !old.some((p) => p.id === player.id))];
-  };
-  const result = {
-    ...prior,
-    mapName: prior.mapName || next.mapName,
-    score: { a: prior.score.a ?? next.score.a, b: prior.score.b ?? next.score.b },
-    players: { a: players('a'), b: players('b') },
-  };
-  return JSON.stringify(result) === JSON.stringify(prior) ? prior : { ...result, cursor: after };
-}
-
 /** Scores freeze at map-ended; terminal KAD may settle within that exact execution. */
 export class ProgramPresentationStore {
   private key: string | null = null;
   // Keep only identities, including retained ones, to prove later missing entries.
   private readonly finalLineups = new Map<number, { a: string[]; b: string[] }>();
   private value: ProgramPresentation = this.empty();
+
   private empty(): ProgramPresentation {
     return {
       schemaVersion: 'mizar.program-presentation.v2',
@@ -175,11 +148,12 @@ export class ProgramPresentationStore {
     const key =
       p.match && p.series
         ? JSON.stringify([
+            p.cursor.producerInstanceId,
+            p.cursor.liveSessionId,
             p.match.matchId,
             p.series.format,
             p.series.entrants.a.entryId,
             p.series.entrants.b.entryId,
-            p.series.maps.map((map) => [map.mapOrder, map.mapId, map.mapName]),
           ])
         : null;
     if (key !== this.key) {
@@ -187,22 +161,87 @@ export class ProgramPresentationStore {
       this.value = this.empty();
       this.finalLineups.clear();
     }
-    if (!p.match || !p.series || p.status.context !== 'fresh' || p.status.identity === 'mismatch')
+    const priorBreak = this.value.halftime;
+    if (
+      priorBreak &&
+      (priorBreak.cursor.mapEpoch !== p.cursor.mapEpoch ||
+        priorBreak.cursor.liveSessionId !== p.cursor.liveSessionId ||
+        priorBreak.cursor.producerInstanceId !== p.cursor.producerInstanceId)
+    )
+      this.value.halftime = null;
+    if (!p.match || !p.series) return;
+    const series = p.series;
+    const currentMap = series.maps.find((map) => map.mapOrder === series.currentMapOrder);
+    const coreBreak =
+      p.regulationBreaks?.overtime_break ?? p.regulationBreaks?.halftime ?? undefined;
+    const coreBreakReady =
+      series.bindingState === 'bound' &&
+      currentMap?.status === 'current' &&
+      currentMap.mapName === p.map.name &&
+      coreBreak !== undefined &&
+      coreBreak.mapEpoch === p.cursor.mapEpoch;
+    if ((p.status.context !== 'fresh' || p.status.identity === 'mismatch') && !coreBreakReady)
       return;
     this.value.match = structuredClone(p.match);
-    this.value.series = programPresentationSchema.shape.series.parse(p.series);
-    this.value.seriesWinner = seriesWinnerSide(p.series);
-    if (p.status.telemetry !== 'fresh' || p.series.bindingState !== 'bound') return;
-    if (isRegulationHalftime(p) && p.series.currentMapOrder !== null) {
-      const next = summarizeMap(p, p.series.currentMapOrder);
-      const prior = this.value.halftime;
-      if (next && !prior) this.value.halftime = next;
-      else if (next && prior) {
-        if (prior.mapOrder === next.mapOrder && prior.cursor.mapEpoch === next.cursor.mapEpoch)
-          this.value.halftime = supplementHalftime(prior, next);
-        else if (next.cursor.mapEpoch > prior.cursor.mapEpoch) this.value.halftime = next;
+    this.value.series = programPresentationSchema.shape.series.parse(series);
+    this.value.seriesWinner = seriesWinnerSide(series);
+    if (coreBreakReady && coreBreak) {
+      const entryA = series.entrants.a.entryId;
+      const entryB = series.entrants.b.entryId;
+      const playersFor = (entryId: string) =>
+        coreBreak.players
+          .filter((player) => player.entryId === entryId)
+          .slice(0, 5)
+          .map((player) => ({
+            id: player.sourcePlayerId,
+            name: player.displayName,
+            avatarUrl: player.avatarUrl,
+            kills: player.kills,
+            assists: player.assists,
+            deaths: player.deaths,
+            statistics: structuredClone(player.statistics),
+          }));
+      // Only the players frozen in the Core break can prove the historical side.
+      const historicalSide = (entryId: string): 'CT' | 'T' | 'missing' | 'conflict' => {
+        const sides = new Set(
+          coreBreak.players
+            .filter((player) => player.entryId === entryId)
+            .map((player) => player.side),
+        );
+        if (sides.size === 0) return 'missing';
+        if (sides.size > 1) return 'conflict';
+        return [...sides][0]!;
+      };
+      const historicalA = historicalSide(entryA);
+      const historicalB = historicalSide(entryB);
+      let sideA: 'CT' | 'T' | null = null;
+      let sideB: 'CT' | 'T' | null = null;
+      if (historicalA !== 'conflict' && historicalB !== 'conflict' && historicalA !== historicalB) {
+        if (historicalA === 'missing' && historicalB !== 'missing') {
+          sideA = historicalB === 'CT' ? 'T' : 'CT';
+          sideB = historicalB;
+        } else if (historicalB === 'missing' && historicalA !== 'missing') {
+          sideA = historicalA;
+          sideB = historicalA === 'CT' ? 'T' : 'CT';
+        } else if (historicalA !== 'missing' && historicalB !== 'missing') {
+          sideA = historicalA;
+          sideB = historicalB;
+        }
       }
+      this.value.halftime = {
+        matchId: p.match.matchId,
+        mapOrder: currentMap.mapOrder,
+        mapName: p.map.name ?? '',
+        cursor: { ...p.cursor },
+        boundary: coreBreak.boundary,
+        score: {
+          a: sideA === 'CT' ? coreBreak.score.ct : sideA === 'T' ? coreBreak.score.t : null,
+          b: sideB === 'CT' ? coreBreak.score.ct : sideB === 'T' ? coreBreak.score.t : null,
+        },
+        players: { a: playersFor(entryA), b: playersFor(entryB) },
+      };
     }
+    if (p.status.telemetry !== 'fresh' || series.bindingState !== 'bound') return;
     const completed = completedMapResult(p);
     if (!completed?.finalScore) return;
     const snapshot = summarizeMap(p, completed.mapOrder, completed.finalScore);
@@ -298,6 +337,10 @@ export class ProgramPresentationStore {
       item === prior ? { ...prior, cursor: after, players: nextPlayers } : item,
     );
   }
+  getBreakStatistics(): MapSummary | null {
+    return this.value.halftime;
+  }
+
   get(document?: MatchDocumentV1 | null, schedule?: ScheduleWindow | null): ProgramPresentation {
     const value = programPresentationSchema.parse(this.value);
     if (!document || document.matchId !== value.match?.matchId) return value;

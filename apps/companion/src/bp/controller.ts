@@ -4,6 +4,8 @@ import type { FastifyInstance } from 'fastify';
 import { bpSnapshotSchema, type BpSnapshot } from '@mizar/protocol/bp';
 import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 
+const REVEAL_STEP_MS = 1600;
+
 export class BpSession {
   private readonly epoch = randomUUID();
   private revision = 0;
@@ -41,7 +43,7 @@ export class BpSession {
     if (this.state === 'revealing') {
       const count = Math.min(
         this.projection!.steps.length,
-        1 + Math.floor(Math.max(0, this.presentationNow() - this.startedAt) / 1600),
+        1 + Math.floor(Math.max(0, this.presentationNow() - this.startedAt) / REVEAL_STEP_MS),
       );
       if (count !== this.count) {
         this.count = count;
@@ -80,12 +82,14 @@ export class BpSession {
       revealedCount: this.count,
     });
   }
-  showFinal(): void {
-    this.get();
-    if (!this.projection) return;
-    this.state = 'shown';
-    this.count = this.projection.steps.length;
-    this.revision++;
+  revealDurationMs(): number {
+    const steps = this.get().projection?.steps.length ?? 0;
+    return Math.max(0, steps - 1) * REVEAL_STEP_MS;
+  }
+
+  replay(): void {
+    this.finishSceneExit();
+    this.command('play', this.get().revision);
   }
   /** The scene compositor has finished taking BP off air; no second exit animation. */
   finishSceneExit(): void {

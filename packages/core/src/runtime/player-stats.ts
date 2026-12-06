@@ -73,6 +73,27 @@ export interface TrustedProgramRoundEvents {
   readonly deaths: readonly ProgramRoundDeathEvent[];
 }
 
+export type RegulationBreakBoundary = 'halftime' | 'overtime_break';
+
+export interface RegulationBreakPlayerFact {
+  readonly side: 'CT' | 'T';
+  readonly displayName: string | null;
+  readonly kills: number | null;
+  readonly assists: number | null;
+  readonly deaths: number | null;
+}
+
+export interface RegulationBreakFact {
+  readonly boundary: RegulationBreakBoundary;
+  readonly mapEpoch: number;
+  readonly score: { readonly ct: number; readonly t: number };
+  readonly countedCompletedRounds: number;
+  readonly coverage: 'complete' | 'partial';
+  readonly completedDamageBySteam64: DamageBySteam64;
+  readonly completedRounds: readonly CompletedPlayerRound[];
+  readonly players: Readonly<Record<string, RegulationBreakPlayerFact>>;
+}
+
 export interface MapPlayerStatsAccumulator {
   readonly mapEpoch: number;
   readonly countedCompletedRounds: number;
@@ -81,6 +102,9 @@ export interface MapPlayerStatsAccumulator {
   readonly currentRound: MapPlayerStatsCurrentRound | null;
   readonly completedDamageBySteam64: DamageBySteam64;
   readonly completedRounds: readonly CompletedPlayerRound[];
+  readonly regulationBreaks?: Readonly<
+    Partial<Record<RegulationBreakBoundary, RegulationBreakFact>>
+  >;
 }
 
 export type MapPlayerStatsFrameContinuity =
@@ -344,6 +368,92 @@ export function createMapPlayerStatsAccumulator(mapEpoch = 0): MapPlayerStatsAcc
     currentRound: null,
     completedDamageBySteam64: emptyDamage(),
     completedRounds: [],
+    regulationBreaks: {},
+  };
+}
+
+function captureRegulationBreak(
+  accumulator: MapPlayerStatsAccumulator,
+  observation: TelemetryObservation,
+  settledNow: boolean,
+): MapPlayerStatsAccumulator {
+  if (observation.coverage.map !== 'present') {
+    return accumulator;
+  }
+  const map = observation.telemetry.map;
+  const ct = map?.sides?.ct?.score;
+  const t = map?.sides?.t?.score;
+  if (
+    ct === undefined ||
+    t === undefined ||
+    !Number.isSafeInteger(ct) ||
+    !Number.isSafeInteger(t) ||
+    ct < 0 ||
+    t < 0
+  ) {
+    return accumulator;
+  }
+  const boundary: RegulationBreakBoundary | null =
+    ct + t === 12 ? 'halftime' : ct === 12 && t === 12 ? 'overtime_break' : null;
+  if (boundary === null) return accumulator;
+  const phase = roundPhaseFromObservation(observation);
+  const settled = boundary === 'halftime' ? 12 : 24;
+  const roundNumber = roundNumberHintFromObservation(observation);
+  const atBoundary =
+    settledNow ||
+    phase === 'over' ||
+    map?.phase === 'intermission' ||
+    (phase !== 'live' && (roundNumber === settled || roundNumber === settled - 1));
+  if (!atBoundary) return accumulator;
+  const existing = accumulator.regulationBreaks?.[boundary];
+  if (existing) {
+    // Only an empty freeze may be completed before the next round starts live.
+    const backfill =
+      Object.keys(existing.players).length === 0 &&
+      phase !== 'live' &&
+      existing.score.ct === ct &&
+      existing.score.t === t;
+    if (!backfill) return accumulator;
+  }
+  const allPlayers = observation.telemetry.allPlayers ?? [];
+  const players: Record<string, RegulationBreakPlayerFact> = {};
+  for (const player of allPlayers) {
+    if (!isValidSteam64(player.sourcePlayerId) || (player.side !== 'CT' && player.side !== 'T')) {
+      continue;
+    }
+    players[player.sourcePlayerId] = {
+      side: player.side,
+      displayName: player.displayName ?? null,
+      kills:
+        player.matchStats?.kills !== undefined && Number.isSafeInteger(player.matchStats.kills)
+          ? player.matchStats.kills
+          : null,
+      assists:
+        player.matchStats?.assists !== undefined && Number.isSafeInteger(player.matchStats.assists)
+          ? player.matchStats.assists
+          : null,
+      deaths:
+        player.matchStats?.deaths !== undefined && Number.isSafeInteger(player.matchStats.deaths)
+          ? player.matchStats.deaths
+          : null,
+    };
+  }
+  if (existing && Object.keys(players).length === 0) return accumulator;
+  return {
+    ...accumulator,
+    regulationBreaks: {
+      ...accumulator.regulationBreaks,
+      [boundary]: {
+        boundary,
+        mapEpoch: accumulator.mapEpoch,
+        score: { ct, t },
+        countedCompletedRounds: accumulator.countedCompletedRounds,
+        coverage: accumulator.coverage,
+        completedDamageBySteam64: accumulator.completedDamageBySteam64,
+        completedRounds: [...accumulator.completedRounds],
+        players,
+      },
+    },
   };
 }
 
@@ -426,7 +536,11 @@ export function reduceMapPlayerStats(
     ) {
       accumulator = { ...accumulator, coverage: 'partial' };
     }
-    return settleTerminalRound(accumulator, input);
+    return captureRegulationBreak(
+      settleTerminalRound(accumulator, input),
+      input.observation,
+      false,
+    );
   }
 
   const observedPlayers = input.observation.telemetry.allPlayers ?? [];
@@ -476,13 +590,14 @@ export function reduceMapPlayerStats(
   };
 
   if (endsRound) {
-    if (currentRound.eligible && currentRound.hasCompleteEvidence && !currentRound.invalidated) {
-      return addCompletedRound(accumulator, currentRound, input.observation);
-    }
-    return { ...accumulator, coverage: 'partial', currentRound: null };
+    const next =
+      currentRound.eligible && currentRound.hasCompleteEvidence && !currentRound.invalidated
+        ? addCompletedRound(accumulator, currentRound, input.observation)
+        : { ...accumulator, coverage: 'partial' as const, currentRound: null };
+    return captureRegulationBreak(next, input.observation, true);
   }
 
-  return { ...accumulator, currentRound };
+  return captureRegulationBreak({ ...accumulator, currentRound }, input.observation, false);
 }
 
 /** Late gameover observations can fill an incomplete terminal sample only under the same score, roster and contiguous GSI source. */
@@ -727,10 +842,27 @@ export function reduceTrustedProgramRoundEvents(
     lastTick = cursor.tick;
     lastSequence = cursor.sequence;
   }
+  const updatedRound: CompletedPlayerRound = { ...round, deaths: [...input.deaths] };
+  const regulationBreaks = accumulator.regulationBreaks
+    ? Object.fromEntries(
+        Object.entries(accumulator.regulationBreaks).map(([key, fact]) => [
+          key,
+          fact && fact.completedRounds.includes(round)
+            ? {
+                ...fact,
+                completedRounds: fact.completedRounds.map((candidate) =>
+                  candidate === round ? updatedRound : candidate,
+                ),
+              }
+            : fact,
+        ]),
+      )
+    : undefined;
   return {
     ...accumulator,
     completedRounds: accumulator.completedRounds.map((candidate) =>
-      candidate === round ? { ...candidate, deaths: [...input.deaths] } : candidate,
+      candidate === round ? updatedRound : candidate,
     ),
+    ...(regulationBreaks ? { regulationBreaks } : {}),
   };
 }

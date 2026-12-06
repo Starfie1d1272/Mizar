@@ -3,6 +3,7 @@ import { useBroadcastDisplayConfig } from '../realtime/broadcast-display-client'
 import {
   useEffect,
   useState,
+  useRef,
   useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
@@ -20,6 +21,9 @@ import { ProgramView, StatsInsertView, type ProgramSceneViewProps } from '@mizar
 import { useStatsRotation } from './useStatsRotation';
 import { radarMatchesProgram } from './program-radar';
 import { useProgramSurfaceActivity } from './useProgramSurfaceActivity';
+
+import { readObsSourceActivity, subscribeObsSourceActivity } from '../debug/performance-journal';
+import { sendControlEvidence } from '../debug/control-journal';
 
 const motionQuery = '(prefers-reduced-motion: reduce)';
 const subscribeMotion = (notify: () => void) => {
@@ -125,6 +129,36 @@ export function ProgramScenePage({ sceneId }: { readonly sceneId: ProgramSceneId
   // pre-match cards use the selected presentation, but never a conflicting match.
   const sameMatch =
     !connection.current || observedMatch === matchId || (waiting && observedMatch == null);
+  const obsSourceActivity = useSyncExternalStore(
+    subscribeObsSourceActivity,
+    readObsSourceActivity,
+    () => 'unknown',
+  );
+  const consumed = useRef('');
+  const halftime = sceneId === 'halftime' ? data?.halftime : null;
+  const drawable = display.current !== null;
+  const programCursor = connection.current?.cursor ?? null;
+  useEffect(() => {
+    if (preview || !drawable || !halftime || obsSourceActivity !== 'active') {
+      consumed.current = '';
+      return;
+    }
+    const { matchId, cursor, mapOrder, mapName, score } = halftime;
+    const key = JSON.stringify([matchId, cursor, mapOrder, mapName, score]);
+    if (consumed.current === key) return;
+    consumed.current = key;
+    void sendControlEvidence('program_break_statistics_consumed', 'render', {
+      requestedScene: sceneId,
+      programCursor,
+      statisticsCursor: cursor,
+      matchId,
+      mapOrder,
+      mapName,
+      settledRounds: score.a === null || score.b === null ? null : score.a + score.b,
+      score,
+      sourceActivity: obsSourceActivity,
+    });
+  }, [preview, drawable, halftime, obsSourceActivity, sceneId, programCursor]);
   if (preview ? data === null : display.current === null) return null;
   const sceneStyle = display.current
     ? (pulseTokenStyle(display.current.program) ?? undefined)

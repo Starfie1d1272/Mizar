@@ -21,6 +21,10 @@ import {
   ResourceStoreError,
   type PrepareOfficialResource,
 } from '../../src/resource-store/contract.js';
+import {
+  createProduction,
+  type ProductionDependencies,
+} from '../../src/program-scenes/production.js';
 import { registerCompanionStaticWeb } from '../../src/resource-store/runtime.js';
 import { ResourceStore } from '../../src/resource-store/store.js';
 
@@ -161,6 +165,38 @@ describe('Resource Store (single-pointer atomic layout)', () => {
     const entries = await readdir(join(root, 'epl-default'));
     expect(entries).not.toContain('1.0.0');
     expect(entries).not.toContain('pending.json');
+  });
+
+  it('activates pending resources when an update releases its production reservation', async () => {
+    let retry: Promise<boolean> | undefined;
+    const production = createProduction({
+      scenes: {
+        get: () => ({ active: 'waiting' }),
+        setResourceActivationPending: () => {},
+      } as unknown as ProductionDependencies['scenes'],
+      camera: () => undefined,
+      demo: () => undefined,
+      observer: { endProduction: () => {} },
+      binding: () => undefined,
+      waitForBroadcast: async () => {},
+      obsExit: { previousUnconfirmed: false, record: async () => {}, wait: async () => {} },
+      onResourceActivationAvailable: () => {
+        retry = store.activatePending();
+      },
+      warn: () => {},
+      error: () => {},
+    });
+    const { store } = await setup(production.withResourceActivation);
+    await store.repair(PACK_ID, prepare('1.0.0'));
+    expect(production.reserveUpdate()).toBe(true);
+    await expect(store.repair(PACK_ID, prepare('1.1.0'))).rejects.toThrow(
+      'resource_activation_deferred',
+    );
+    expect(store.getStatus(PACK_ID).activeVersion).toBe('1.0.0');
+
+    production.releaseUpdate();
+    await expect(retry).resolves.toBe(true);
+    expect(store.getStatus(PACK_ID).activeVersion).toBe('1.1.0');
   });
 
   it('promotes a deferred pack on restart', async () => {

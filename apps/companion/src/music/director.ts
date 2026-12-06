@@ -23,7 +23,6 @@ import {
   musicCue,
   musicMapKey,
   musicPause,
-  musicSafe,
   observedPlayback,
   resolveEffectiveBgmCue,
   resolveRetainedStingerCue,
@@ -59,6 +58,9 @@ export class MusicDirector implements MusicMixerControl {
     this.store.previewEvent(stage, evidence),
   );
   private pendingHold: 'external' | 'stop' | null = null;
+  private yieldedPhase: { phase: MusicTruth['phase']; map: string } | null = null;
+  private yieldedStingerPhase: { phase: MusicTruth['phase']; map: string } | null = null;
+  private legacyExternalHoldChecked = false;
   private pendingOpening: {
     key: string;
     expires: number;
@@ -139,19 +141,40 @@ export class MusicDirector implements MusicMixerControl {
     });
   }
   private isHeld() {
-    return this.pendingHold !== null || this.store.state.held;
+    return this.pendingHold !== null || this.store.state.held || this.yieldedPhase !== null;
   }
   private isExternalHold() {
+    if ((this.pendingHold ?? this.store.state.holdReason) === 'stop') return false;
     return (
-      this.isHeld() &&
-      (this.pendingHold ?? this.store.state.holdReason ?? 'external') === 'external'
+      this.yieldedPhase !== null ||
+      (this.isHeld() &&
+        (this.pendingHold ?? this.store.state.holdReason ?? 'external') === 'external')
     );
   }
   private isStingerHeld() {
     return (
-      Boolean(this.store.state.stingerHeld) &&
+      (Boolean(this.store.state.stingerHeld) || this.yieldedStingerPhase !== null) &&
       !(this.isHeld() && (this.pendingHold ?? this.store.state.holdReason) === 'stop')
     );
+  }
+  private yieldScope(truth: MusicTruth = this.truth()) {
+    return { phase: truth.phase, map: musicMapKey(truth.program) };
+  }
+  private expireObsYields(truth: MusicTruth, map: string) {
+    if (
+      this.yieldedPhase !== null &&
+      (this.yieldedPhase.phase !== truth.phase || this.yieldedPhase.map !== map)
+    ) {
+      this.yieldedPhase = null;
+      if (this.store.state.sources.bgm) this.resumeLayers.add('bgm');
+    }
+    if (
+      this.yieldedStingerPhase !== null &&
+      (this.yieldedStingerPhase.phase !== truth.phase || this.yieldedStingerPhase.map !== map)
+    ) {
+      this.yieldedStingerPhase = null;
+      if (this.store.state.sources.stinger) this.resumeLayers.add('stinger');
+    }
   }
   private resetPlaybackIntent() {
     this.pendingOpening = null;
@@ -258,8 +281,6 @@ export class MusicDirector implements MusicMixerControl {
   private async markUnknownObsControl(): Promise<void> {
     this.manual = null;
     this.unknownControl = true;
-    this.pendingHold = 'external';
-    await this.store.hold(true).catch(() => undefined);
   }
   private async refreshBgmPlaybackStatus(
     obs: MusicDevice,
@@ -270,13 +291,12 @@ export class MusicDirector implements MusicMixerControl {
       const sourceId = this.store.state.sources.bgm!;
       const read = await obs.mediaStatus({ sourceId });
       if (!current()) return;
+      this.status.playback = observedPlayback(read.state);
       if (withDetails) {
         this.status.cursorMs = read.cursorMs;
         const volume = await obs.volume({ sourceId });
         if (current() && typeof volume === 'number' && Number.isFinite(volume))
           this.appliedVolumes.set('bgm', volume);
-      } else {
-        this.status.playback = observedPlayback(read.state);
       }
     }
   }
@@ -486,6 +506,8 @@ export class MusicDirector implements MusicMixerControl {
     if (action !== 'next') {
       this.manual = null;
       this.unknownControl = false;
+      this.yieldedPhase = null;
+      this.yieldedStingerPhase = null;
     }
     const revision = ++this.commandRevision;
     const current = () => !this.closed && revision === this.commandRevision;
@@ -545,12 +567,15 @@ export class MusicDirector implements MusicMixerControl {
     const track = matches.length === 1 ? matches[0] : undefined;
     if (!track || group === 'opening') throw new Error('music_track_invalid');
     const preserveStinger = this.isExternalHold() || Boolean(this.isStingerHeld());
+    const stingerScope = preserveStinger ? this.yieldScope() : null;
     const revision = ++this.commandRevision;
     this.unknownControl = false;
+    this.yieldedPhase = null;
+    this.yieldedStingerPhase = stingerScope;
     this.resetPlaybackIntent();
     this.preview.cancel('formal_cue');
     this.pendingHold = 'external';
-    await this.store.hold(false, 'external', preserveStinger);
+    await this.store.hold(false, 'external');
     if (revision !== this.commandRevision || this.closed) return;
     this.pendingHold = null;
     this.resumeLayers = new Set(this.store.state.sources.bgm ? ['bgm'] : []);
@@ -815,8 +840,7 @@ export class MusicDirector implements MusicMixerControl {
       this.manual ||
       this.isStingerHeld() ||
       !t.production ||
-      !musicSafe(t.program) ||
-      t.program.status.telemetry !== 'fresh'
+      t.phase !== 'gameplay'
     )
       return;
     if (this.store.state.consumed.includes(key)) return;
@@ -890,20 +914,26 @@ export class MusicDirector implements MusicMixerControl {
       return;
     }
     if (!this.store.ready && !this.preview.busy) return;
+    if (this.store.ready && !this.legacyExternalHoldChecked) {
+      this.legacyExternalHoldChecked = true;
+      if (this.store.state.held && this.store.state.holdReason === 'external')
+        await this.store.hold(false);
+      if (this.store.state.stingerHeld)
+        await this.store.update((state) => {
+          delete state.stingerHeld;
+        });
+    }
     const truth = this.truth();
     const map = musicMapKey(truth.program);
-    const pause =
-      musicSafe(truth.program) &&
-      truth.program.status.telemetry === 'fresh' &&
-      musicPause(truth.program);
+    const phase = truth.phase;
+    this.expireObsYields(truth, map);
+    const pause = phase === 'gameplay' && musicPause(truth.program);
     // Invalidate synchronously even while an OBS request is awaiting its reply.
     const preliminary = JSON.stringify([
       truth.production,
       musicOpeningScope(truth.program),
-      musicSafe(truth.program),
-      truth.program.status.telemetry,
+      phase,
       map,
-      truth.program.map.phase,
       truth.program.clock?.phase,
       (truth.program.clock?.endsInSeconds ?? 999) <= 5,
       truth.active,
@@ -957,6 +987,7 @@ export class MusicDirector implements MusicMixerControl {
     collectionRevision: number | undefined,
     generation: number,
   ): Promise<void> {
+    this.expireObsYields(truth, map);
     const currentCollection = () => collectionRevision === this.provider.collectionRevision;
     const valid = () => !this.closed && generation === this.generation && currentCollection();
     if (!valid()) return;
@@ -1018,9 +1049,8 @@ export class MusicDirector implements MusicMixerControl {
         const previewSafe =
           !this.pendingOpening &&
           !opening &&
-          (p.map.phase !== 'live' ||
-            Boolean(musicCue(currentTruth, this.store.state.pause?.id ?? null))) &&
-          (p.map.phase === null || (musicSafe(p) && p.status.telemetry === 'fresh'));
+          (currentTruth.phase !== 'gameplay' ||
+            Boolean(musicCue(currentTruth, this.store.state.pause?.id ?? null)));
         await this.reconcilePreview(obs, epoch, valid, previewSafe);
         if (!valid()) return;
         if (this.preview.busy) {
@@ -1028,9 +1058,14 @@ export class MusicDirector implements MusicMixerControl {
           return;
         }
         if (this.unknownControl) {
-          await this.refreshBgmPlaybackStatus(obs, valid);
-          this.status.message = '音乐控制未确认，请在 OBS 核对后停止音乐或恢复自动。';
-          return;
+          await this.refreshBgmPlaybackStatus(obs, valid, true);
+          if (!valid()) return;
+          if (this.status.playback === 'unknown') {
+            this.status.message = '音乐控制未确认，请在 OBS 核对后停止音乐或恢复自动。';
+            return;
+          }
+          this.unknownControl = false;
+          this.status.message = null;
         }
         // Observe both existing layers before changing a cue or attributing a stop to the system.
         const observed = await this.observeManualControls(obs, valid, previewOwned);
@@ -1153,18 +1188,16 @@ export class MusicDirector implements MusicMixerControl {
   }
   private async holdForObsControl(layer?: MusicLayer) {
     this.externalDriftCounts.clear();
+    const scope = this.yieldScope();
     if (layer === 'stinger') {
-      await this.store.update((state) => {
-        state.stingerHeld = true;
-      });
+      this.yieldedStingerPhase = scope;
       return;
     }
     this.commandRevision++;
     this.manual = null;
     this.preview.cancel('manual_control');
-    this.pendingHold = 'external';
     this.resetPlaybackIntent();
-    await this.store.hold(true, 'external', this.isStingerHeld());
+    this.yieldedPhase = scope;
   }
   private async yieldToObsControl(
     layer: MusicLayer,
@@ -1180,9 +1213,7 @@ export class MusicDirector implements MusicMixerControl {
   private async holdForPreviewControl(valid: () => boolean) {
     if (!valid()) return;
     if (!this.manual) return this.holdForObsControl();
-    await this.store.update((state) => {
-      if (valid()) state.stingerHeld = true;
-    });
+    this.yieldedStingerPhase = this.yieldScope();
   }
   private async observeHeldPlayback(obs: MusicDevice, valid: () => boolean) {
     this.status.stinger = null;
@@ -1277,6 +1308,20 @@ export class MusicDirector implements MusicMixerControl {
     cursorMs: number,
     valid: () => boolean,
   ) {
+    const { program } = this.truth();
+    const target = this.store.state[layer];
+    const record = (mediaState: MusicMediaState, result: string, reason?: string) =>
+      this.store.previewEvent('music_playback_observed', {
+        layer,
+        group: target?.group ?? null,
+        trackId: target?.track.id ?? null,
+        scope: target?.scope ?? null,
+        matchId: program.match?.matchId ?? null,
+        cursor: program.cursor,
+        mediaState,
+        result,
+        reason,
+      });
     const deadline = Date.now() + 2000;
     while (valid()) {
       const media = await obs.mediaStatus({ sourceId });
@@ -1284,6 +1329,7 @@ export class MusicDirector implements MusicMixerControl {
       if (!valid()) throw new Error('music_cancelled');
       if ((mute === true && !this.store.state.muted) || media.state === 'paused') {
         await this.holdForObsControl(layer);
+        record(media.state, 'yielded', 'obs_manual_control');
         return false;
       }
       if (media.state === 'playing') {
@@ -1291,12 +1337,17 @@ export class MusicDirector implements MusicMixerControl {
         if (!valid()) throw new Error('music_cancelled');
         if (this.manualControlObserved(layer, media.state, false, volume, true)) {
           await this.holdForObsControl(layer);
+          record(media.state, 'yielded', 'obs_manual_control');
           return false;
         }
         if (cursorMs) await obs.setMediaCursor({ sourceId, cursorMs: cursorMs });
+        record(media.state, 'confirmed');
         return true;
       }
-      if (Date.now() >= deadline) throw new Error('music_media_start_timeout');
+      if (Date.now() >= deadline) {
+        record(media.state, 'unconfirmed', 'music_media_start_timeout');
+        throw new Error('music_media_start_timeout');
+      }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     throw new Error('music_cancelled');
@@ -1333,9 +1384,9 @@ export class MusicDirector implements MusicMixerControl {
     let mute = initialMute;
     const resuming = this.resumeLayers.has(layer);
     if (resuming) {
-      await device.setMute({ ...args, muted: false });
+      await device.setMute({ ...args, muted: this.store.state.muted });
       this.resumeLayers.delete(layer);
-      mute = false;
+      mute = this.store.state.muted;
     }
     const state = media.state;
     if (layer === 'bgm') this.setBgmStatus(media, saved?.track);
@@ -1406,7 +1457,7 @@ export class MusicDirector implements MusicMixerControl {
       const expectedPath = await this.store.trackPath(saved.track.id).catch(() => null);
       if (!expectedPath || file !== expectedPath) {
         await stopAndClear();
-        await this.fail(layer, saved);
+        await this.fail(layer, saved, 'music_source_file_changed', state);
         return;
       }
       const syncVolume = async (at: number, clearFade: boolean) => {
@@ -1457,7 +1508,7 @@ export class MusicDirector implements MusicMixerControl {
       const segmentEnded =
         saved.track.endMs !== null && Number(media.cursorMs) >= saved.track.endMs;
       if (state === 'error' || state === 'empty') {
-        await this.fail(layer, saved);
+        await this.fail(layer, saved, 'music_media_unavailable', state);
         return;
       }
       if (state === 'ended' || segmentEnded || (layer === 'bgm' && this.nextRequested)) {
@@ -1515,7 +1566,7 @@ export class MusicDirector implements MusicMixerControl {
       cursorMs: track.startMs,
     };
     if (!path) {
-      await this.fail(layer, saved);
+      await this.fail(layer, saved, 'music_track_file_missing', state);
       return;
     }
     // Persist intent before issuing a start; on restart a one-shot is only reconciled, never replayed.
@@ -1545,7 +1596,21 @@ export class MusicDirector implements MusicMixerControl {
     markStatus(saved);
     if (layer === 'bgm' && valid()) this.setBgmStatus(await device.mediaStatus(args), saved.track);
   }
-  private async fail(layer: MusicLayer, saved: Playback) {
+  private async fail(
+    layer: MusicLayer,
+    saved: Playback,
+    reason: string,
+    mediaState: MusicMediaState,
+  ) {
+    this.store.previewEvent('music_playback_observed', {
+      layer,
+      trackId: saved.track.id,
+      group: saved.group,
+      scope: saved.scope,
+      result: 'failed',
+      mediaState,
+      reason,
+    });
     const failed = this.failed.get(saved.key) ?? new Set<string>();
     failed.add(saved.track.id);
     this.failed.set(saved.key, failed);

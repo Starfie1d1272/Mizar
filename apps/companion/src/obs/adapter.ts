@@ -1,6 +1,6 @@
 import { RepeatedDiagnostic } from '../support/repeated-diagnostic.js';
 
-import type { ObsConnection } from './connection.js';
+import type { ObsConnection, ObsConnectionState } from './connection.js';
 import { gameBackgroundReady } from './game-background.js';
 import { ObsCaptureWarmup, ObsCaptureWarmupError } from './capture-warmup.js';
 import { readCaptureInitialization, type CaptureInitialization } from './capture-initialization.js';
@@ -62,6 +62,9 @@ import {
 
 export interface ObsStatus {
   readonly connection: 'connected' | 'unavailable' | 'password_required' | 'invalid_password';
+  readonly configured?: boolean;
+  readonly microphone?: ReturnType<ObsAudioCoordinator['microphoneSnapshot']>;
+  readonly rpcState?: ObsConnectionState;
   readonly connectionFailure?: ReturnType<typeof obsFailureKind>;
   readonly facts?: ObsConnectionFacts;
   readonly currentScene: string | null;
@@ -83,19 +86,23 @@ export interface ObsStatus {
 const TIMEOUT_MS = 4000;
 const PROGRAM_EVIDENCE_MS = 750;
 
+type ProgramObservation = 'disconnected' | 'changed' | 'manual' | 'reconnected';
+type PrepareMusic = (valid: () => boolean, guard: (obs: ObsRpc) => ObsRpc) => Promise<void>;
+type ProgramObservationListener = (kind: ProgramObservation, scene?: ProgramSceneId | null) => void;
+
 export class ObsAdapter {
   private readonly outputs: ObsOutputController;
   private readonly connection: ObsConnection;
   readonly audio: ObsAudioCoordinator;
   private readonly bpOwner: BpOverlayOwner;
-  private programChanged: (kind: 'disconnected' | 'changed') => void = () => undefined;
+  private programChanged: ProgramObservationListener = () => undefined;
   private configurationChanged: () => void = () => undefined;
   private expectedScene: string | undefined;
   private expectedCollection: string | undefined;
   private programContext = new AbortController();
   private automaticContext = new AbortController();
-  private observationContext = new AbortController();
-  onProgramChanged(callback: (kind: 'disconnected' | 'changed') => void): void {
+
+  onProgramChanged(callback: ProgramObservationListener): void {
     this.programChanged = callback;
   }
   onConfigurationChanged(callback: () => void): void {
@@ -118,6 +125,9 @@ export class ObsAdapter {
   private recoveryAllowed: (() => boolean) | undefined;
   private recoveryTask: Promise<void> | undefined;
   private recoveryRequested = false;
+  private recoveryConfiguration: number | undefined;
+  private recoveryTargets:
+    { activeScene: () => ProgramSceneId; prepareMusic?: PrepareMusic } | undefined;
   private readonly submittedBrowserRefreshes = new Set<string>();
   private micSyncPending: { sceneName: string; sceneItemId: number; enabled: boolean } | undefined;
   private readonly confidenceFailures = new RepeatedDiagnostic((stage, evidence) =>
@@ -158,18 +168,27 @@ export class ObsAdapter {
     this.outputs = new ObsOutputController(
       configStore,
       (error, password) => diagnostic('obs_output', obsErrorEvidence(error, password)),
-      (kind, name) => {
+      (kind, name, sceneName) => {
+        if (kind === 'reconnected') {
+          const scene = obsDesiredScenes(this.browserBaseUrl).find(
+            (item) => item.sceneName === sceneName,
+          );
+          this.programChanged('reconnected', scene?.id ?? null);
+          return;
+        }
         if (kind === 'outputs-idle') {
           this.runRecovery();
           return;
         }
         if (kind === 'disconnected') {
+          this.audio.clearMicrophoneObservation();
           this.expectedScene = undefined;
           this.expectedCollection = undefined;
           this.resetProgramContext();
           this.programChanged('disconnected');
           return;
         }
+        if (kind === 'collection-changing') this.audio.clearMicrophoneObservation();
         if (kind === 'scene' && this.expectedCollection) return;
         if (kind === 'scene' && this.expectedScene !== undefined && name === this.expectedScene) {
           this.expectedScene = undefined;
@@ -185,7 +204,12 @@ export class ObsAdapter {
           return;
         }
         this.resetProgramContext();
-        this.programChanged('changed');
+        if (kind === 'scene' && sceneName !== undefined) {
+          const scene = obsDesiredScenes(this.browserBaseUrl).find(
+            (item) => item.sceneName === sceneName,
+          );
+          this.programChanged('manual', scene?.id ?? null);
+        } else this.programChanged('changed');
       },
       (event) => {
         if (this.recoveryClosed) return;
@@ -195,7 +219,7 @@ export class ObsAdapter {
         }
         if (!obsDesiredScenes(this.browserBaseUrl).some((s) => s.sceneName === event.sceneName))
           return;
-        if (this.recoveryTask || this.configurationPending || this.observationWriteActive) return;
+        if (this.recoveryTask || this.configurationPending) return;
         this.micSyncPending = {
           sceneName: event.sceneName,
           sceneItemId: event.sceneItemId,
@@ -412,6 +436,7 @@ export class ObsAdapter {
     this.automaticContext = new AbortController();
     this.micSyncPending = undefined;
     this.recoveryRequested = false;
+    this.recoveryConfiguration = undefined;
     clearTimeout(this.recoveryTimer);
     this.recoveryTimer = undefined;
   }
@@ -446,6 +471,10 @@ export class ObsAdapter {
     await Promise.all([this.queue, this.recoveryTask]);
   }
 
+  setRecoveryTargets(activeScene: () => ProgramSceneId, prepareMusic?: PrepareMusic): void {
+    this.recoveryTargets = { activeScene, ...(prepareMusic ? { prepareMusic } : {}) };
+  }
+
   startRecovery(production: () => boolean = () => true): void {
     this.recoveryAllowed = production;
     this.runRecovery();
@@ -459,7 +488,13 @@ export class ObsAdapter {
     }
     const recoveryAllowed = () =>
       this.recoveryAllowed?.() === true || this.audio.needsModeRecovery();
-    if (!this.micSyncPending && (!recoveryAllowed() || !this.outputs.hasConfirmedIdleOutputs()))
+    const microphoneAllowed = () => this.recoveryAllowed?.() === true;
+    if (
+      !this.connection.connected ||
+      (!this.micSyncPending &&
+        !microphoneAllowed() &&
+        (!recoveryAllowed() || !this.outputs.hasConfirmedIdleOutputs()))
+    )
       return;
     clearTimeout(this.recoveryTimer);
     this.recoveryTimer = undefined;
@@ -470,6 +505,7 @@ export class ObsAdapter {
     const target = this.micSyncPending;
     this.micSyncPending = undefined;
     let retry = false;
+    let repairConfiguration: number | undefined;
     let stage = 'obs_microphone_recovery';
     this.recoveryTask = this.serial(async () => {
       if (!valid() || this.configurationPending) return;
@@ -481,6 +517,26 @@ export class ObsAdapter {
           )
             return;
           await syncManagedMicrophoneAcrossScenes(obs, this.browserBaseUrl, target);
+          if (microphoneAllowed()) {
+            try {
+              await this.audio.recoverMicrophone(obs);
+              this.recoveryFailures.clear('obs_microphone_recovery');
+            } catch (error) {
+              const kind = obsFailureKind(error);
+              this.recoveryFailures.record('obs_microphone_recovery', kind, { kind });
+            }
+          }
+          const configuration = this.outputs.configurationEpoch;
+          if (
+            this.recoveryTargets &&
+            !target &&
+            this.recoveryAllowed?.() &&
+            this.outputs.hasRunningOutput() &&
+            this.outputs.canObservePreparation() &&
+            configuration !== this.recoveryConfiguration
+          ) {
+            repairConfiguration = configuration;
+          }
           if (target || !recoveryAllowed() || !this.outputs.hasConfirmedIdleOutputs()) return;
           const idle = () => valid() && recoveryAllowed() && this.outputs.hasConfirmedIdleOutputs();
           const writer =
@@ -522,18 +578,40 @@ export class ObsAdapter {
       })
       .finally(() => {
         this.recoveryTask = undefined;
+        const targets = this.recoveryTargets;
+        if (targets && repairConfiguration !== undefined && !this.configurationPending) {
+          const repairValid = () =>
+            valid() &&
+            this.recoveryAllowed?.() === true &&
+            this.outputs.hasRunningOutput() &&
+            this.outputs.canObservePreparation();
+          void this.prepare(targets.activeScene, repairValid, targets.prepareMusic)
+            .then((findings) => {
+              if (obsFindingReadiness(findings).blockingFindings.length === 0) {
+                this.recoveryConfiguration = this.outputs.configurationEpoch;
+              }
+            })
+            .catch((error: unknown) => {
+              if (!repairValid()) return;
+              const kind = obsFailureKind(error);
+              this.recoveryFailures.record('obs_incremental_repair', kind, { kind });
+            });
+        }
         if (this.recoveryRequested) {
           this.recoveryRequested = false;
           this.runRecovery();
         } else if (
-          retry &&
           valid() &&
-          recoveryAllowed() &&
-          this.outputs.hasConfirmedIdleOutputs()
+          this.connection.connected &&
+          (microphoneAllowed() ||
+            (retry && recoveryAllowed() && this.outputs.hasConfirmedIdleOutputs()))
         ) {
-          this.recoveryTimer = setTimeout(() => this.runRecovery(), this.recoveryDelay);
+          this.recoveryTimer = setTimeout(
+            () => this.runRecovery(),
+            microphoneAllowed() ? 5000 : this.recoveryDelay,
+          );
           this.recoveryTimer.unref();
-          this.recoveryDelay = Math.min(15_000, this.recoveryDelay * 2);
+          if (retry) this.recoveryDelay = Math.min(15_000, this.recoveryDelay * 2);
         }
       });
   }
@@ -549,34 +627,16 @@ export class ObsAdapter {
     this.connectFailures.clear();
   }
 
-  private observationWriteActive = false;
   private serial<T>(operation: () => Promise<T>): Promise<T> {
-    const run = async () => {
-      this.observationContext.abort();
-      this.observationWriteActive = true;
-      try {
-        return await operation();
-      } finally {
-        this.observationWriteActive = false;
-        this.observationContext = new AbortController();
-      }
-    };
-    const result = this.queue.then(run, run);
+    const result = this.queue.then(operation, operation);
     this.queue = result.catch(() => undefined);
     return result;
   }
 
   private observationValidity(): () => boolean {
-    const observation = this.observationContext.signal;
     const automatic = this.automaticContext.signal;
     const current = this.resourceContext();
-    const duringWrite = this.observationWriteActive;
-    return () =>
-      !this.recoveryClosed &&
-      !duringWrite &&
-      !observation.aborted &&
-      !automatic.aborted &&
-      current();
+    return () => !this.recoveryClosed && !automatic.aborted && current();
   }
 
   /** Observations never hold the mutation queue; discard superseded results. */
@@ -618,7 +678,6 @@ export class ObsAdapter {
       readOnly = false,
     } = options;
     const connection = this.connection;
-    const observation = this.observationContext.signal;
     const controller = new AbortController();
     const stops: (() => void)[] = [];
     const abort = () => controller.abort();
@@ -626,16 +685,12 @@ export class ObsAdapter {
     let stage = 'obs_connect';
     const config = await this.configStore.read();
     const assertValid = () => {
-      if (
-        controller.signal.aborted ||
-        this.recoveryClosed ||
-        (readOnly && (observation.aborted || this.observationWriteActive))
-      )
+      if (controller.signal.aborted || this.recoveryClosed)
         throw new ObsVideoError('obs_observation_changed', 'OBS 状态已变化，请重新检查。');
     };
     try {
       assertValid();
-      const deadline = Date.now() + timeoutMs;
+      const deadline = performance.now() + timeoutMs;
       const task = async () => {
         await connection.connect();
         assertValid();
@@ -696,14 +751,22 @@ export class ObsAdapter {
               throw new Error('obs_observation_write_forbidden');
             const result = await connection.call(type, data, {
               epoch,
-              timeoutMs: Math.max(1, Math.min(TIMEOUT_MS, deadline - Date.now())),
+              timeoutMs: Math.max(
+                1,
+                Math.min(
+                  type === 'SetCurrentSceneCollection' || type === 'CreateSceneCollection'
+                    ? 15_000
+                    : TIMEOUT_MS,
+                  deadline - performance.now(),
+                ),
+              ),
               onDispatch: () => {
                 assertValid();
+                onDispatch?.();
                 if (type === 'SetCurrentProgramScene')
                   this.markExpected('expectedScene', data?.sceneUuid ?? data?.sceneName);
                 if (type === 'SetCurrentSceneCollection' || type === 'CreateSceneCollection')
                   this.markExpected('expectedCollection', data?.sceneCollectionName);
-                onDispatch?.();
               },
             });
             assertValid();
@@ -749,14 +812,17 @@ export class ObsAdapter {
   private markExpected(field: 'expectedScene' | 'expectedCollection', value: unknown) {
     if (typeof value !== 'string') return;
     this[field] = value;
-    setTimeout(() => {
-      if (this[field] === value) this[field] = undefined;
-    }, 2000).unref();
+    setTimeout(
+      () => {
+        if (this[field] === value) this[field] = undefined;
+      },
+      field === 'expectedCollection' ? 18_000 : 2000,
+    ).unref();
   }
 
   private statusPending: Promise<ObsStatus> | undefined;
   status(): Promise<ObsStatus> {
-    this.statusPending ??= this.observe(() => this.readStatus()).finally(() => {
+    this.statusPending ??= this.readStatus().finally(() => {
       this.statusPending = undefined;
     });
     return this.statusPending;
@@ -816,7 +882,16 @@ export class ObsAdapter {
     this.diagnostic('obs_audio_check', obsErrorEvidence(error));
     return [
       ...Object.values(this.audio.warningSnapshot()),
-      { code: 'audio_check_failed', message: 'OBS 音频检查未完成，请在声音设置和 OBS 中核对。' },
+      error instanceof Error && error.message === 'audio_global_path_unresolved'
+        ? {
+            code: 'audio_global_path_unresolved',
+            message:
+              '「Mizar 制播」集合仍启用了 OBS 全局音频。请在 OBS 音频设置核对设备，避免重复收音。',
+          }
+        : {
+            code: 'audio_check_failed',
+            message: 'OBS 音频检查未完成，请在声音设置和 OBS 中核对。',
+          },
     ];
   }
 
@@ -873,7 +948,7 @@ export class ObsAdapter {
       }
     };
     try {
-      await this.withReadObs(
+      await this.withObs(
         async (obs) => {
           status = { ...status, connection: 'connected' };
           facts = {
@@ -947,7 +1022,7 @@ export class ObsAdapter {
             ),
           ]);
         },
-        { timeoutMs: 2500 },
+        { timeoutMs: 2500, readOnly: true },
       );
     } catch (error) {
       // A failed observation cannot revoke a newer confirmed snapshot. The
@@ -1028,7 +1103,16 @@ export class ObsAdapter {
     }
     return {
       ...status,
-      facts,
+      configured: await this.configStore.hasSavedConfig(),
+      microphone: this.connection.connected ? this.audio.microphoneSnapshot() : null,
+      rpcState: this.connection.state,
+      facts: this.connection.authenticated
+        ? {
+            ...facts,
+            listener: 'reachable',
+            authentication: 'accepted',
+          }
+        : facts,
       findings: status.connection === 'connected' ? [...this.findings, ...findings] : [...findings],
       programEvidence,
     };
@@ -1091,7 +1175,8 @@ export class ObsAdapter {
     return this.previewPending;
   }
 
-  check(): Promise<readonly ObsFinding[]> {
+  async check(): Promise<readonly ObsFinding[]> {
+    await this.connection.connect(true);
     return this.observe(async () => {
       const current = this.preparationValidity();
       return this.withReadObs((obs, endpoint) => this.configurationFindings(obs, endpoint), {
@@ -1219,10 +1304,10 @@ export class ObsAdapter {
     });
   }
 
-  ensure(
+  prepare(
     activeScene: () => ProgramSceneId = () => 'waiting',
     valid: () => boolean = () => false,
-    prepareMusic?: (valid: () => boolean, guard: (obs: ObsRpc) => ObsRpc) => Promise<void>,
+    prepareMusic?: PrepareMusic,
     reset = false,
   ): Promise<readonly ObsFinding[]> {
     const program = this.programContext.signal;
@@ -1231,6 +1316,7 @@ export class ObsAdapter {
     return this.configurationMutation(async () => {
       this.preparationController = controller;
       if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
+      await this.connection.connect(true);
       await this.withObs(requireSupportedObs);
       if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
       await this.outputs.read();
@@ -1303,7 +1389,12 @@ export class ObsAdapter {
         async (connection, endpoint) => {
           const obs = preparationObs(connection);
           await requireSupportedObs(obs);
+          const collection = this.connection.observationContext().collectionGeneration;
           await obs.prepareManagedCollection?.(true, writePolicy(obs));
+          if (collection !== this.connection.observationContext().collectionGeneration) {
+            await this.outputs.read();
+            checkOutput();
+          }
           if (reset) await obs.resetManagedCollection?.(obs);
           else if (!liveRepair)
             await this.captureWarmup?.recoverCurrentCollection(
@@ -1321,18 +1412,11 @@ export class ObsAdapter {
           ].filter(
             (binding) => binding?.endpoint === endpoint && binding.collection === OBS_COLLECTION,
           );
-          const commentary =
-            state?.commentary.mode === 'existingInput' ? state.commentary.binding : undefined;
           const hiddenHud = await this.bpOwner
             .hiddenHud(obs, this.browserBaseUrl)
             .catch(() => null);
           const visualProtection = {
-            sourceUuids: [
-              ...selected.map((binding) => binding!.inputUuid),
-              ...(commentary?.endpoint === endpoint && commentary.collection === OBS_COLLECTION
-                ? [commentary.inputUuid]
-                : []),
-            ],
+            sourceUuids: selected.map((binding) => binding!.inputUuid),
             ...(hiddenHud
               ? {
                   items: [
@@ -1376,9 +1460,13 @@ export class ObsAdapter {
         },
         { timeoutMs: 30_000 },
       );
-      const prepared = { ...visualPreparation, audioReady: false };
-      if (!liveRepair || reset) {
-        if (prepared.ready && !visualPreparation.audioWarning) {
+      const incrementalAudio = liveRepair && !reset;
+      const prepared = {
+        ...visualPreparation,
+        audioReady: incrementalAudio && !visualPreparation.audioWarning,
+      };
+      if (prepared.ready) {
+        if (!incrementalAudio && !visualPreparation.audioWarning) {
           try {
             await this.withObs(
               async (connection) => {
@@ -1400,6 +1488,7 @@ export class ObsAdapter {
         await this.audio.prepareProgramAudio({
           prepared,
           reset,
+          incremental: incrementalAudio,
           current,
           checkOutput,
           preparationObs: (connection) => writePolicy(preparationObs(connection)),
@@ -1432,6 +1521,8 @@ export class ObsAdapter {
       );
       findings.push(...audioFindings);
       this.findings = findings;
+      if (prepared.ready && !(await this.configStore.hasSavedConfig()))
+        await this.configStore.save(await this.configStore.read());
       this.configurationChanged();
       if (!current()) throw new Error('OBS 准备请求已失效，请重试。');
       return this.findings;
@@ -1551,22 +1642,28 @@ export class ObsAdapter {
     // conflicting writes, never for unrelated audio reads or their deadlines.
     this.preparationController?.abort();
     return this.serial(() =>
-      this.withObs(async (obs) => {
-        if (options?.reconcileCollection) {
-          const guarded = guardedObs(obs, () => options.valid?.() !== false);
-          await guarded.activateManagedCollection?.();
-        }
-        await switchObsScene(obs, id, this.browserBaseUrl, options);
-      }),
+      this.withObs(
+        async (obs) => {
+          if (options?.reconcileCollection) {
+            const guarded = guardedObs(obs, () => options.valid?.() !== false);
+            await guarded.prepareManagedCollection?.(true, guarded);
+          }
+          await switchObsScene(obs, id, this.browserBaseUrl, options);
+        },
+        { timeoutMs: options?.reconcileCollection ? 22_000 : 6000 },
+      ),
     );
   }
 
   restoreProgram(valid: () => boolean = () => true): Promise<void> {
     return this.serial(async () => {
       if (!(await this.configStore.managedResources.hasPendingReturn())) return;
-      await this.withObs(async (obs) => {
-        await guardedObs(obs, valid).restoreManagedCollection?.();
-      });
+      await this.withObs(
+        async (obs) => {
+          await guardedObs(obs, valid).restoreManagedCollection?.();
+        },
+        { timeoutMs: 24_000 },
+      );
     });
   }
   switchToWaitingForExit(options: ObsSceneSwitchOptions): Promise<void> {

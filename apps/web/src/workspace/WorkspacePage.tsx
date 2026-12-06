@@ -10,6 +10,7 @@ import { PreviousScoreReminder } from './PreviousScoreReminder';
 import { RosterCapture } from '../preparation/RosterCapture';
 import { AspectRatioCanvas, MinBudgetCanvas } from '../patterns/ScaledCanvas';
 import { CameraControls } from '../orchestration/CameraControls';
+import type { ObsOutputsStatus } from '@mizar/protocol/obs';
 import type { OrchestrationView } from '@mizar/protocol/orchestration';
 import type { ProductionGuidance } from '@mizar/protocol/program-scenes';
 import type { ObserverRuntimeView } from '../preparation/observer-preparation';
@@ -63,6 +64,9 @@ import {
 } from '../preparation/cs2-status';
 import { NextSceneCard } from './NextSceneCard';
 import './workspace.css';
+
+const finishOutputKinds = ['stream', 'record'] as const;
+const finishOutputLabels = { stream: '直播', record: '录像' };
 
 async function openPreparation(path: string) {
   if (isDesktopHost()) {
@@ -493,8 +497,8 @@ function WorkspaceDockContent() {
   const [dockDetail, setDockDetail] = useState<'notices' | 'display' | 'tools' | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [finishOpen, setFinishOpen] = useState(false);
-  const [stopStreamRevision, setStopStreamRevision] = useState<string | null>(null);
-  const [stopRecordRevision, setStopRecordRevision] = useState<string | null>(null);
+  const [finishReviewedOutputs, setFinishReviewedOutputs] = useState<ObsOutputsStatus | null>(null);
+  const [finishStops, setFinishStops] = useState({ stream: false, record: false });
   const [finishError, setFinishError] = useState('');
   const [busy, setBusy] = useState(false);
   const layoutRequest = useRef(0);
@@ -557,6 +561,8 @@ function WorkspaceDockContent() {
   const micChannel = mixer.state?.channels.microphone ?? null;
   const micMuted = micChannel?.control === 'available' && micChannel.muted === true;
   const mode = sceneState?.director?.mode;
+  const director = sceneState?.director;
+  const manual = director?.intent === 'manual';
   const connected = obs?.connection === 'connected';
   const obsNeedsRepair = Boolean(connected && (obs.readiness?.blockingFindings?.length ?? 0) > 0);
   const obsRepairReason =
@@ -604,15 +610,33 @@ function WorkspaceDockContent() {
             data-mode={mode}
             data-tone={mode === 'blocked' ? 'warning' : undefined}
           >
-            {mode === 'auto'
-              ? '自动编排'
-              : mode === 'manual'
+            {director?.temporaryTakeover
+              ? '临时接管'
+              : manual
                 ? '手动编排'
-                : mode === 'blocked'
-                  ? '自动暂停'
-                  : '准备中'}
+                : mode === 'auto'
+                  ? '自动编排'
+                  : mode === 'blocked'
+                    ? '等待自动切换'
+                    : '准备中'}
           </span>
-          {mode === 'manual' || mode === 'blocked' ? (
+          {director && sceneState ? (
+            <Checkbox
+              label="自动编排"
+              checked={!manual}
+              disabled={busy}
+              onChange={(event) => {
+                const actionName = event.currentTarget.checked ? 'resume' : 'manual';
+                void action(() =>
+                  command('/operator/program-director', {
+                    action: actionName,
+                    expectedRevision: sceneState.revision,
+                  }),
+                );
+              }}
+            />
+          ) : null}
+          {director?.temporaryTakeover ? (
             <Button
               disabled={busy || !sceneState}
               onClick={() =>
@@ -625,7 +649,7 @@ function WorkspaceDockContent() {
                 )
               }
             >
-              恢复自动
+              立即恢复自动
             </Button>
           ) : null}
         </div>
@@ -634,7 +658,11 @@ function WorkspaceDockContent() {
             <Button
               key={scene.id}
               disabled={busy || !sceneState || !sceneState.available.includes(scene.id)}
-              aria-pressed={sceneState?.active === scene.id}
+              aria-pressed={
+                (sceneState?.observedActive === undefined
+                  ? sceneState?.active
+                  : sceneState.observedActive) === scene.id
+              }
               title={sceneState?.blocked?.[scene.id] ?? `手动切换到${scene.title}`}
               onClick={() =>
                 sceneState && void action(() => selectProgramScene(scene.id, sceneState.revision))
@@ -748,6 +776,13 @@ function WorkspaceDockContent() {
               : null
           }
         />
+        {obs?.microphone?.reason ? (
+          <p role="status">
+            {obs.microphone.reason === 'unavailable'
+              ? 'OBS 未枚举到可用麦克风。'
+              : `首选麦克风不可用，当前使用 ${obs.microphone.actual}。`}
+          </p>
+        ) : null}
         <RivalHubLiveSourcePanel compact />
         {entryNotice ? (
           <Button onClick={() => setDockDetail('notices')}>
@@ -918,12 +953,11 @@ function WorkspaceDockContent() {
             aria-busy={busy || Boolean(exit?.busy)}
             onClick={() => {
               const { stream, record } = obsOutputs.outputs ?? {};
-              setStopStreamRevision(
-                stream?.active === true && stream.ownedBySession === true ? stream.revision : null,
-              );
-              setStopRecordRevision(
-                record?.active === true && record.ownedBySession === true ? record.revision : null,
-              );
+              setFinishReviewedOutputs(obsOutputs.outputs);
+              setFinishStops({
+                stream: stream?.active === true && stream.ownedBySession === true,
+                record: record?.active === true && record.ownedBySession === true,
+              });
               setFinishError('');
               setFinishOpen(true);
             }}
@@ -934,12 +968,16 @@ function WorkspaceDockContent() {
       </footer>
 
       {(() => {
-        const { stream, record } = obsOutputs.outputs ?? {};
-        const streamActive = stream?.active === true;
-        const recordActive = record?.active === true;
-        const shouldStopStream = streamActive && stopStreamRevision === stream.revision;
-        const shouldStopRecord = recordActive && stopRecordRevision === record.revision;
-        const stoppingAnyOutput = shouldStopStream || shouldStopRecord;
+        const currentOutputs = obsOutputs.outputs;
+        const outputChanged = finishOutputKinds.some(
+          (kind) => finishReviewedOutputs?.[kind].revision !== currentOutputs?.[kind].revision,
+        );
+        const unknownStop = finishOutputKinds.some(
+          (kind) => finishStops[kind] && currentOutputs?.[kind].active == null,
+        );
+        const stoppingAnyOutput = finishOutputKinds.some(
+          (kind) => finishStops[kind] && currentOutputs?.[kind].active === true,
+        );
         const outputBusy = Boolean(obsOutputs.pending.stream || obsOutputs.pending.record);
         return (
           <Dialog
@@ -960,35 +998,50 @@ function WorkspaceDockContent() {
                 </Button>
                 <Button
                   className="workspace-exit-confirm"
-                  disabled={!production || busy || outputBusy}
+                  disabled={!production || busy || outputBusy || (!outputChanged && unknownStop)}
                   onClick={() =>
                     production &&
                     void action(async () => {
                       setFinishError('');
-                      const outputsToStop = [
-                        ['stream', shouldStopStream ? stopStreamRevision : null],
-                        ['record', shouldStopRecord ? stopRecordRevision : null],
-                      ] as const;
-                      for (const [output, expectedRevision] of outputsToStop) {
-                        if (expectedRevision === null) continue;
+                      if (outputChanged) {
+                        setFinishReviewedOutputs(currentOutputs);
+                        return;
+                      }
+                      let reviewed = currentOutputs;
+                      for (const output of finishOutputKinds) {
+                        const state = reviewed?.[output];
+                        if (!finishStops[output] || state?.active === false) continue;
+                        if (state?.active !== true) return;
+                        const label = finishOutputLabels[output];
                         try {
                           const updated = await obsOutputs.execute({
                             output,
                             action: 'stop',
-                            expectedRevision,
+                            expectedRevision: state.revision,
                           });
                           if (updated?.[output].active !== false) {
                             setFinishError(
-                              updated?.[output].result?.message ||
-                                `未能确认${output === 'stream' ? '直播' : '录像'}已停止，已中止结束制作，请在 OBS 中核对。`,
+                              updated?.[output].result?.message ??
+                                `未能确认${label}已停止，请在 OBS 中核对。`,
                             );
                             return;
                           }
+                          if (
+                            finishOutputKinds.some(
+                              (kind) =>
+                                kind !== output &&
+                                updated[kind].revision !== reviewed?.[kind].revision,
+                            )
+                          ) {
+                            setFinishError('OBS 输出状态已变化，请核对后重新确认。');
+                            return;
+                          }
+                          reviewed = updated;
                         } catch (error) {
                           setFinishError(
                             error instanceof Error
                               ? error.message
-                              : `停止${output === 'stream' ? '直播' : '录像'}失败，已中止结束制作。`,
+                              : `停止${label}失败，请在 OBS 中核对。`,
                           );
                           return;
                         }
@@ -998,7 +1051,11 @@ function WorkspaceDockContent() {
                     }, true)
                   }
                 >
-                  {stoppingAnyOutput ? '下播并结束制作' : '结束本次制作'}
+                  {outputChanged
+                    ? '重新确认 OBS 输出'
+                    : stoppingAnyOutput
+                      ? '下播并结束制作'
+                      : '结束本次制作'}
                 </Button>
               </>
             }
@@ -1008,33 +1065,36 @@ function WorkspaceDockContent() {
               停止自动编排，并尝试将 OBS 切到等待画面。
             </p>
             <p>网站同步将收尾，已接收的比赛记录继续等待确认，之后释放本次数据源。</p>
-            {streamActive ? (
-              <Checkbox
-                label={
-                  stream.ownedBySession === true
-                    ? '同时停止当前直播'
-                    : '同时停止当前直播（由 OBS 外部启动）'
-                }
-                checked={shouldStopStream}
-                disabled={busy}
-                onChange={(event) =>
-                  setStopStreamRevision(event.target.checked ? stream.revision : null)
-                }
-              />
-            ) : null}
-            {recordActive ? (
-              <Checkbox
-                label={
-                  record.ownedBySession === true
-                    ? '同时停止当前录像'
-                    : '同时停止当前录像（由 OBS 外部启动）'
-                }
-                checked={shouldStopRecord}
-                disabled={busy}
-                onChange={(event) =>
-                  setStopRecordRevision(event.target.checked ? record.revision : null)
-                }
-              />
+            {finishOutputKinds.map((kind) => {
+              const state = currentOutputs?.[kind];
+              if (state?.active !== true && !finishStops[kind]) return null;
+              const label = finishOutputLabels[kind];
+              const suffix =
+                state?.active === undefined || state.active === null
+                  ? '（状态待确认）'
+                  : state.active === false
+                    ? '（已停止）'
+                    : state.ownedBySession === true
+                      ? ''
+                      : '（由 OBS 外部启动）';
+              return (
+                <Checkbox
+                  key={kind}
+                  label={`同时停止当前${label}${suffix}`}
+                  checked={finishStops[kind]}
+                  disabled={busy}
+                  onChange={(event) =>
+                    setFinishStops({ ...finishStops, [kind]: event.target.checked })
+                  }
+                />
+              );
+            })}
+            {outputChanged ? (
+              <StatusBanner tone="warning">
+                OBS 输出状态已变化，请核对当前输出及停止选项。
+              </StatusBanner>
+            ) : unknownStop ? (
+              <StatusBanner tone="warning">所选输出的状态待确认，请在 OBS 中核对。</StatusBanner>
             ) : null}
             {finishError ? <StatusBanner tone="danger">{finishError}</StatusBanner> : null}
           </Dialog>

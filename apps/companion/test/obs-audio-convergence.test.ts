@@ -218,34 +218,22 @@ test('rejects a disabled window capture binding before turning off desktop audio
 });
 
 test('preflights before saving a mode and recovers the saved mode after a write failure', async (t) => {
-  const rig = audioGraph('window_capture');
+  const rig = audioGraph();
   const { path, routing, coordinator, recoveryRequests } = await audioCoordinator(t, rig.obs);
-  rig.setCaptureAudio(true);
   const initial = await routing.preferences();
-  // The stable UUID is posted directly without first listing any candidates.
-  await routing.bind(
-    rig.obs,
-    {
-      role: 'remoteCommentary',
-      inputUuid: 'capture',
-      revision: initial.revision,
-    },
-    endpoint,
-  );
-  const saved = await routing.preferences();
-  const before = await readFile(path, 'utf8');
+  const saved = await routing.save(initial, { ...initial, commentary: { mode: 'disabled' } });
+  const before = await readFile(path.replace(/\.json$/, '.v2.json'), 'utf8');
   const audio = coordinator(routing);
-  const capture = rig.sceneItems.get(obsSceneName('gameplay'))![4]!;
-  capture.sceneItemEnabled = false;
+  rig.setCaptureAudio(undefined);
   await assert.rejects(
     audio.switchAudioMode(saved.revision, 'independent'),
-    /audio_selection_changed/,
+    /audio_response_unknown/,
   );
-  assert.equal(await readFile(path, 'utf8'), before);
+  assert.equal(await readFile(path.replace(/\.json$/, '.v2.json'), 'utf8'), before);
   assert.equal(recoveryRequests(), 0);
   assert(!rig.calls.some((call) => call.startsWith('set:')));
 
-  capture.sceneItemEnabled = true;
+  rig.setCaptureAudio(false);
   rig.fail('lost-response');
   await assert.rejects(audio.switchAudioMode(saved.revision, 'independent'), /OBS request timeout/);
   assert.equal((await new ObsAudioRouting(path).preferences()).mode, 'independent');
@@ -280,10 +268,10 @@ test('shared and duplicate paths, and unknown capture audio, reject before savin
   const initial = await routing.preferences();
   const saved = await routing.save(initial, { ...initial, commentary: { mode: 'disabled' } });
   const audio = coordinator(routing);
-  const before = await readFile(path, 'utf8');
+  const before = await readFile(path.replace(/\.json$/, '.v2.json'), 'utf8');
   const reject = async (error: RegExp) => {
     await assert.rejects(audio.switchAudioMode(saved.revision, 'independent'), error);
-    assert.equal(await readFile(path, 'utf8'), before);
+    assert.equal(await readFile(path.replace(/\.json$/, '.v2.json'), 'utf8'), before);
     assert(!rig.calls.some((call) => call.startsWith('set:')));
     assert.equal(recoveryRequests(), 0);
   };
@@ -380,16 +368,45 @@ test('merges the old commentary preference once and saves only current preferenc
   assert.deepEqual(upgraded.commentary, commentary);
   assert.deepEqual(upgraded.bindings.game, game);
   await routing.save(upgraded, upgraded);
-  assert.deepEqual(Object.keys(JSON.parse(await readFile(path, 'utf8'))).sort(), [
-    'bindings',
-    'commentary',
-    'desktop',
-    'desktopMicrophone',
-    'mode',
-    'revision',
-  ]);
+  assert.deepEqual(
+    Object.keys(JSON.parse(await readFile(path.replace(/\.json$/, '.v2.json'), 'utf8'))).sort(),
+    [
+      'bindings',
+      'commentary',
+      'desktop',
+      'desktopMicrophone',
+      'mode',
+      'preferredMicrophone',
+      'revision',
+      'schemaVersion',
+    ],
+  );
   await writeFile(commentaryPath, 'obsolete');
   const reloaded = await new ObsAudioRouting(path).preferences();
   assert.deepEqual(reloaded.commentary, commentary);
   assert.deepEqual(reloaded.bindings.game, game);
+  const routingStatus = await new ObsAudioRouting(path).read(
+    {
+      managedInputIdentity: async (name) =>
+        name === '游戏声音' ? { uuid: 'owned-game', kind: game.inputKind } : null,
+      call: async (type) => {
+        if (type === 'GetSceneCollectionList')
+          return { currentSceneCollectionName: OBS_COLLECTION };
+        if (type === 'GetInputList')
+          return {
+            inputs: [
+              { inputUuid: 'game', inputKind: game.inputKind, inputName: '用户的游戏捕获' },
+              { inputUuid: 'owned-game', inputKind: game.inputKind, inputName: '游戏声音' },
+            ],
+          };
+        throw new Error(`unexpected OBS request: ${type}`);
+      },
+    },
+    endpoint,
+  );
+  assert.equal(routingStatus.bindings.game?.valid, false);
+  assert.deepEqual(
+    routingStatus.candidates.map(({ uuid }) => uuid),
+    ['owned-game'],
+  );
 });

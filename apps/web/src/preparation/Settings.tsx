@@ -1,5 +1,4 @@
 import { isDesktopHost } from '../workspace/desktop-transport';
-import type { DesktopResult } from '@mizar/protocol/desktop-ipc';
 import { ObserverSettingsPanel, GameAutomationSettingsPanel } from './ObserverSettings';
 import { ObsSettings } from './ObsSettings';
 import { CameraSettings } from '../orchestration/CameraSettings';
@@ -8,7 +7,7 @@ import type { OrchestrationView } from '@mizar/protocol/orchestration';
 import { Cs2ConsoleSettings } from '../debug/Cs2ConsoleSettings';
 import { SupportExport } from '../debug/SupportExport';
 import { SoundSettings } from '../audio/SoundSettings';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Button, Panel, StatusBanner, StatusPill } from '../ui';
 import { desktopInvoke } from '../workspace/client';
 import { RivalHubPreparationPanel } from '../operator/RivalHubPreparationPanel';
@@ -17,20 +16,9 @@ import { Cs2Recovery } from './Cs2Recovery';
 import { Cs2BackupImport } from './Cs2BackupImport';
 import { Cs2LaunchSettings } from './Cs2LaunchSettings';
 import { SteamAvatarSettings } from './SteamAvatarSettings';
+import { GsiFindings, GsiStatus, useGsiConfiguration } from './GsiConfiguration';
 import { UpdateSettings } from './UpdateSettings';
 import { ResourceSettings } from './ResourceSettings';
-
-type ReadPhase = 'unknown' | 'checking' | 'ready' | 'failed';
-
-// Native diagnostics retain details. Show only the known tool phase here, never raw IPC errors.
-function statusReadReason(error: unknown) {
-  const message = error instanceof Error ? error.message : '';
-  const phase = message.match(/失败（(启动工具|读取输出|等待工具|解析输出编码|解析结果)）/)?.[1];
-  if (phase) return `检测工具失败（${phase}）。`;
-  return error instanceof Error && error.name === 'TimeoutError'
-    ? '桌面检测请求超时。'
-    : '桌面检测请求失败。';
-}
 
 export function Settings({
   tab,
@@ -51,69 +39,8 @@ export function Settings({
   const gameData = readiness?.find((item) => item.id === 'game-data');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const [gsi, setGsi] = useState<DesktopResult<'gsi_status'> | null>(null);
-  const [cs2, setCs2] = useState<DesktopResult<'cs2_host_status'> | null>(null);
-  const [gsiPhase, setGsiPhase] = useState<ReadPhase>(isDesktopHost() ? 'checking' : 'unknown');
-  const [cs2Phase, setCs2Phase] = useState<ReadPhase>(isDesktopHost() ? 'checking' : 'unknown');
-  const [gsiError, setGsiError] = useState('');
-  const [cs2Error, setCs2Error] = useState('');
-  const statusRequest = useRef(0);
-  // Installation reads its final status directly; only external notifications trigger another read.
-  const ownConfiguredEvent = useRef<Event | null>(null);
-  const readStatus = useCallback(async () => {
-    if (!isDesktopHost()) return null;
-    const request = ++statusRequest.current;
-    const [nextGsi] = await Promise.all([
-      desktopInvoke('gsi_status')
-        .then((next) => {
-          if (request !== statusRequest.current) return null;
-          setGsi(next);
-          setGsiPhase('ready');
-          return next;
-        })
-        .catch((error: unknown) => {
-          if (request === statusRequest.current) {
-            setGsiPhase('failed');
-            setGsiError(statusReadReason(error));
-          }
-          return null;
-        }),
-      desktopInvoke('cs2_host_status')
-        .then((next) => {
-          if (request !== statusRequest.current) return;
-          setCs2(next);
-          setCs2Phase('ready');
-        })
-        .catch((error: unknown) => {
-          if (request === statusRequest.current) {
-            setCs2Phase('failed');
-            setCs2Error(statusReadReason(error));
-          }
-        }),
-    ]);
-    return request === statusRequest.current ? nextGsi : null;
-  }, []);
-  const refreshGsi = useCallback(() => {
-    setGsiPhase('checking');
-    setCs2Phase('checking');
-    setGsiError('');
-    setCs2Error('');
-    setGsi(null);
-    setCs2(null);
-    return readStatus();
-  }, [readStatus]);
-  useEffect(() => {
-    const requests = statusRequest;
-    void readStatus();
-    const reload = (event: Event) => {
-      if (event !== ownConfiguredEvent.current) void refreshGsi();
-    };
-    window.addEventListener('mizar:gsi-configured', reload);
-    return () => {
-      requests.current++;
-      window.removeEventListener('mizar:gsi-configured', reload);
-    };
-  }, [readStatus, refreshGsi]);
+  const gsiConfiguration = useGsiConfiguration(isDesktopHost());
+  const { gsi, gsiPhase, cs2, cs2Phase, cs2Error, refreshGsi, installGsi } = gsiConfiguration;
   async function action(run: () => Promise<unknown>) {
     if (busy) return;
     setBusy(true);
@@ -137,12 +64,7 @@ export function Settings({
       }
       onClick={() =>
         void action(async () => {
-          await desktopInvoke('configure_gsi', { restore: false, choose: false });
-          const event = new Event('mizar:gsi-configured');
-          ownConfiguredEvent.current = event;
-          window.dispatchEvent(event);
-          ownConfiguredEvent.current = null;
-          const next = await refreshGsi();
+          const next = await installGsi();
           setMessage(
             next?.installed && !next.conflict && !next.readFailed
               ? 'GSI 文件已配置，请重新启动 CS2 以加载配置。'
@@ -256,27 +178,7 @@ export function Settings({
                 <Panel className="settings-card game-settings-connection">
                   <div className="preparation-check-heading">
                     <h2>游戏连接</h2>
-                    <StatusPill
-                      tone={
-                        gsiPhase === 'failed' || gsi?.readFailed || gsi?.conflict
-                          ? 'warning'
-                          : gsiPhase === 'ready' && gsi?.installed
-                            ? 'success'
-                            : 'info'
-                      }
-                    >
-                      {gsiPhase === 'unknown'
-                        ? '尚未检测 GSI'
-                        : gsiPhase === 'checking'
-                          ? '正在检测 GSI'
-                          : gsiPhase === 'failed' || gsi?.readFailed
-                            ? '无法检查 GSI'
-                            : gsi?.conflict
-                              ? '需检查'
-                              : gsi?.installed
-                                ? 'GSI 文件已配置'
-                                : '待安装 GSI'}
-                    </StatusPill>
+                    <GsiStatus configuration={gsiConfiguration} />
                   </div>
                   <div className="game-settings-signals">
                     <p>
@@ -301,23 +203,12 @@ export function Settings({
                     </p>
                   </div>
                   {cs2?.message ? <p role="alert">{cs2.message}</p> : null}
-                  {gsiError ? (
-                    <StatusBanner tone="warning">
-                      GSI 读取失败：{gsiError} 点击「重新检查 CS2 与
-                      GSI」重查；详细原因见高级设置中的诊断与支持。
-                    </StatusBanner>
-                  ) : null}
+                  <GsiFindings configuration={gsiConfiguration} />
                   {cs2Error ? (
                     <StatusBanner tone="warning">
-                      CS2 窗口读取失败：{cs2Error} 点击「重新检查 CS2 与
-                      GSI」重查；详细原因见高级设置中的诊断与支持。
+                      CS2 窗口读取失败：{cs2Error}。点击「重新检查 CS2 与 GSI」重查。
                     </StatusBanner>
                   ) : null}
-                  {gsi?.issues?.map((issue) => (
-                    <StatusBanner key={issue.code} tone={gsi.readFailed ? 'danger' : 'warning'}>
-                      {issue.message}
-                    </StatusBanner>
-                  ))}
                   {gsi?.endpointConflict ? (
                     <>
                       <p>
@@ -379,11 +270,8 @@ export function Settings({
                           disabled={busy}
                           onClick={() =>
                             void action(async () => {
-                              const selected = await desktopInvoke('select_cs2_installation', {
-                                executable: false,
-                              });
+                              const selected = await gsiConfiguration.selectCs2();
                               if (selected) {
-                                await refreshGsi();
                                 setMessage(
                                   '已更新 CS2 安装位置并自动完成配置，下次启动 CS2 生效。',
                                 );

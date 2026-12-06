@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { cpus, release, totalmem } from 'node:os';
 import { lstat, mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { gunzipSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import { zip, strToU8, type AsyncZippable } from 'fflate';
 import { collectObsNativeEvidence, redactObsNativeText } from '../obs/native-evidence.js';
@@ -22,7 +23,12 @@ interface SourceStats {
   bytes: number;
   truncated: boolean;
   skipped: number;
+  readFailures: number;
   [key: string]: unknown;
+}
+interface TimeRange {
+  firstAt: string;
+  lastAt: string;
 }
 interface Entry {
   path: string;
@@ -31,6 +37,9 @@ interface Entry {
   source: SourceName;
   rawBytes: number;
   stored?: boolean;
+  coverage?: TimeRange;
+  coverageBasis?: 'obs_session_file_bounds';
+  journalRetention?: Record<string, number>;
 }
 
 async function directoryBytes(path: string): Promise<number> {
@@ -51,7 +60,8 @@ export interface SupportBundleOptions {
   logsDirectory: string;
   snapshot?: () => unknown | Promise<unknown>;
   flush?: () => Promise<void>;
-  /** Compressed ZIP ceiling. Cloud upload keeps the 10 MiB default; local save may be larger. */
+  local?: boolean;
+  /** Cloud upload ceiling. */
   maxZipBytes?: number;
   appVersion?: string;
   journalHealth?: () => unknown;
@@ -84,43 +94,59 @@ async function readRange(path: string, start: number, length: number): Promise<B
 }
 
 function emptyStats(): SourceStats {
-  return { status: 'empty', files: 0, bytes: 0, truncated: false, skipped: 0 };
+  return { status: 'empty', files: 0, bytes: 0, truncated: false, skipped: 0, readFailures: 0 };
 }
 
 function finishStats(stats: SourceStats): SourceStats {
   if (stats.status !== 'unavailable')
     stats.status =
-      stats.files === 0 ? 'empty' : stats.truncated || stats.skipped ? 'partial' : 'collected';
+      stats.truncated || stats.skipped ? 'partial' : stats.files === 0 ? 'empty' : 'collected';
   return stats;
 }
 
-function sanitizeLogText(text: string, cutoff: number): string {
-  return text
-    .split('\n')
-    .filter((line) => {
-      try {
-        const value = JSON.parse(line) as {
-          time?: string;
-          recordedAt?: string;
-          observedAt?: string;
-        };
-        const timestamp = Date.parse(value.recordedAt ?? value.time ?? value.observedAt ?? '');
-        return !Number.isFinite(timestamp) || timestamp >= cutoff;
-      } catch {
-        return true;
-      }
-    })
-    .map((line) => {
-      try {
-        return JSON.stringify(diagnosticEvidence(JSON.parse(line)));
-      } catch {
-        return String(diagnosticEvidence(line));
-      }
-    })
-    .join('\n');
+function timeRange(first: number, last: number): TimeRange | undefined {
+  return Number.isFinite(first) && Number.isFinite(last)
+    ? { firstAt: new Date(first).toISOString(), lastAt: new Date(last).toISOString() }
+    : undefined;
 }
 
-/** Each source owns an independent raw-byte budget; any one unreadable file is isolated. */
+function sanitizeLogText(text: string, cutoff: number) {
+  let first = Infinity;
+  let last = -Infinity;
+  const lines = [];
+  let journalRetention: Record<string, number> | undefined;
+  for (const line of text.split('\n')) {
+    try {
+      const value = JSON.parse(line);
+      const retention = value?.journalRetention;
+      if (retention && typeof retention === 'object')
+        journalRetention = Object.fromEntries(
+          ['rotatedSegments', 'writeFailures', 'dropped'].flatMap((key) =>
+            Number.isSafeInteger(retention[key]) && retention[key] >= 0
+              ? [[key, retention[key]]]
+              : [],
+          ),
+        );
+      const stamp = value?.recordedAt ?? value?.time ?? value?.observedAt;
+      const timestamp = typeof stamp === 'number' ? new Date(stamp).getTime() : Date.parse(stamp);
+      if (Number.isFinite(timestamp)) {
+        if (timestamp < cutoff) continue;
+        first = Math.min(first, timestamp);
+        last = Math.max(last, timestamp);
+      }
+      lines.push(JSON.stringify(diagnosticEvidence(value)));
+    } catch {
+      lines.push(String(diagnosticEvidence(line)));
+    }
+  }
+  const coverage = timeRange(first, last);
+  return {
+    data: strToU8(lines.join('\n')),
+    ...(coverage ? { coverage } : {}),
+    ...(journalRetention ? { journalRetention } : {}),
+  };
+}
+
 async function collectLogGroup(
   directory: string,
   source: SourceName,
@@ -147,6 +173,7 @@ async function collectLogGroup(
         candidates.push({ name, size: info.size, mtimeMs: info.mtimeMs });
     } catch (error) {
       stats.skipped++;
+      stats.readFailures++;
       warnings.push(source + ':' + name + ':stat_failed:' + errorCode(error));
     }
   }
@@ -162,13 +189,15 @@ async function collectLogGroup(
       const length = Math.min(size, remaining);
       const raw = await readRange(join(directory, name), Math.max(0, size - length), length);
       let text = raw.toString('utf8');
+      if (raw.length !== length) throw new Error('log_snapshot_changed');
       if (length < size) {
-        text = text.slice(text.indexOf('\n') + 1);
+        const firstNewline = text.indexOf('\n');
+        text = firstNewline === -1 ? '' : text.slice(firstNewline + 1);
         stats.truncated = true;
       }
       entries.push({
         path: 'logs/' + name,
-        data: strToU8(sanitizeLogText(text, cutoff)),
+        ...sanitizeLogText(text, cutoff),
         mtimeMs,
         source,
         rawBytes: raw.length,
@@ -178,6 +207,7 @@ async function collectLogGroup(
       stats.bytes += raw.length;
     } catch (error) {
       stats.skipped++;
+      stats.readFailures++;
       warnings.push(source + ':' + name + ':read_failed:' + errorCode(error));
     }
   }
@@ -211,6 +241,7 @@ async function collectIncidents(
         candidates.push({ name, size: info.size, mtimeMs: info.mtimeMs });
     } catch (error) {
       stats.skipped++;
+      stats.readFailures++;
       warnings.push('incidents:' + name + ':stat_failed:' + errorCode(error));
     }
   }
@@ -224,7 +255,14 @@ async function collectIncidents(
     }
     try {
       const data = await readRange(join(directory, name), 0, size);
+      if (data.length !== size) throw new Error('incident_snapshot_changed');
+      const incident = JSON.parse(gunzipSync(data, { maxOutputLength: 4 * MIB }).toString('utf8'));
+      const coverage = timeRange(
+        Date.parse(incident.preSamples?.[0]?.time ?? incident.startedAt),
+        Date.parse(incident.postSamples?.at(-1)?.time ?? incident.endedAt),
+      );
       entries.push({
+        ...(coverage ? { coverage } : {}),
         path: 'incidents/' + name,
         data,
         mtimeMs,
@@ -237,6 +275,7 @@ async function collectIncidents(
       stats.bytes += data.length;
     } catch (error) {
       stats.skipped++;
+      stats.readFailures++;
       warnings.push('incidents:' + name + ':read_failed:' + errorCode(error));
     }
   }
@@ -351,10 +390,10 @@ async function buildBundle(
       'flush_failed:' + (error instanceof Error ? error.message : String(error)).slice(0, 200),
     );
   }
-  const maxZipBytes = options.maxZipBytes ?? DEFAULT_MAX_ZIP_BYTES;
-  const local = maxZipBytes > DEFAULT_MAX_ZIP_BYTES;
+  const local = options.local === true;
+  const maxZipBytes = local ? Infinity : (options.maxZipBytes ?? DEFAULT_MAX_ZIP_BYTES);
   const budgets = local
-    ? { companion: 12 * MIB, desktop: 8 * MIB, incidents: 8 * MIB, obs: 4 * MIB }
+    ? { companion: Infinity, desktop: Infinity, incidents: Infinity, obs: Infinity }
     : { companion: 4 * MIB, desktop: 3 * MIB, incidents: 2 * MIB, obs: 1.5 * MIB };
   const stateRoot = dirname(resolve(options.logsDirectory));
   const directory = join(stateRoot, 'support-export');
@@ -444,12 +483,23 @@ async function buildBundle(
         obsStats.bytes += raw.length;
       } catch (error) {
         obsStats.skipped++;
+        obsStats.readFailures++;
         warnings.push('obs:' + name + ':read_failed:' + errorCode(error));
       } finally {
         await handle.close().catch(() => undefined);
       }
     },
   }).catch(() => ({ collectionStatus: 'failed' as const }));
+  if ('relatedLogFiles' in nativeObs) {
+    for (const file of nativeObs.relatedLogFiles ?? []) {
+      const entry = entries.find(({ path }) => path === file.name);
+      const coverage = timeRange(Date.parse(file.sessionStartedAt), Date.parse(file.modifiedAt));
+      if (entry && coverage) {
+        entry.coverage = coverage;
+        entry.coverageBasis = 'obs_session_file_bounds';
+      }
+    }
+  }
   sources.obs = finishStats(obsStats);
   sources.obs.collectionStatus = nativeObs.collectionStatus;
   if (nativeObs.collectionStatus === 'failed' && sources.obs.files === 0)
@@ -506,6 +556,22 @@ async function buildBundle(
   })();
   const generatedAt = new Date().toISOString();
   const pack = (): Promise<Uint8Array> => {
+    for (const [source, stats] of Object.entries(sources)) {
+      const logs = entries.filter((entry) => entry.source === source);
+      const ranges = logs.flatMap((entry) => (entry.coverage ? [entry.coverage] : []));
+      stats.coverage = ranges.length
+        ? timeRange(
+            Math.min(...ranges.map((range) => Date.parse(range.firstAt))),
+            Math.max(...ranges.map((range) => Date.parse(range.lastAt))),
+          )
+        : null;
+      stats.filesCoverage = logs.map(({ path, coverage, coverageBasis, journalRetention }) => ({
+        path,
+        coverage: coverage ?? null,
+        ...(coverageBasis ? { coverageBasis } : {}),
+        ...(journalRetention ? { journalRetention } : {}),
+      }));
+    }
     const files: AsyncZippable = {
       'snapshot.json': strToU8(JSON.stringify(snapshot, null, 2)),
       'storage-summary.txt': strToU8(sizes.join('\n') + '\n'),

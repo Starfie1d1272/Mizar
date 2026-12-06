@@ -87,6 +87,7 @@ const phaseNames: Record<BroadcastStatsProgram['phase'], readonly [string, strin
   bp: ['BP', 'MAP VETO'],
   live: ['比赛中', 'LIVE'],
   halftime: ['半场', 'HALFTIME'],
+  overtime_break: ['加时前', 'OVERTIME'],
   intermap: ['图间', 'BETWEEN MAPS'],
   postmatch: ['赛后', 'POST-MATCH'],
 };
@@ -238,7 +239,10 @@ export function statsProgramInserts(
     const base: StatsInsert & { id: string } = {
       id: page.id,
       title,
-      subtitle: page.kind === 'current-map' && bundle.phase === 'halftime' ? 'HALFTIME' : subtitle,
+      subtitle:
+        page.kind === 'current-map' && ['halftime', 'overtime_break'].includes(bundle.phase)
+          ? phaseNames[bundle.phase][1]
+          : subtitle,
       scope: [bundle.competitionId ? '本届' : '', phaseNames[bundle.phase][0]]
         .filter(Boolean)
         .join(' · '),

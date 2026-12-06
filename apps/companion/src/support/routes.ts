@@ -6,8 +6,6 @@ import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/ori
 import { createSupportBundle, type SupportBundleOptions } from './support-bundle.js';
 import { submitFeedback } from './feedback.js';
 
-const LOCAL_EXPORT_BYTES = 32 * 1024 * 1024;
-
 export function registerSupportRoutes(
   app: FastifyInstance,
   options: {
@@ -45,7 +43,7 @@ export function registerSupportRoutes(
     try {
       const result = await createSupportBundle({
         ...bundle((request.body as { desktop?: unknown } | null)?.desktop),
-        maxZipBytes: LOCAL_EXPORT_BYTES,
+        local: true,
       });
       return { exportId: result.exportId };
     } catch (error) {
@@ -71,8 +69,7 @@ export function registerSupportRoutes(
         `${request.params.id}.zip`,
       );
       const info = await stat(path).catch(() => null);
-      if (!info?.isFile() || info.size > LOCAL_EXPORT_BYTES)
-        return reply.code(404).send({ error: 'not_found' });
+      if (!info?.isFile()) return reply.code(404).send({ error: 'not_found' });
       return reply
         .header('Content-Disposition', 'attachment; filename="mizar-support.zip"')
         .type('application/zip')

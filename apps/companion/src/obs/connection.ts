@@ -16,6 +16,18 @@ export const OBS_BASE_SUBSCRIPTIONS =
   EventSubscription.All | EventSubscription.SceneItemTransformChanged;
 const RETRY_MS = 1500;
 const TIMEOUT_MS = 4000;
+const READY_TIMEOUT_MS = 6000;
+const COLLECTION_TIMEOUT_MS = 15_000;
+
+export type ObsConnectionState =
+  'disconnected' | 'connecting' | 'initializing' | 'ready' | 'switching';
+const permanent = (error: unknown) =>
+  [4008, 4009, 4010, 4011, 'AuthenticationFailed'].includes(
+    (error as { code: number | string }).code,
+  );
+const notReady = () => new OBSWebSocketError(207, 'OBS RPC is not ready');
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const collectionCommands = new Set(['SetCurrentSceneCollection', 'CreateSceneCollection']);
 
 type Events = EventTypes & { ready: void };
 type CallOptions = { timeoutMs?: number; epoch?: number; onDispatch?: () => void };
@@ -82,7 +94,10 @@ export class ObsConnection {
   private delay = RETRY_MS;
   private failure: unknown;
   private closed = false;
-  private identified = false;
+  private phase: ObsConnectionState = 'disconnected';
+  private collectionDeadline = 0;
+  private readiness: Promise<void> | undefined;
+  private versionInfo: Record<string, unknown> | undefined;
   private address: string | undefined;
   private version = 0;
   private collectionGeneration = 0;
@@ -94,13 +109,17 @@ export class ObsConnection {
   constructor(private readonly config: Pick<ObsConfigStore, 'read' | 'onChanged'>) {
     this.unsubscribe = config.onChanged(() => this.reset());
     this.events.setMaxListeners(0);
-    for (const event of [
-      'CurrentSceneCollectionChanging',
-      'CurrentSceneCollectionChanged',
-    ] as const)
-      this.subscribe(event, () => {
-        this.collectionGeneration++;
-      });
+    this.subscribe('CurrentSceneCollectionChanging', () => {
+      this.collectionGeneration++;
+      this.phase = 'switching';
+      this.collectionDeadline = performance.now() + COLLECTION_TIMEOUT_MS;
+    });
+    this.subscribe('CurrentSceneCollectionChanged', () => {
+      this.collectionGeneration++;
+      this.phase = 'initializing';
+      this.collectionDeadline = 0;
+      void this.ensureReady().catch(() => undefined);
+    });
     for (const event of [
       'InputCreated',
       'InputRemoved',
@@ -116,7 +135,13 @@ export class ObsConnection {
     return this.version;
   }
   get connected() {
-    return this.identified;
+    return this.phase === 'ready';
+  }
+  get state(): ObsConnectionState {
+    return this.phase;
+  }
+  get authenticated(): boolean {
+    return this.phase !== 'disconnected' && this.phase !== 'connecting';
   }
   get endpoint() {
     return this.address;
@@ -158,13 +183,20 @@ export class ObsConnection {
     this.delay = Math.min(15_000, this.delay * 2);
   }
 
-  connect(): Promise<void> {
+  connect(immediate = false): Promise<void> {
     if (this.closed) return Promise.reject(new Error('OBS connection closed'));
     if (this.connected) return Promise.resolve();
     if (this.connecting) return this.connecting;
-    if (this.retry) return Promise.reject(this.failure ?? new Error('OBS reconnect scheduled'));
+    if (this.authenticated) return this.ensureReady();
+    if (this.failure && permanent(this.failure) && !immediate) return Promise.reject(this.failure);
+    if (this.retry) {
+      if (!immediate) return Promise.reject(this.failure ?? new Error('OBS reconnect scheduled'));
+      clearTimeout(this.retry);
+      this.retry = undefined;
+    }
+    this.phase = 'connecting';
     const epoch = ++this.version;
-    const task = this.open(epoch);
+    const task = this.open(epoch).then(() => this.ensureReady());
     this.connecting = task;
     void task
       .finally(() => {
@@ -187,7 +219,7 @@ export class ObsConnection {
         if (this.client !== client) return;
         this.failure = error;
         this.invalidate(error);
-        this.scheduleRetry();
+        if (!permanent(error)) this.scheduleRetry();
       });
       await bounded(
         client.connect(this.address, config.password, {
@@ -197,16 +229,15 @@ export class ObsConnection {
         'OBS connection timeout',
       );
       if (epoch !== this.epoch) throw new Error('OBS connection superseded');
-      this.identified = true;
+      this.phase = 'initializing';
       this.failure = undefined;
       this.delay = RETRY_MS;
-      this.events.emit('ready');
     } catch (error) {
       if (epoch === this.epoch) {
         this.failure = error;
         this.retire();
         this.invalidate();
-        this.scheduleRetry();
+        if (!permanent(error)) this.scheduleRetry();
       } else if (epoch + 1 === this.epoch && this.retry) {
         this.failure = error;
       }
@@ -232,12 +263,87 @@ export class ObsConnection {
     if (options.epoch === undefined) await this.connect();
     const client = this.client;
     const epoch = this.epoch;
-    if (!client || !this.connected || (options.epoch !== undefined && options.epoch !== epoch))
+    if (!client || !this.authenticated || (options.epoch !== undefined && options.epoch !== epoch))
       throw new Error('OBS connection superseded');
-    options.onDispatch?.();
-    const result = await client.request(type, data, options.timeoutMs ?? TIMEOUT_MS);
-    if (epoch !== this.epoch) throw new Error('OBS connection superseded');
-    return result;
+    if (!this.connected) throw notReady();
+    if (type === 'GetVersion' && this.versionInfo) return this.versionInfo;
+    const collection = collectionCommands.has(type);
+    const generation = this.collectionGeneration;
+    const timeoutMs = options.timeoutMs ?? (collection ? COLLECTION_TIMEOUT_MS : TIMEOUT_MS);
+    const deadline = performance.now() + timeoutMs;
+    const dispatch = async () => {
+      options.onDispatch?.();
+      const result = await client.request(type, data, Math.max(1, deadline - performance.now()));
+      if (epoch !== this.epoch) throw new Error('OBS connection superseded');
+      if (collection && !this.connected) await this.ensureReady();
+      return result;
+    };
+    try {
+      return await dispatch();
+    } catch (error) {
+      if (epoch !== this.epoch) throw error;
+      if (collection && (error as Error).message === 'OBS request timeout') {
+        if (this.phase === 'switching') this.collectionDeadline = performance.now();
+        await this.ensureReady().catch(() => undefined);
+      }
+      if ((error as { code?: number }).code !== 207) throw error;
+      if (this.phase === 'ready') this.phase = 'initializing';
+      const ready = this.ensureReady();
+      await bounded(ready, Math.max(1, deadline - performance.now()), 'OBS RPC is not ready');
+      if (epoch !== this.epoch || generation !== this.collectionGeneration) throw error;
+      // OBS rejected the original request before execution. A lost reply never takes this path.
+      return dispatch();
+    }
+  }
+
+  private ensureReady(): Promise<void> {
+    if (this.connected) return Promise.resolve();
+    if (this.readiness) return this.readiness;
+    const client = this.client;
+    if (!client || !this.authenticated) return Promise.reject(notReady());
+    const epoch = this.epoch;
+    const task = (async () => {
+      const deadline = Math.max(
+        performance.now() + READY_TIMEOUT_MS,
+        this.collectionDeadline + 1500,
+      );
+      const current = () => epoch === this.epoch && !this.closed;
+      while (current() && performance.now() < deadline) {
+        if (this.phase === 'switching' && performance.now() >= this.collectionDeadline)
+          this.phase = 'initializing';
+        if (this.phase !== 'switching') {
+          const generation = this.collectionGeneration;
+          try {
+            const version =
+              this.versionInfo ?? (await client.request('GetVersion', undefined, 750));
+            if (!current()) break;
+            this.versionInfo = version;
+            await client.request('GetSceneCollectionList', undefined, 750);
+            if (!current()) break;
+            if (generation === this.collectionGeneration) {
+              this.phase = 'ready';
+              this.events.emit('ready');
+              return;
+            }
+          } catch (error) {
+            if (
+              (error as { code?: number }).code !== 207 &&
+              (error as Error).message !== 'OBS request timeout'
+            )
+              throw error;
+          }
+        }
+        await sleep(250);
+      }
+      throw notReady();
+    })();
+    this.readiness = task;
+    void task
+      .finally(() => {
+        if (this.readiness === task) this.readiness = undefined;
+      })
+      .catch(() => undefined);
+    return task;
   }
 
   setMeterSubscription(enabled: boolean): Promise<void> {
@@ -266,9 +372,12 @@ export class ObsConnection {
   }
 
   private invalidate(error?: OBSWebSocketError) {
-    const wasConnected = this.identified;
+    const wasConnected = this.authenticated;
     this.client = undefined;
-    this.identified = false;
+    this.phase = 'disconnected';
+    this.collectionDeadline = 0;
+    this.readiness = undefined;
+    this.versionInfo = undefined;
     this.address = undefined;
     this.connecting = undefined;
     this.meterEnabled = false;

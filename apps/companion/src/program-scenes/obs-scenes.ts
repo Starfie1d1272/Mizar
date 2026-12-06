@@ -11,6 +11,11 @@ import type { SessionJournal } from '../support/session-journal.js';
 import { ProgramSceneController } from './controller.js';
 import type { createProduction } from './production.js';
 
+import { obsFailureKind } from '../obs/prepare-readiness.js';
+import type { ObsConnection } from '../obs/connection.js';
+import { obsSceneName } from '../obs/desired-state.js';
+import { RepeatedDiagnostic } from '../support/repeated-diagnostic.js';
+
 type ObsRuntime = ReturnType<typeof createObsRuntime>;
 
 export function createProgramScenes(
@@ -18,11 +23,62 @@ export function createProgramScenes(
   bpSession: BpSession,
   obs: ObsRuntime['adapter'],
   readBpPresentationMode: () => BpPresentationMode,
+  connection?: ObsConnection,
+  journal?: SessionJournal,
 ) {
+  const failures = new RepeatedDiagnostic((stage, evidence) => journal?.record(stage, evidence));
   return new ProgramSceneController(
     projections,
     bpSession,
-    obs && ((id, options) => obs.switchScene(id, options)),
+    obs &&
+      (async (id, options) => {
+        if (!journal) return obs.switchScene(id, options);
+        const { program } = projections.getCurrent();
+        const scope = {
+          matchId: program.match?.matchId ?? null,
+          cursor: program.cursor,
+          mapName: program.map.name,
+          target: id,
+          targetScene: obsSceneName(id),
+        };
+        let observed: { sceneName: string; epoch: number } | undefined;
+        const stopObserving = connection?.subscribe(
+          'CurrentProgramSceneChanged',
+          ({ sceneName }) => {
+            observed = { sceneName, epoch: connection.epoch };
+          },
+        );
+        try {
+          await obs.switchScene(id, options);
+          failures.clear('obs_scene_switch_recovered');
+          journal.record('obs_scene_switch', {
+            ...scope,
+            actual: scope.targetScene,
+            result: 'confirmed',
+          });
+        } catch (error) {
+          const detail = error as { code?: unknown; message?: unknown } | null;
+          const reason =
+            typeof detail?.code === 'number' || typeof detail?.code === 'string'
+              ? detail.code
+              : detail?.message === 'OBS 未切入目标场景。'
+                ? 'scene_not_selected'
+                : obsFailureKind(error);
+          failures.record(
+            'obs_scene_switch',
+            JSON.stringify([scope.matchId, scope.cursor.mapEpoch, id, reason]),
+            {
+              ...scope,
+              result: 'unconfirmed',
+              actual: observed && observed.epoch === connection?.epoch ? observed.sceneName : null,
+              reason,
+            },
+          );
+          throw error;
+        } finally {
+          stopObserving?.();
+        }
+      }),
     obs && ((options) => obs.switchToWaitingForExit(options)),
     obs && ((visible, valid) => obs.setBpCompactVisible(visible, valid)),
     readBpPresentationMode,
@@ -58,7 +114,7 @@ export function connectProgramScenes(
   obsAdapter.onBpDisconnect(() =>
     sceneController.compactDisconnected(production.automaticAllowed()),
   );
-  obsAdapter.onProgramChanged((kind) => {
+  obsAdapter.onProgramChanged((kind, scene) => {
     // Local, consent-free summary so an unexpected OBS drop is visible in the support bundle.
     if (kind === 'disconnected')
       options.sessionJournal?.record('obs_native_disconnect', {
@@ -66,7 +122,7 @@ export function connectProgramScenes(
         scene: sceneController.get().active,
         automaticAllowed: production.automaticAllowed(),
       });
-    sceneController.obsProgramChanged();
+    sceneController.obsProgramChanged(kind, scene);
     production.invalidateObsExit();
   });
   obsAdapter.onConfigurationChanged(() => {
