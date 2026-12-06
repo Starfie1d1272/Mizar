@@ -1376,7 +1376,12 @@ export class ObsAdapter {
         async (connection, endpoint) => {
           const obs = preparationObs(connection);
           await requireSupportedObs(obs);
+          const collection = this.connection.observationContext().collectionGeneration;
           await obs.prepareManagedCollection?.(true, writePolicy(obs));
+          if (collection !== this.connection.observationContext().collectionGeneration) {
+            await this.outputs.read();
+            checkOutput();
+          }
           if (reset) await obs.resetManagedCollection?.(obs);
           else if (!liveRepair)
             await this.captureWarmup?.recoverCurrentCollection(

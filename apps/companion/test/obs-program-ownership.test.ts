@@ -340,6 +340,21 @@ it('reports unsupported or unknown OBS versions and blocks preparation before co
   expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
 });
 
+it('finishes one idle preparation after leaving the personal collection', async () => {
+  const f = await rig();
+  const adapter = new ObsAdapter(f.store, 'http://127.0.0.1:3000');
+  cleanups.push(() => adapter.close());
+  await adapter.prepare(
+    () => 'waiting',
+    () => true,
+  );
+  expect(f.state.collection).toBe(OBS_COLLECTION);
+  expect(f.scenes.get(OBS_COLLECTION)).toContain('赛前等待');
+  expect(f.writes.filter((type) => type === 'CreateSceneCollection')).toHaveLength(1);
+  expect(f.writes.filter((type) => type.startsWith('Stop'))).toEqual([]);
+  expect(f.scenes.get('个人')).toEqual(['personal-default', 'personal-program']);
+});
+
 it('reuses the visual input inventory for preparation observations', async () => {
   const f = await rig();
   const managed = await f.bind();

@@ -578,7 +578,7 @@ export class ObsOutputController {
         identity?.collection,
         identity?.collection === OBS_COLLECTION ? scene?.currentProgramSceneName : undefined,
       );
-    this.outputVersion++;
+    if (this.initializedEpoch !== epoch) this.outputVersion++;
     this.initializedEpoch = epoch;
     this.onConfigurationChanged?.();
     if (this.hasConfirmedIdleOutputs()) this.observeProgram('outputs-idle');
