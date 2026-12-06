@@ -750,18 +750,27 @@ function WorkspaceDockContent() {
       <section className="workspace-production" aria-label="制作工具">
         <div className="workspace-section-heading">
           <span data-tone={obs && !connected ? 'warning' : undefined}>
-            {connected
-              ? 'OBS · 已连接'
-              : obs?.connection === 'invalid_password'
-                ? 'OBS · 密码无效'
-                : obs?.connection === 'password_required'
-                  ? 'OBS · 需要密码'
-                  : obs
-                    ? 'OBS · 未连接'
-                    : 'OBS · 连接待确认'}
+            {obs?.collectionState === 'external'
+              ? 'OBS · 个人集合'
+              : obs?.collectionState === 'switching'
+                ? 'OBS · 正在切换集合'
+                : connected
+                  ? 'OBS · 已连接'
+                  : obs?.connection === 'invalid_password'
+                    ? 'OBS · 密码无效'
+                    : obs?.connection === 'password_required'
+                      ? 'OBS · 需要密码'
+                      : obs
+                        ? 'OBS · 未连接'
+                        : 'OBS · 连接待确认'}
           </span>
           <Button onClick={() => navigate(openPreparation('/settings?tab=obs'))}>OBS 配置</Button>
         </div>
+        {obs?.collectionState === 'external' ? (
+          <StatusBanner tone="info">
+            场景与音频自动控制已暂停，切回「Mizar 制播」后继续。
+          </StatusBanner>
+        ) : null}
         <ObsOutputControls
           obsOutputs={obsOutputs}
           onError={setErrorMessage}
@@ -769,7 +778,7 @@ function WorkspaceDockContent() {
           microphone={micChannel}
           onUnmuteMicrophone={() => mixer.update('microphone', { muted: false })}
           startWarning={
-            connected && !preparingObs
+            connected && !preparingObs && obs.collectionState !== 'external'
               ? obs.captureDiagnostic?.state === 'needs_attention'
                 ? '游戏画面可能需要检查，请核对 OBS 预览。'
                 : (obs.readiness?.warnings?.[0]?.message ?? null)

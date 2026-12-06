@@ -3,6 +3,7 @@ import type { ProgramPhase } from '@mizar/protocol/program-scenes';
 import type { ScheduleWindow } from '@mizar/core/match-context';
 import type { MatchContextBinding, MatchContextController } from '../match-context/index.js';
 import type { RivalHubConnection } from '../match-context/rivalhub-connection.js';
+import { hasLineupMismatchOnly } from '../output/lineup-mismatch.js';
 import {
   registerBroadcastStatsRoutes,
   registerHistoricalStatsProgramRoute,
@@ -42,7 +43,11 @@ export function registerProgramPresentation(
   let recordedBreakKey = '';
   const unsubscribe = projections.subscribePresentation((bundle) => {
     const binding = readBinding();
-    presentation.update(bundle.program, binding?.manifest.revision ?? 'initial');
+    presentation.update(
+      bundle.program,
+      binding?.manifest.revision ?? 'initial',
+      hasLineupMismatchOnly(bundle, binding) ? binding?.context : undefined,
+    );
     const halftime = presentation.getBreakStatistics();
     const breakKey = halftime
       ? JSON.stringify([

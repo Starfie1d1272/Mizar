@@ -52,6 +52,7 @@ export class MusicDirector implements MusicMixerControl {
   private generation = 0;
   private commandRevision = 0;
   private desiredKey = '';
+  private observedCollectionRevision: number | undefined;
   private activeWork: Promise<void> | null = null;
   private closed = false;
   private readonly operationFailures = new RepeatedDiagnostic((stage, evidence) =>
@@ -65,6 +66,7 @@ export class MusicDirector implements MusicMixerControl {
     key: string;
     expires: number;
     scope: MusicOpeningScope;
+    collectionRevision: number | undefined;
     track?: MusicTrack;
   } | null = null;
   private fades: Partial<Record<MusicLayer, Fade>> = {};
@@ -377,6 +379,7 @@ export class MusicDirector implements MusicMixerControl {
     current: () => boolean,
     run: (obs: MusicDevice, layer: MusicLayer, uuid: string) => Promise<void>,
   ): Promise<void> {
+    if (this.provider.managed === false) return;
     return this.acquireCommand(
       current,
       async () => {
@@ -399,6 +402,7 @@ export class MusicDirector implements MusicMixerControl {
           this.status.connection = 'connected';
           this.status.message = null;
         } catch (error) {
+          if (error instanceof Error && error.message === 'music_cancelled') return;
           if (current()) {
             this.status.playback = 'unknown';
             this.status.message = '音乐控制未确认，请检查 OBS 后重试。';
@@ -475,6 +479,7 @@ export class MusicDirector implements MusicMixerControl {
     if (this.closed) throw new Error('music_preview_closed');
     if (this.pendingOpening && this.pendingOpening.expires < this.now()) this.pendingOpening = null;
     if (request.action === 'start') {
+      if (this.provider.managed === false) throw new Error('music_cancelled');
       if (
         this.pendingOpening ||
         (this.store.state.stinger &&
@@ -836,6 +841,7 @@ export class MusicDirector implements MusicMixerControl {
     const t = this.truth();
     if (
       this.closed ||
+      this.provider.managed === false ||
       this.isHeld() ||
       this.manual ||
       this.isStingerHeld() ||
@@ -849,6 +855,7 @@ export class MusicDirector implements MusicMixerControl {
       key,
       expires: this.now() + 1000,
       scope: musicOpeningScope(t.program),
+      collectionRevision: this.provider.collectionRevision,
       ...(track ? { track } : {}),
     };
   }
@@ -928,9 +935,22 @@ export class MusicDirector implements MusicMixerControl {
     const phase = truth.phase;
     this.expireObsYields(truth, map);
     const pause = phase === 'gameplay' && musicPause(truth.program);
+    const collectionRevision = this.provider.collectionRevision;
+    const managed = this.provider.managed !== false;
+    const now = this.now();
+    if (
+      !managed ||
+      (this.pendingOpening &&
+        (this.pendingOpening.expires < now ||
+          this.pendingOpening.collectionRevision !== collectionRevision ||
+          this.pendingOpening.scope !== musicOpeningScope(truth.program)))
+    )
+      this.pendingOpening = null;
     // Invalidate synchronously even while an OBS request is awaiting its reply.
     const preliminary = JSON.stringify([
       truth.production,
+      managed,
+      collectionRevision,
       musicOpeningScope(truth.program),
       phase,
       map,
@@ -948,6 +968,15 @@ export class MusicDirector implements MusicMixerControl {
       this.desiredKey = preliminary;
       this.generation++;
     }
+    if (!managed) {
+      this.status.connection = 'idle';
+      this.status.failure = null;
+      this.status.message = null;
+      this.status.bgm = null;
+      this.status.stinger = null;
+      this.setBgmStatus({ state: 'unknown', cursorMs: null, durationMs: null });
+      return;
+    }
     if (!explicit && this.activeWork) return;
     const { bgm, stinger } = this.store.state;
     if (
@@ -963,9 +992,6 @@ export class MusicDirector implements MusicMixerControl {
       this.status.connection = 'idle';
       return;
     }
-    const collectionRevision = this.provider.collectionRevision;
-    const now = this.now();
-    if (this.pendingOpening && this.pendingOpening.expires < now) this.pendingOpening = null;
     // Facts still invalidate every 100 ms; steady media polling is bounded, fades remain smooth.
     const interval = this.status.failure
       ? 5000
@@ -988,7 +1014,8 @@ export class MusicDirector implements MusicMixerControl {
     generation: number,
   ): Promise<void> {
     this.expireObsYields(truth, map);
-    const currentCollection = () => collectionRevision === this.provider.collectionRevision;
+    const currentCollection = () =>
+      this.provider.managed !== false && collectionRevision === this.provider.collectionRevision;
     const valid = () => !this.closed && generation === this.generation && currentCollection();
     if (!valid()) return;
     try {
@@ -1014,7 +1041,8 @@ export class MusicDirector implements MusicMixerControl {
           s.pause = null;
         });
       const cue = this.resolveAutomaticCue(truth, map);
-      const opening = this.store.automaticEnabled ? this.pendingOpening : null;
+      const opening = this.store.automaticEnabled && valid() ? this.pendingOpening : null;
+      if (!valid()) return;
       this.pendingOpening = null;
       const hasSources = Object.values(this.store.state.sources).some(Boolean);
       const configured =
@@ -1027,9 +1055,17 @@ export class MusicDirector implements MusicMixerControl {
       }
       this.driftTick++;
       await this.provider.session(async (obs, epoch) => {
-        const reconnect = this.epoch !== epoch;
-        if (reconnect) this.externalDriftCounts.clear();
         if (!valid()) return;
+        const collectionChanged =
+          this.observedCollectionRevision !== undefined &&
+          this.observedCollectionRevision !== collectionRevision;
+        if (this.epoch !== epoch || collectionChanged) this.externalDriftCounts.clear();
+        if (collectionChanged) {
+          this.fades = {};
+          this.appliedVolumes.clear();
+          this.expectedStops.clear();
+        }
+        this.observedCollectionRevision ??= collectionRevision;
         if (this.manual) this.manual.epoch = epoch;
         this.epoch = epoch;
         this.status.connection = 'connected';
@@ -1068,9 +1104,13 @@ export class MusicDirector implements MusicMixerControl {
           this.status.message = null;
         }
         // Observe both existing layers before changing a cue or attributing a stop to the system.
-        const observed = await this.observeManualControls(obs, valid, previewOwned);
+        // OBS can stop inactive media during the collection swap. A fresh
+        // observation establishes playback again before attributing drift.
+        const observed = collectionChanged
+          ? new Map<MusicLayer, LayerMediaSnapshot>()
+          : await this.observeManualControls(obs, valid, previewOwned);
         if (!observed) return;
-        await this.layer(obs, 'bgm', cue, valid, observed.get('bgm'));
+        await this.layer(obs, 'bgm', cue, valid, observed.get('bgm'), collectionChanged);
         let stingerCue: MusicCue | null | undefined;
         if (
           opening &&
@@ -1087,15 +1127,25 @@ export class MusicDirector implements MusicMixerControl {
             ...(opening.track ? { track: opening.track } : {}),
           };
         } else if (!previewOwned && !this.isStingerHeld()) {
-          stingerCue = resolveRetainedStingerCue(
-            truth,
-            Boolean(this.manual),
-            this.isHeld(),
-            this.store.state.stinger,
-          );
+          stingerCue = collectionChanged
+            ? null
+            : resolveRetainedStingerCue(
+                truth,
+                Boolean(this.manual),
+                this.isHeld(),
+                this.store.state.stinger,
+              );
         }
         if (stingerCue !== undefined)
-          await this.layer(obs, 'stinger', stingerCue, valid, observed.get('stinger'));
+          await this.layer(
+            obs,
+            'stinger',
+            stingerCue,
+            valid,
+            observed.get('stinger'),
+            collectionChanged,
+          );
+        if (valid()) this.observedCollectionRevision = collectionRevision;
         await this.syncMonitors(obs, valid);
       });
       if (valid()) this.operationFailures.clear('music_operation_recovered');
@@ -1358,6 +1408,7 @@ export class MusicDirector implements MusicMixerControl {
     cue: MusicCue | null,
     valid: () => boolean,
     preRead?: LayerMediaSnapshot,
+    collectionChanged = false,
   ) {
     const device = obs.checkCalls(() => {
       if (!valid()) throw new Error('music_cancelled');
@@ -1404,7 +1455,12 @@ export class MusicDirector implements MusicMixerControl {
             : null;
       else this.status.stinger = p && !p.finished ? p.track.name : null;
     };
-    if (!preRead && !resuming && (await this.yieldToObsControl(layer, { media, mute, volume }))) {
+    if (
+      !preRead &&
+      !resuming &&
+      !collectionChanged &&
+      (await this.yieldToObsControl(layer, { media, mute, volume }))
+    ) {
       markStatus(null);
       return;
     }
@@ -1529,7 +1585,7 @@ export class MusicDirector implements MusicMixerControl {
       } else if (this.appliedVolumes.has(layer) || state !== 'stopped') return;
     }
     // Ordinary BGM changes fade out incrementally. They never block polling or emergency stop.
-    if (!matching && active && saved && layer === 'bgm') {
+    if (!collectionChanged && !matching && active && saved && layer === 'bgm') {
       const oldSpec = this.store.state.config.groups[saved.group];
       const fade = this.fades[layer];
       if (!fade?.stop)

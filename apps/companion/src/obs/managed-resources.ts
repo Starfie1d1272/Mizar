@@ -422,7 +422,7 @@ export class ManagedObsResources {
         },
         resetManagedCollection: async (writer) => {
           await verify();
-          const { scenes } = await inventory();
+          const scenes = rows((await raw.call('GetSceneList')).scenes);
           const waiting = desired[0]!.sceneName;
           const kept = scenes.find((scene) => scene.sceneName === waiting);
           const sceneUuid =
@@ -430,6 +430,11 @@ export class ManagedObsResources {
           if (typeof sceneUuid !== 'string') throw unconfirmed();
           if ((await raw.call('GetCurrentProgramScene')).currentProgramSceneUuid !== sceneUuid)
             await writer.call('SetCurrentProgramScene', { sceneUuid });
+          // OBS removes every item that references a deleted input.
+          const globals = new Set(Object.values(await raw.call('GetSpecialInputs')));
+          for (const input of rows((await raw.call('GetInputList')).inputs))
+            if (!globals.has(input.inputName))
+              await writer.call('RemoveInput', { inputUuid: input.inputUuid });
           for (const scene of scenes)
             if (scene.sceneUuid !== sceneUuid)
               await writer.call('RemoveScene', { sceneUuid: scene.sceneUuid });
@@ -442,10 +447,6 @@ export class ManagedObsResources {
               sourceUuid: sceneUuid,
               filterName: filter.filterName,
             });
-          const globals = new Set(Object.values(await raw.call('GetSpecialInputs')));
-          for (const input of rows((await raw.call('GetInputList')).inputs))
-            if (!globals.has(input.inputName))
-              await writer.call('RemoveInput', { inputUuid: input.inputUuid });
           await indexRoles();
         },
         restoreManagedCollection: async () => {
@@ -541,6 +542,22 @@ export class ManagedObsResources {
           await verify();
           const role = (await getRoles())[name];
           return role ? { uuid: role.uuid, kind: role.kind } : null;
+        },
+        reobserveManagedInput: async (name) => {
+          const generation = raw.observationContext?.().collectionGeneration;
+          await verify();
+          const inputs = rows((await raw.call('GetInputList')).inputs).filter(
+            (input) => input.inputName === name,
+          );
+          const globals = Object.values(await raw.call('GetSpecialInputs'));
+          if (generation !== raw.observationContext?.().collectionGeneration) throw unconfirmed();
+          const role = scanRoles(inputs, [])[name];
+          if (inputs.length && (!role || globals.includes(name))) throw unconfirmed();
+          if (roles && indexedGeneration === generation) {
+            if (role) roles[name] = role;
+            else delete roles[name];
+          }
+          return role?.uuid ?? null;
         },
         ownershipScope: async () => {
           await verify();

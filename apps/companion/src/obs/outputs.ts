@@ -10,7 +10,6 @@ import type {
   ObsOutputStatus,
 } from '@mizar/protocol/obs';
 import type { ObsConfigStore } from './config.js';
-import { OBS_COLLECTION } from './desired-state.js';
 
 const REQUEST_MS = 4000;
 const CONFIRM_MS = 8000;
@@ -101,7 +100,6 @@ export class ObsOutputController {
   private closed = false;
   private ready = false;
   private initializedEpoch: number | undefined;
-  private programIdentity: { endpoint: string; collection: string; scene: string } | undefined;
   private outputVersion = 0;
   private configurationVersion = 0;
   private readonly warmupExtraOutputs: Record<
@@ -126,24 +124,19 @@ export class ObsOutputController {
     private readonly observeProgram: (
       kind:
         | 'scene'
-        | 'collection'
+        | 'collection-changed'
         | 'collection-changing'
         | 'disconnected'
         | 'outputs-idle'
-        | 'reconnected',
+        | 'initialized',
       name?: string,
       sceneName?: string,
-    ) => void = () => undefined,
-    private readonly onCollectionSceneItemEvent?: (
-      event:
-        | {
-            kind: 'scene-item-enabled';
-            sceneName: string;
-            sceneItemId: number;
-            sceneItemEnabled: boolean;
-          }
-        | { kind: 'collection-ready'; collectionName: string },
-    ) => void,
+    ) => void | Promise<boolean> = () => undefined,
+    private readonly onSceneItemEnabled?: (event: {
+      sceneName: string;
+      sceneItemId: number;
+      sceneItemEnabled: boolean;
+    }) => void,
     private readonly onConfigurationChanged?: () => void,
     private readonly expectsScene: (sceneUuid: string) => boolean = () => false,
   ) {
@@ -419,13 +412,6 @@ export class ObsOutputController {
     subscribe('CurrentProgramSceneChanged', (event) => {
       if (current()) {
         if (!this.expectsScene(event.sceneUuid)) this.outputVersion++;
-        if (this.programIdentity)
-          this.programIdentity = {
-            ...this.programIdentity,
-            scene: this.programIdentity.scene.startsWith('uuid:')
-              ? `uuid:${event.sceneUuid}`
-              : `name:${event.sceneName}`,
-          };
         if (!this.warmupCollectionChanging)
           this.observeProgram('scene', event.sceneUuid, event.sceneName);
       }
@@ -434,14 +420,8 @@ export class ObsOutputController {
       if (current()) {
         this.configurationVersion++;
         this.warmupCollectionChanging = false;
-        if (this.programIdentity)
-          this.programIdentity = { ...this.programIdentity, collection: event.sceneCollectionName };
-        this.observeProgram('collection', event.sceneCollectionName);
-        if (event.sceneCollectionName === OBS_COLLECTION)
-          this.onCollectionSceneItemEvent?.({
-            kind: 'collection-ready',
-            collectionName: event.sceneCollectionName,
-          });
+        this.ready = false;
+        this.observeProgram('collection-changed', event.sceneCollectionName);
       }
     });
     subscribe('CurrentSceneCollectionChanging', (event) => {
@@ -501,10 +481,7 @@ export class ObsOutputController {
           typeof data.inputUuid === 'string'
         )
           this.mediaInputUuids.delete(data.inputUuid);
-        if (
-          event === 'SceneItemEnableStateChanged' &&
-          (!this.programIdentity || this.programIdentity.collection === OBS_COLLECTION)
-        ) {
+        if (event === 'SceneItemEnableStateChanged') {
           const item = data as unknown as {
             sceneName?: unknown;
             sceneItemId?: unknown;
@@ -515,8 +492,7 @@ export class ObsOutputController {
             typeof item.sceneItemId === 'number' &&
             typeof item.sceneItemEnabled === 'boolean'
           )
-            this.onCollectionSceneItemEvent?.({
-              kind: 'scene-item-enabled',
+            this.onSceneItemEnabled?.({
               sceneName: item.sceneName,
               sceneItemId: item.sceneItemId,
               sceneItemEnabled: item.sceneItemEnabled,
@@ -535,58 +511,42 @@ export class ObsOutputController {
     });
     subscribe('ConnectionClosed', () => this.invalidate());
     subscribe('ready', () => {
-      void this.read().catch(() => undefined);
+      const pending = this.reading;
+      if (!pending) {
+        void this.read().catch(() => undefined);
+        return;
+      }
+      void pending
+        .catch(() => undefined)
+        .then(() => {
+          if (!this.ready && client.connected) return this.read().catch(() => undefined);
+        });
     });
   }
 
   private async initialize(epoch: number): Promise<void> {
-    const outputEpoch = this.outputEpoch;
     const collectionGeneration = this.connection.observationContext().collectionGeneration;
-    const [collection, scene] = await Promise.all([
-      this.query(
-        this.connection.call('GetSceneCollectionList', undefined, { epoch, timeoutMs: REQUEST_MS }),
-      ),
-      this.query(
-        this.connection.call('GetCurrentProgramScene', undefined, { epoch, timeoutMs: REQUEST_MS }),
-      ),
-    ]);
+    const collection = await this.query(
+      this.connection.call('GetSceneCollectionList', undefined, { epoch, timeoutMs: REQUEST_MS }),
+    );
     if (epoch !== this.connection.epoch || this.closed)
       throw new Error('OBS connection superseded');
-    const identity =
-      outputEpoch === this.outputEpoch &&
+    const current = () =>
       collectionGeneration === this.connection.observationContext().collectionGeneration &&
-      typeof collection?.currentSceneCollectionName === 'string' &&
-      typeof scene?.currentProgramSceneName === 'string'
-        ? {
-            endpoint: this.connection.endpoint!,
-            collection: collection.currentSceneCollectionName,
-            scene:
-              typeof scene.currentProgramSceneUuid === 'string'
-                ? `uuid:${scene.currentProgramSceneUuid}`
-                : `name:${scene.currentProgramSceneName}`,
-          }
-        : undefined;
-    const reconnected = this.initializedEpoch !== undefined && this.initializedEpoch !== epoch;
-    const collectionChanged = this.warmupCollectionChanging;
-    this.programIdentity = identity;
+      epoch === this.connection.epoch &&
+      !this.closed;
+    if (!current() || typeof collection?.currentSceneCollectionName !== 'string') return;
     this.warmupCollectionChanging = false;
-    this.ready = true;
-    if (collectionChanged) this.observeProgram('collection', identity?.collection);
-    if (reconnected)
-      this.observeProgram(
-        'reconnected',
-        identity?.collection,
-        identity?.collection === OBS_COLLECTION ? scene?.currentProgramSceneName : undefined,
-      );
+    const initialized = await this.observeProgram(
+      'initialized',
+      collection.currentSceneCollectionName,
+    );
+    if (!current()) return;
+    this.ready = initialized !== false;
     if (this.initializedEpoch !== epoch) this.outputVersion++;
     this.initializedEpoch = epoch;
     this.onConfigurationChanged?.();
     if (this.hasConfirmedIdleOutputs()) this.observeProgram('outputs-idle');
-    if (identity?.collection === OBS_COLLECTION)
-      this.onCollectionSceneItemEvent?.({
-        kind: 'collection-ready',
-        collectionName: identity.collection,
-      });
   }
 
   private async query<T>(request: Promise<T>): Promise<T | null> {
@@ -825,7 +785,7 @@ export class ObsOutputController {
       throw new ObsOutputError('obs_output_busy', 'OBS 正在处理此输出，请等待状态确认。');
     if (expectedRevision !== null && state.revision !== expectedRevision)
       throw new ObsOutputError('obs_output_stale', 'OBS 状态已变化，请核对后重新操作。');
-    if (!this.ready || state.active === null) throw missingOutputObservation();
+    if (!this.connection.connected || state.active === null) throw missingOutputObservation();
     const epoch = this.connection.epoch;
     const revision = state.revision;
     const sessionGeneration = this.sessionGeneration;

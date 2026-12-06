@@ -94,6 +94,7 @@ export class GameAudioController {
     private readonly routing: ObsAudioRouting,
     private readonly config: ObsConfigStore,
     private readonly legacyPath: string,
+    private readonly obsWritesAllowed: () => boolean = () => true,
   ) {
     this.path = legacyPath.replace(/\.json$/, '.v2.json');
     const connection = config.connection;
@@ -258,6 +259,7 @@ export class GameAudioController {
     if (
       !this.ready ||
       this.closed ||
+      !this.obsWritesAllowed() ||
       this.pendingManual > 0 ||
       this.reconcileQueued ||
       Date.now() < this.nextRead
@@ -268,7 +270,7 @@ export class GameAudioController {
     this.nextRead = Date.now() + 1500;
     const run = this.tail.then(async () => {
       try {
-        if (this.pendingManual > 0 || this.closed) return;
+        if (this.pendingManual > 0 || this.closed || !this.obsWritesAllowed()) return;
         await this.reconcile();
       } catch {
         // Automatic reconciliation is best-effort; the next tick retries.
@@ -299,6 +301,7 @@ export class GameAudioController {
     const collectionGeneration = connection.observationContext().collectionGeneration;
     const valid = () =>
       !this.closed &&
+      (restore || this.obsWritesAllowed()) &&
       generation === this.generation &&
       epoch === connection.epoch &&
       collectionGeneration === connection.observationContext().collectionGeneration;

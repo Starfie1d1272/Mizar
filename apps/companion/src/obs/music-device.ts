@@ -160,6 +160,7 @@ export class ObsMusicProvider implements MusicDeviceProvider {
   constructor(
     private readonly config: ObsConfigStore,
     onMonitorSettingsChanged: () => void = () => {},
+    private readonly obsWritesAllowed?: () => boolean,
   ) {
     const { connection } = config;
     const collectionChanging = () => this.collectionChanges++;
@@ -167,12 +168,17 @@ export class ObsMusicProvider implements MusicDeviceProvider {
       connection.subscribe('InputAudioMonitorTypeChanged', onMonitorSettingsChanged),
       connection.subscribe('CurrentProfileChanged', onMonitorSettingsChanged),
       connection.subscribe('ready', onMonitorSettingsChanged),
+      connection.subscribe('ConnectionClosed', collectionChanging),
       connection.subscribe('CurrentSceneCollectionChanging', collectionChanging),
       connection.subscribe('CurrentSceneCollectionChanged', () => {
         collectionChanging();
         onMonitorSettingsChanged();
       }),
     ];
+  }
+
+  get managed(): boolean {
+    return this.obsWritesAllowed?.() ?? true;
   }
 
   get collectionRevision(): number {
@@ -184,6 +190,10 @@ export class ObsMusicProvider implements MusicDeviceProvider {
     guard?: (rpc: ObsRpc) => ObsRpc,
   ): Promise<T> {
     const { connection } = this.config;
+    const assertOwnership = () => {
+      if (!guard && this.managed === false) throw new Error('music_cancelled');
+    };
+    assertOwnership();
     try {
       await connection.connect();
     } catch (error) {
@@ -193,6 +203,7 @@ export class ObsMusicProvider implements MusicDeviceProvider {
     if (!endpoint || !connection.connected) throw new Error('music_obs_unavailable');
     const collection = this.collectionRevision;
     const assertCurrent = () => {
+      assertOwnership();
       if (this.closed || collection !== this.collectionRevision) throw new Error('music_cancelled');
       if (!connection.connected || connection.epoch !== epoch)
         throw new Error('music_obs_unavailable');

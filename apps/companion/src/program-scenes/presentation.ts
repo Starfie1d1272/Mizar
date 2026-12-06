@@ -1,11 +1,13 @@
 import {
   deriveScheduleNeighborhood,
+  type MatchContext,
   type MatchDocumentV1,
   type ScheduleWindow,
   type ScheduleMatchContext,
 } from '@mizar/core/match-context';
 import {
   completedSeriesMapForProgram,
+  matchPlayerDisplayName,
   seriesWinnerSide,
   type ProgramProjection,
 } from '@mizar/core/projection';
@@ -82,7 +84,8 @@ function sideForEntry(p: ProgramProjection, entryId: string) {
 export function summarizeMap(
   p: ProgramProjection,
   mapOrder: number,
-  finalScore?: { a: number; b: number },
+  finalScore?: MapSummary['score'],
+  lineupMismatchContext?: MatchContext,
 ): MapSummary | null {
   if (!p.match || !p.series) return null;
   const players = (entryId: string) => {
@@ -94,8 +97,16 @@ export function summarizeMap(
           .slice(0, 5)
           .map((player) => ({
             id: player.sourcePlayerId,
-            name: player.displayName,
-            avatarUrl: player.avatarUrl,
+            name:
+              lineupMismatchContext && player.canonicalPlayerId !== null
+                ? (matchPlayerDisplayName(lineupMismatchContext, player.sourcePlayerId) ??
+                  player.displayName)
+                : player.displayName,
+            avatarUrl:
+              lineupMismatchContext && player.canonicalPlayerId === null ? null : player.avatarUrl,
+            ...(lineupMismatchContext && player.canonicalPlayerId === null
+              ? { identityPending: true as const }
+              : {}),
             kills: player.matchStats?.kills ?? null,
             assists: player.matchStats?.assists ?? null,
             deaths: player.matchStats?.deaths ?? null,
@@ -143,7 +154,11 @@ export class ProgramPresentationStore {
       next: null,
     };
   }
-  update(p: ProgramProjection, _contextRevision: string): void {
+  update(
+    p: ProgramProjection,
+    _contextRevision: string,
+    lineupMismatchContext?: MatchContext,
+  ): void {
     void _contextRevision; // Ordinary metadata refreshes do not discard frozen map summaries.
     const key =
       p.match && p.series
@@ -188,19 +203,6 @@ export class ProgramPresentationStore {
     if (coreBreakReady && coreBreak) {
       const entryA = series.entrants.a.entryId;
       const entryB = series.entrants.b.entryId;
-      const playersFor = (entryId: string) =>
-        coreBreak.players
-          .filter((player) => player.entryId === entryId)
-          .slice(0, 5)
-          .map((player) => ({
-            id: player.sourcePlayerId,
-            name: player.displayName,
-            avatarUrl: player.avatarUrl,
-            kills: player.kills,
-            assists: player.assists,
-            deaths: player.deaths,
-            statistics: structuredClone(player.statistics),
-          }));
       // Only the players frozen in the Core break can prove the historical side.
       const historicalSide = (entryId: string): 'CT' | 'T' | 'missing' | 'conflict' => {
         const sides = new Set(
@@ -228,20 +230,73 @@ export class ProgramPresentationStore {
           sideB = historicalB;
         }
       }
-      this.value.halftime = {
-        matchId: p.match.matchId,
-        mapOrder: currentMap.mapOrder,
-        mapName: p.map.name ?? '',
-        cursor: { ...p.cursor },
-        boundary: coreBreak.boundary,
-        score: {
-          a: sideA === 'CT' ? coreBreak.score.ct : sideA === 'T' ? coreBreak.score.t : null,
-          b: sideB === 'CT' ? coreBreak.score.ct : sideB === 'T' ? coreBreak.score.t : null,
-        },
-        players: { a: playersFor(entryA), b: playersFor(entryB) },
-      };
+      const includeObserved =
+        lineupMismatchContext !== undefined &&
+        historicalA === sideA &&
+        historicalB === sideB &&
+        sideA !== null &&
+        sideB !== null &&
+        coreBreak.players.filter((player) => player.side === sideA).length === 5 &&
+        coreBreak.players.filter((player) => player.side === sideB).length === 5;
+      const playersFor = (entryId: string, side: 'CT' | 'T' | null) =>
+        coreBreak.players
+          .filter(
+            (player) =>
+              player.entryId === entryId ||
+              (includeObserved && player.entryId === null && player.side === side),
+          )
+          .slice(0, 5)
+          .map((player) => ({
+            id: player.sourcePlayerId,
+            name:
+              includeObserved && player.entryId !== null
+                ? (matchPlayerDisplayName(lineupMismatchContext, player.sourcePlayerId) ??
+                  player.displayName)
+                : player.displayName,
+            avatarUrl: player.avatarUrl,
+            ...(player.entryId === null ? { identityPending: true as const } : {}),
+            kills: player.kills,
+            assists: player.assists,
+            deaths: player.deaths,
+            statistics: structuredClone(player.statistics),
+          }));
+      const players = { a: playersFor(entryA, sideA), b: playersFor(entryB, sideB) };
+      // Keep a proven ten-player break when subsequent frames lose lineup evidence.
+      const previous = this.value.halftime;
+      if (
+        previous?.boundary !== coreBreak.boundary ||
+        ![...previous.players.a, ...previous.players.b].some((player) => player.identityPending) ||
+        (players.a.length === 5 && players.b.length === 5)
+      )
+        this.value.halftime = {
+          matchId: p.match.matchId,
+          mapOrder: currentMap.mapOrder,
+          mapName: p.map.name ?? '',
+          cursor: { ...p.cursor },
+          boundary: coreBreak.boundary,
+          score: {
+            a: sideA === 'CT' ? coreBreak.score.ct : sideA === 'T' ? coreBreak.score.t : null,
+            b: sideB === 'CT' ? coreBreak.score.ct : sideB === 'T' ? coreBreak.score.t : null,
+          },
+          players,
+        };
     }
     if (p.status.telemetry !== 'fresh' || series.bindingState !== 'bound') return;
+    if (
+      lineupMismatchContext &&
+      currentMap?.status === 'completed' &&
+      currentMap.finalScore === null &&
+      p.map.phase === 'gameover'
+    ) {
+      const observed = summarizeMap(
+        p,
+        currentMap.mapOrder,
+        { a: null, b: null },
+        lineupMismatchContext,
+      );
+      if (observed) this.value.intermap = observed;
+      return;
+    }
     const completed = completedMapResult(p);
     if (!completed?.finalScore) return;
     const snapshot = summarizeMap(p, completed.mapOrder, completed.finalScore);
