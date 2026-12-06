@@ -84,6 +84,7 @@ export class GameAudioController {
   private persisted = false;
   private nextRead = 0;
   private lease: LegacyLease | null = null;
+  private leaseUnreadable = false;
   private readonly unsubscribe: (() => void)[];
   private readonly path: string;
 
@@ -145,9 +146,16 @@ export class GameAudioController {
       if (policy !== undefined) this.state.policy = obsGameAudioPolicySchema.parse(policy);
     }
     if (!this.state.migratedLease) {
-      const raw = await readOptional(`${this.legacyPath}.lease`);
-      this.lease = raw === undefined || raw === null ? null : legacyLeaseSchema.parse(raw);
-      if (!this.lease || this.lease.binding.collection !== OBS_COLLECTION) {
+      try {
+        const raw = await readOptional(`${this.legacyPath}.lease`);
+        this.lease = raw === undefined || raw === null ? null : legacyLeaseSchema.parse(raw);
+      } catch {
+        this.leaseUnreadable = true;
+      }
+      if (
+        !this.leaseUnreadable &&
+        (!this.lease || this.lease.binding.collection !== OBS_COLLECTION)
+      ) {
         await this.save({ ...this.state, migratedLease: true });
         this.lease = null;
       }
@@ -188,7 +196,12 @@ export class GameAudioController {
   }
 
   status() {
-    return { policy: this.state.policy, ready: this.ready, revision: this.revision };
+    return {
+      policy: this.state.policy,
+      ready: this.ready,
+      revision: this.revision,
+      legacyMixUnverified: this.leaseUnreadable,
+    };
   }
 
   async desktopMix() {
@@ -212,7 +225,7 @@ export class GameAudioController {
 
   switchMode<T>(operation: () => Promise<T>): Promise<T> {
     return this.manualControl(async () => {
-      if (this.state.normal) await this.reconcile(true);
+      if (!this.leaseUnreadable && this.state.normal) await this.reconcile(true);
       return operation();
     });
   }
@@ -231,7 +244,14 @@ export class GameAudioController {
       this.generation++;
       this.nextRead = 0;
     }
-    if (!this.ready || this.closed || this.busy || Date.now() < this.nextRead) return;
+    if (
+      !this.ready ||
+      this.closed ||
+      this.busy ||
+      this.leaseUnreadable ||
+      Date.now() < this.nextRead
+    )
+      return;
     if (desired === 'unknown' && !this.lease && !this.state.normal) return;
     this.busy = true;
     this.nextRead = Date.now() + 1500;

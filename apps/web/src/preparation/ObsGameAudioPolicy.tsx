@@ -5,6 +5,7 @@ type Policy = { mode: 'keep' | 'mute' } | { mode: 'attenuate'; db: number };
 type Status = {
   ready: boolean;
   desktopMix?: boolean;
+  legacyMixUnverified?: boolean;
   revision: string;
   policy: Policy;
 };
@@ -136,6 +137,9 @@ export function ObsGameAudioPolicy() {
       {status?.desktopMix && (
         <p>桌面混音无法单独控制游戏；中场游戏音频策略暂停，切回独立分路后恢复。</p>
       )}
+      {status?.legacyMixUnverified ? (
+        <p role="status">旧混音记录无法核实，自动中场音频暂未应用。可在混音器正常调音。</p>
+      ) : null}
       <p>
         只调整已绑定的游戏来源，不调整解说和麦克风来源。默认保持游戏音量不变；请在 OBS
         核对实际声音。

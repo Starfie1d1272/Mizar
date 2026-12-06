@@ -568,6 +568,50 @@ it('adopts a dedicated collection and restores the legacy normal mix after resta
   expect(f.state.mute).toBe(false);
 });
 
+it('preserves an unreadable legacy mix and allows explicit mixer controls', async () => {
+  const f = await rig();
+  seedManagedScenes(f);
+  f.state.collection = OBS_COLLECTION;
+  f.state.output = true;
+  f.state.scene = '比赛中';
+  const routing = new ObsAudioRouting(f.path + '.audio-routing.json');
+  const initial = await routing.preferences();
+  const binding = {
+    inputUuid: 'game',
+    inputKind: 'wasapi_process_output_capture',
+    endpoint: `ws://127.0.0.1:${(await f.store.read()).port}`,
+    collection: OBS_COLLECTION,
+  };
+  f.state.inputs = [
+    { inputName: '游戏声音', inputKind: binding.inputKind, inputUuid: binding.inputUuid },
+  ];
+  await routing.save(initial, {
+    ...initial,
+    mode: 'independent',
+    bindings: { ...initial.bindings, game: binding },
+  });
+  const path = f.path + '.game-audio.json';
+  await writeFile(path, JSON.stringify({ mode: 'mute' }));
+  await writeFile(path + '.lease', '{');
+  const gameAudio = new GameAudioController(routing, f.store, path);
+  cleanups.push(() => {
+    gameAudio.close();
+    return f.store.connection.close();
+  });
+  await gameAudio.load();
+  expect(gameAudio.status()).toMatchObject({ ready: true, legacyMixUnverified: true });
+  gameAudio.tick('gameplay');
+  expect(f.writes).toEqual([]);
+  await gameAudio.manual(() =>
+    f.rpc.call('SetInputVolume', { inputUuid: 'game', inputVolumeMul: 0.65 }),
+  );
+  expect(f.state.volume).toBe(0.65);
+  await gameAudio.configure({ mode: 'keep' }, gameAudio.status().revision);
+  await gameAudio.confirmStartup();
+  expect(await readFile(path + '.lease', 'utf8')).toBe('{');
+  expect(f.writes).toEqual(['SetInputVolume']);
+});
+
 it('blocks scoped writes when OBS leaves the managed collection and supports idempotent restore', async () => {
   const f = await rig();
   const initial = await f.bind();
