@@ -395,8 +395,6 @@ export class ProjectionCoordinator {
   }
 
   getBpAssessment() {
-    if (this.getCurrent().identity.state === 'mismatch')
-      return { readiness: 'conflict' as const, projection: null };
     return inspectBp(this.contextBinding?.context);
   }
 

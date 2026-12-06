@@ -20,7 +20,7 @@ type Field = keyof Mix;
 const stateSchema = z.object({
   schemaVersion: z.literal(2),
   policy: obsGameAudioPolicySchema,
-  normal: mixSchema.extend({ binding: obsAudioBindingSchema }).nullable(),
+  normal: mixSchema.nullable(),
   migratedLease: z.boolean(),
 });
 type State = z.infer<typeof stateSchema>;
@@ -171,7 +171,8 @@ export class GameAudioController {
   private async retireLegacy() {
     if (!this.confirmed || !this.persisted) return;
     await rm(this.legacyPath, { force: true });
-    if (this.state.migratedLease) await rm(`${this.legacyPath}.lease`, { force: true });
+    if (this.state.migratedLease && !this.leaseUnreadable)
+      await rm(`${this.legacyPath}.lease`, { force: true });
   }
 
   private async save(next: State) {
@@ -225,7 +226,7 @@ export class GameAudioController {
 
   switchMode<T>(operation: () => Promise<T>): Promise<T> {
     return this.manualControl(async () => {
-      if (!this.leaseUnreadable && this.state.normal) await this.reconcile(true);
+      if (this.state.normal) await this.reconcile(true);
       return operation();
     });
   }
@@ -244,14 +245,7 @@ export class GameAudioController {
       this.generation++;
       this.nextRead = 0;
     }
-    if (
-      !this.ready ||
-      this.closed ||
-      this.busy ||
-      this.leaseUnreadable ||
-      Date.now() < this.nextRead
-    )
-      return;
+    if (!this.ready || this.closed || this.busy || Date.now() < this.nextRead) return;
     if (desired === 'unknown' && !this.lease && !this.state.normal) return;
     this.busy = true;
     this.nextRead = Date.now() + 1500;
@@ -318,17 +312,12 @@ export class GameAudioController {
       (stream.outputActive === true || record.outputActive === true);
     if (!halftime) this.manualOverride = false;
     this.observedPhase = halftime ? 'halftime' : 'gameplay';
-    let normal =
-      this.state.normal && sameBinding(this.state.normal.binding, binding)
-        ? { ...this.state.normal, ...this.manualMix }
-        : { ...actual, binding };
+    let normal: Mix = this.state.normal ? { ...this.state.normal, ...this.manualMix } : { ...actual };
     const legacy = this.lease;
     if (legacy) {
       const matchesApplied = same(actual[legacy.field], legacy.applied);
-      // A retired lease may mark either a disconnect or an operator override.
-      if (legacy.phase === 'held' && matchesApplied) return;
-      normal = { ...actual, binding };
-      if (matchesApplied) {
+      normal = { ...actual };
+      if (legacy.phase !== 'held' && matchesApplied) {
         if (legacy.field === 'volume' && typeof legacy.before === 'number')
           normal.volume = legacy.before;
         if (legacy.field === 'mute' && typeof legacy.before === 'boolean')

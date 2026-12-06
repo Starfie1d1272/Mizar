@@ -161,7 +161,6 @@ export class ProgramDirector {
 
   async setWarmupScene(scene: WarmupScene, valid: () => boolean): Promise<boolean> {
     if (!valid()) return false;
-    if (!this.preferenceReadable) throw new Error('原热身画面偏好无法读取。');
     if (this.preferencePath) {
       const saved = await replaceDurableJson(
         this.preferencePath,
@@ -170,6 +169,7 @@ export class ProgramDirector {
       );
       if (!saved) return false;
     }
+    this.preferenceReadable = true;
     this.warmupChoice = scene;
     this.warmupChanged = true;
     this.interrupt();

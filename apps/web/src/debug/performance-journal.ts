@@ -103,7 +103,7 @@ function sampleSurfaces() {
     // A static preview, an intentional pause or absent input is not a draw failure.
     const stalled =
       source === 'client' &&
-      (visible || sourceActive === true) &&
+      (sourceActive ?? visible) &&
       !paused &&
       channel?.state === 'live' &&
       now - channel.lastReceived < 1000 &&
@@ -248,7 +248,7 @@ export function installPerformanceJournal(): void {
     for (const listener of activityListeners) listener();
   });
   const frame = (now: number) => {
-    if (sourceActive === true || document.visibilityState === 'visible') {
+    if (sourceActive ?? document.visibilityState === 'visible') {
       frames++;
       if (previousFrame !== null) {
         const gap = now - previousFrame;

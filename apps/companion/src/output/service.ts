@@ -185,11 +185,8 @@ export class OutputService {
     }
 
     const scope = JSON.stringify([matchScope, cursor.mapEpoch, bundle.program.map.name]);
-    const lineupReady =
-      bundle.operator.activeLineup.ctCount === 5 && bundle.operator.activeLineup.tCount === 5;
     if (
       program.map.phase === 'live' &&
-      lineupReady &&
       liveEligible &&
       program.status.identity === 'matched' &&
       this.lastMapStartedScope !== scope &&

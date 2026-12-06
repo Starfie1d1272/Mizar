@@ -585,7 +585,6 @@ export class ObsAdapter {
             this.recoveryAllowed?.() === true &&
             this.outputs.hasRunningOutput() &&
             this.outputs.canObservePreparation();
-          this.recoveryConfiguration = repairConfiguration;
           void this.prepare(targets.activeScene, repairValid, targets.prepareMusic)
             .then(() => {
               this.recoveryConfiguration = this.outputs.configurationEpoch;
@@ -689,7 +688,7 @@ export class ObsAdapter {
     };
     try {
       assertValid();
-      const deadline = Date.now() + timeoutMs;
+      const deadline = performance.now() + timeoutMs;
       const task = async () => {
         await connection.connect();
         assertValid();
@@ -756,7 +755,7 @@ export class ObsAdapter {
                   type === 'SetCurrentSceneCollection' || type === 'CreateSceneCollection'
                     ? 15_000
                     : TIMEOUT_MS,
-                  deadline - Date.now(),
+                  deadline - performance.now(),
                 ),
               ),
               onDispatch: () => {
@@ -1645,7 +1644,7 @@ export class ObsAdapter {
         async (obs) => {
           if (options?.reconcileCollection) {
             const guarded = guardedObs(obs, () => options.valid?.() !== false);
-            await guarded.activateManagedCollection?.();
+            await guarded.prepareManagedCollection?.(true, guarded);
           }
           await switchObsScene(obs, id, this.browserBaseUrl, options);
         },

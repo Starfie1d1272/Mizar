@@ -367,6 +367,7 @@ export function resolveIdentity(
   context: MatchContext | undefined,
   input: IdentityObservationInput,
   previous?: IdentityResolution,
+  matchVerified = false,
 ): IdentityResolution {
   if (context === undefined) return unboundIdentityResolution();
 
@@ -576,6 +577,13 @@ export function resolveIdentity(
   ) {
     state = 'matched';
   } else if (
+    (matchVerified || previous?.state === 'matched') &&
+    sideComplete &&
+    !resolved.unexpectedHuman &&
+    new Set(resolved.currentResolved.map((player) => player.entryId)).size === 2
+  ) {
+    state = 'matched';
+  } else if (
     canonicalRosterComplete &&
     canonicalFiveSteam64Ready &&
     currentCanonicalFiveVsFiveEvidence
@@ -591,6 +599,7 @@ export function resolveIdentity(
 export class IdentityResolver {
   private context: MatchContext | undefined;
   private resolution: IdentityResolution;
+  private matchVerified = false;
 
   constructor(context?: MatchContext) {
     this.context = context;
@@ -600,18 +609,21 @@ export class IdentityResolver {
 
   bind(context: MatchContext): IdentityResolution {
     this.context = context;
+    this.matchVerified = false;
     this.resolution = initialResolvingResolution();
     return this.resolution;
   }
 
   unbind(): IdentityResolution {
     this.context = undefined;
+    this.matchVerified = false;
     this.resolution = unboundIdentityResolution();
     return this.resolution;
   }
 
   resolve(input: IdentityObservationInput): IdentityResolution {
-    this.resolution = resolveIdentity(this.context, input, this.resolution);
+    this.resolution = resolveIdentity(this.context, input, this.resolution, this.matchVerified);
+    if (this.resolution.state === 'matched') this.matchVerified = true;
     return this.resolution;
   }
 

@@ -257,8 +257,6 @@ export class MusicDirector implements MusicMixerControl {
   private async markUnknownObsControl(): Promise<void> {
     this.manual = null;
     this.unknownControl = true;
-    this.pendingHold = 'external';
-    await this.store.hold(true).catch(() => undefined);
   }
   private async refreshBgmPlaybackStatus(
     obs: MusicDevice,

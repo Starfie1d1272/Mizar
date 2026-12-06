@@ -55,8 +55,7 @@ export function settledRegulationBreak(
 ): NonNullable<MapSummary['boundary']> | null {
   const { ct, t } = p.map.score;
   const round = p.map.roundNumber;
-  if (ct === null || t === null || p.round?.phase === 'live' || p.clock?.phase === 'live')
-    return null;
+  if (ct === null || t === null) return null;
   const boundary = ct + t === 12 ? 'halftime' : ct === 12 && t === 12 ? 'overtime_break' : null;
   if (boundary === null) return null;
   const settled = boundary === 'halftime' ? 12 : 24;

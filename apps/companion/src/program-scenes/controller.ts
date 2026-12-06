@@ -99,6 +99,7 @@ export class ProgramSceneController {
         false,
         () => current() && director.canApplyWarmupScene(),
       );
+      if (result.ok && current()) director.takeOver();
       return result.ok
         ? result
         : { ok: false as const, message: `已保存热身画面。${result.message}` };
@@ -226,12 +227,20 @@ export class ProgramSceneController {
     }
     if (!automatic && id === 'matchup' && program.match) return null;
     if (!contextReady) return '请先选择并保存比赛资料；资料过期时请刷新。';
-    if (
-      !automatic &&
-      id !== 'matchup' &&
-      series?.maps.some((map) => map.status === 'completed' && map.finalScore !== null)
-    )
-      return null;
+    const completed = series?.maps.some((map) => map.status === 'completed' && map.finalScore);
+    if (id === 'match_result')
+      return !automatic || series?.status === 'completed' || isRehearsal
+        ? null
+        : '整场结果尚未确认。';
+    if (id === 'map_result' || id === 'intermap') {
+      if (!automatic && completed) return null;
+      if (automatic) {
+        if (!completed && !isRehearsal) return '尚无已确认的单图结果。';
+        if (id === 'intermap' && series?.status === 'completed' && !isRehearsal)
+          return '整场比赛已结束。';
+        return null;
+      }
+    }
     if (!identitySafe) return '当前游戏选手与所选比赛不一致，请切换比赛或核对名单。';
     if (!bound) return '当前游戏尚未对应到比赛地图，请在比赛资料中核对地图和双方名单。';
     if (id === 'matchup') return null;
@@ -242,12 +251,6 @@ export class ProgramSceneController {
       return (fresh && settledRegulationBreak(program) !== null) || isRehearsal
         ? null
         : '尚无可信的半场阶段信息。';
-    if (id === 'match_result')
-      return series?.status === 'completed' || isRehearsal ? null : '整场结果尚未确认。';
-    const completed = series?.maps.some((map) => map.status === 'completed' && map.finalScore);
-    if (!completed && !isRehearsal) return '尚无已确认的单图结果。';
-    if (id === 'intermap' && series?.status === 'completed' && !isRehearsal)
-      return '整场比赛已结束。';
     return null;
   }
 

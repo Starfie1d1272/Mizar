@@ -112,7 +112,7 @@ export class ObsConnection {
     this.subscribe('CurrentSceneCollectionChanging', () => {
       this.collectionGeneration++;
       this.phase = 'switching';
-      this.collectionDeadline = Date.now() + COLLECTION_TIMEOUT_MS;
+      this.collectionDeadline = performance.now() + COLLECTION_TIMEOUT_MS;
     });
     this.subscribe('CurrentSceneCollectionChanged', () => {
       this.collectionGeneration++;
@@ -270,10 +270,10 @@ export class ObsConnection {
     const collection = collectionCommands.has(type);
     const generation = this.collectionGeneration;
     const timeoutMs = options.timeoutMs ?? (collection ? COLLECTION_TIMEOUT_MS : TIMEOUT_MS);
-    const deadline = Date.now() + timeoutMs;
+    const deadline = performance.now() + timeoutMs;
     const dispatch = async () => {
       options.onDispatch?.();
-      const result = await client.request(type, data, Math.max(1, deadline - Date.now()));
+      const result = await client.request(type, data, Math.max(1, deadline - performance.now()));
       if (epoch !== this.epoch) throw new Error('OBS connection superseded');
       if (collection && !this.connected) await this.ensureReady();
       return result;
@@ -283,13 +283,13 @@ export class ObsConnection {
     } catch (error) {
       if (epoch !== this.epoch) throw error;
       if (collection && (error as Error).message === 'OBS request timeout') {
-        if (this.phase === 'switching') this.collectionDeadline = Date.now();
+        if (this.phase === 'switching') this.collectionDeadline = performance.now();
         await this.ensureReady().catch(() => undefined);
       }
       if ((error as { code?: number }).code !== 207) throw error;
       if (this.phase === 'ready') this.phase = 'initializing';
       const ready = this.ensureReady();
-      await bounded(ready, Math.max(1, deadline - Date.now()), 'OBS RPC is not ready');
+      await bounded(ready, Math.max(1, deadline - performance.now()), 'OBS RPC is not ready');
       if (epoch !== this.epoch || generation !== this.collectionGeneration) throw error;
       // OBS rejected the original request before execution. A lost reply never takes this path.
       return dispatch();
@@ -303,10 +303,13 @@ export class ObsConnection {
     if (!client || !this.authenticated) return Promise.reject(notReady());
     const epoch = this.epoch;
     const task = (async () => {
-      const deadline = Math.max(Date.now() + READY_TIMEOUT_MS, this.collectionDeadline + 1500);
+      const deadline = Math.max(
+        performance.now() + READY_TIMEOUT_MS,
+        this.collectionDeadline + 1500,
+      );
       const current = () => epoch === this.epoch && !this.closed;
-      while (current() && Date.now() < deadline) {
-        if (this.phase === 'switching' && Date.now() >= this.collectionDeadline)
+      while (current() && performance.now() < deadline) {
+        if (this.phase === 'switching' && performance.now() >= this.collectionDeadline)
           this.phase = 'initializing';
         if (this.phase !== 'switching') {
           const generation = this.collectionGeneration;
