@@ -64,7 +64,6 @@ export function programPhase(
   const formal =
     current?.status === 'current' &&
     current.mapName === p.map.name &&
-    p.status.identity !== 'mismatch' &&
     series?.bindingState === 'bound';
   if (formal && (p.map.phase === 'live' || p.map.phase === 'intermission')) {
     const boundary = settledRegulationBreak(p);
@@ -265,8 +264,8 @@ export class ProgramDirector {
     if (
       sceneMatchScope(p) === this.matchKey &&
       phase !== 'postmatch' &&
-      ((p.status.telemetry !== 'fresh' && (phase !== 'intermap' || activeMap)) ||
-        (p.status.identity === 'mismatch' && activeMap && phase !== 'warmup'))
+      p.status.telemetry !== 'fresh' &&
+      (phase !== 'intermap' || activeMap)
     )
       return this.phase;
     return phase;
@@ -321,7 +320,6 @@ export class ProgramDirector {
     }
 
     if (p.status.telemetry !== 'fresh') return wait(null, '等待当前比赛遥测恢复。');
-    if (p.status.identity === 'mismatch') return wait(null, '等待正式比赛归属确认。');
     if (phase === 'halftime' || phase === 'overtime_break') {
       if (this.presentation()?.halftime?.boundary !== phase)
         return wait('halftime', '等待已结算边界的比赛统计。');

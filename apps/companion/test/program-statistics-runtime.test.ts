@@ -437,6 +437,120 @@ it('freezes halftime and permits only same-execution final evidence to settle', 
   );
 });
 
+it('keeps frozen halftime scores by historical sides after a side swap', async () => {
+  const { ProgramPresentationStore } = await import('../src/program-scenes/presentation.js');
+  const fixture = JSON.parse(
+    readFileSync(
+      new URL(
+        '../../web/src/program/fixtures/generated/real-program-fixtures.generated.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  ) as {
+    fixtures: Record<
+      string,
+      {
+        snapshot: {
+          cursor: ProgramProjection['cursor'];
+          payload: ProgramProjection;
+        };
+      }
+    >;
+  };
+  const captured = fixture.fixtures['real-gameover']!.snapshot;
+  const base: ProgramProjection = {
+    ...captured.payload,
+    cursor: captured.cursor,
+    status: { context: 'fresh', telemetry: 'fresh', identity: 'matched' },
+  };
+  const mapOrder = base.series?.maps.find((map) => map.mapName === base.map.name)?.mapOrder;
+  const currentMap = base.series?.maps.find((map) => map.mapOrder === mapOrder);
+  if (!currentMap) throw new Error('expected the captured current map');
+  const entryA = base.series!.entrants.a.entryId;
+  const entryB = base.series!.entrants.b.entryId;
+  const swapped: ProgramProjection = {
+    ...base,
+    series: {
+      ...base.series!,
+      status: 'live',
+      bindingState: 'bound',
+      currentMapOrder: currentMap.mapOrder,
+      maps: base.series!.maps.map((map) =>
+        map.mapOrder === currentMap.mapOrder
+          ? { ...map, status: 'current' as const, finalScore: null }
+          : map,
+      ),
+    },
+    map: {
+      ...base.map,
+      name: currentMap.mapName,
+      phase: 'live' as const,
+      roundNumber: 12,
+      score: { ct: 7, t: 5 },
+    },
+    // After the side swap the current CT/T no longer match the frozen history.
+    teams: {
+      ct: {
+        mode: 'canonical',
+        entryId: entryB,
+        name: base.teams.t.name,
+        logoUrl: base.teams.t.logoUrl,
+        seriesScore: base.teams.t.seriesScore,
+      },
+      t: {
+        mode: 'canonical',
+        entryId: entryA,
+        name: base.teams.ct.name,
+        logoUrl: base.teams.ct.logoUrl,
+        seriesScore: base.teams.ct.seriesScore,
+      },
+    },
+  };
+  const breakFor = (players: ProgramProjection['players']): ProgramRegulationBreakProjection => ({
+    boundary: 'halftime',
+    mapEpoch: base.cursor.mapEpoch,
+    score: { ct: 7, t: 5 },
+    players: players.map((player) => ({
+      sourcePlayerId: player.sourcePlayerId,
+      entryId: entryA,
+      side: 'CT' as const,
+      displayName: player.displayName,
+      avatarUrl: player.avatarUrl,
+      kills: player.matchStats?.kills ?? null,
+      assists: player.matchStats?.assists ?? null,
+      deaths: player.matchStats?.deaths ?? null,
+      statistics: player.statistics,
+    })),
+  });
+  const store = new ProgramPresentationStore();
+  store.update(
+    {
+      ...swapped,
+      regulationBreaks: { halftime: breakFor(base.players.filter((p) => p.side === 'CT')) },
+    },
+    'r',
+  );
+  expect(store.get().halftime).toMatchObject({
+    boundary: 'halftime',
+    score: { a: 7, b: 5 },
+  });
+
+  store.update(
+    {
+      ...swapped,
+      cursor: { ...swapped.cursor, runtimeSeq: swapped.cursor.runtimeSeq + 1 },
+      regulationBreaks: { halftime: breakFor([]) },
+    },
+    'r',
+  );
+  expect(store.get().halftime).toMatchObject({
+    boundary: 'halftime',
+    score: { a: null, b: null },
+    players: { a: [], b: [] },
+  });
+});
+
 it('freezes R12 regulation break in Core without R13 contamination and clears on new mapEpoch', async () => {
   const { createMapPlayerStatsAccumulator, reduceMapPlayerStats, projectPlayerStatistics } =
     await import('@mizar/core/runtime');
@@ -559,6 +673,192 @@ it('freezes R12 regulation break in Core without R13 contamination and clears on
     observation: makeObs(7, 'freezetime', 0, { ct: 0, t: 0 }, 0, 0),
   });
   expect(acc.regulationBreaks?.halftime).toBeUndefined();
+});
+
+it('freezes a halftime score without allPlayers and backfills before the next live round', async () => {
+  const { createMapPlayerStatsAccumulator, projectPlayerStatistics, reduceMapPlayerStats } =
+    await import('@mizar/core/runtime');
+  const { ProgramPresentationStore } = await import('../src/program-scenes/presentation.js');
+  const observation = (
+    sequence: number,
+    roundNumber: number,
+    score: { ct: number; t: number },
+    phase: 'live' | 'over' | 'freezetime',
+    sides?: readonly ('CT' | 'T')[],
+  ): TelemetryObservation => ({
+    receive: { sequence, receivedAt: '2026-01-01T00:00:00Z', receivedMonotonicMs: sequence },
+    source: { kind: 'cs2-gsi' },
+    coverage: {
+      provider: 'present',
+      map: 'present',
+      round: 'present',
+      phaseCountdowns: 'absent',
+      player: 'absent',
+      allPlayers: sides ? 'present' : 'absent',
+      bomb: 'absent',
+      grenades: 'absent',
+    },
+    telemetry: {
+      map: {
+        name: 'de_mirage',
+        phase: 'live',
+        roundNumber,
+        sides: { ct: { score: score.ct }, t: { score: score.t } },
+      },
+      round: { phase },
+      ...(sides
+        ? {
+            allPlayers: ids.map((sourcePlayerId, index) => ({
+              sourcePlayerId,
+              side: sides[index]!,
+              activity: 'playing' as const,
+              observerSlot: (index % 5) + 1,
+              state: { health: 100, roundTotalDamage: 0, money: 3000, equipValue: 2500 },
+              matchStats: { kills: index === 0 ? 10 : 0, assists: 0, deaths: 0 },
+            })),
+          }
+        : {}),
+    },
+  });
+
+  let acc = createMapPlayerStatsAccumulator(1);
+  acc = reduceMapPlayerStats(acc, {
+    mapEpoch: 1,
+    continuity: 'baseline',
+    observation: observation(1, 12, { ct: 6, t: 6 }, 'over'),
+  });
+  const empty = acc.regulationBreaks?.halftime;
+  expect(empty).toBeDefined();
+  expect(empty?.score).toEqual({ ct: 6, t: 6 });
+  expect(empty?.players).toEqual({});
+
+  // A same-boundary replay before the next live round completes the freeze.
+  acc = reduceMapPlayerStats(acc, {
+    mapEpoch: 1,
+    continuity: 'contiguous',
+    observation: observation(
+      2,
+      12,
+      { ct: 6, t: 6 },
+      'freezetime',
+      ids.map((_, index) => (index < 5 ? 'CT' : 'T')),
+    ),
+  });
+  const backfilled = acc.regulationBreaks?.halftime;
+  expect(backfilled?.players[ids[0]!]?.side).toBe('CT');
+  expect(backfilled?.players[ids[9]!]?.side).toBe('T');
+
+  // Once round 13 is live the historical freeze can no longer be overwritten.
+  acc = reduceMapPlayerStats(acc, {
+    mapEpoch: 1,
+    continuity: 'contiguous',
+    observation: observation(
+      3,
+      13,
+      { ct: 6, t: 6 },
+      'live',
+      ids.map((_, index) => (index < 5 ? 'T' : 'CT')),
+    ),
+  });
+  expect(acc.regulationBreaks?.halftime).toEqual(backfilled);
+
+  const fixture = JSON.parse(
+    readFileSync(
+      new URL(
+        '../../web/src/program/fixtures/generated/real-program-fixtures.generated.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  ) as {
+    fixtures: Record<
+      string,
+      {
+        snapshot: {
+          cursor: ProgramProjection['cursor'];
+          payload: ProgramProjection;
+        };
+      }
+    >;
+  };
+  const captured = fixture.fixtures['real-gameover']!.snapshot;
+  const base: ProgramProjection = {
+    ...captured.payload,
+    cursor: captured.cursor,
+  };
+  const mapOrder = base.series?.maps.find((map) => map.mapName === base.map.name)?.mapOrder;
+  const currentMap = base.series?.maps.find((map) => map.mapOrder === mapOrder);
+  if (!currentMap) throw new Error('expected the captured current map');
+  const frozen = acc.regulationBreaks?.halftime;
+  if (!frozen) throw new Error('expected the frozen halftime break');
+  const entryA = base.series!.entrants.a.entryId;
+  const entryB = base.series!.entrants.b.entryId;
+  const players = Object.entries(frozen.players).map(([sourcePlayerId, player]) => ({
+    sourcePlayerId,
+    entryId: player.side === 'CT' ? entryA : entryB,
+    side: player.side,
+    displayName: player.displayName,
+    avatarUrl: null,
+    kills: player.kills,
+    assists: player.assists,
+    deaths: player.deaths,
+    statistics: projectPlayerStatistics(
+      {
+        mapEpoch: frozen.mapEpoch,
+        countedCompletedRounds: frozen.countedCompletedRounds,
+        coverage: frozen.coverage,
+        currentRound: null,
+        completedDamageBySteam64: frozen.completedDamageBySteam64,
+        completedRounds: frozen.completedRounds,
+      },
+      sourcePlayerId,
+      {
+        ...(player.kills !== null ? { kills: player.kills } : {}),
+        assists: player.assists ?? 0,
+        deaths: player.deaths ?? 0,
+      },
+      null,
+    ),
+  }));
+  const store = new ProgramPresentationStore();
+  store.update(
+    {
+      ...base,
+      status: { context: 'stale', telemetry: 'stale', identity: 'mismatch' },
+      series: {
+        ...base.series!,
+        status: 'live',
+        bindingState: 'bound',
+        currentMapOrder: currentMap.mapOrder,
+        maps: base.series!.maps.map((map) =>
+          map.mapOrder === currentMap.mapOrder
+            ? { ...map, status: 'current' as const, finalScore: null }
+            : map,
+        ),
+      },
+      map: {
+        ...base.map,
+        name: currentMap.mapName,
+        phase: 'live',
+        roundNumber: 12,
+        score: { ct: 6, t: 6 },
+      },
+      regulationBreaks: {
+        halftime: {
+          boundary: frozen.boundary,
+          mapEpoch: frozen.mapEpoch,
+          score: frozen.score,
+          players,
+        },
+      },
+    },
+    'r',
+  );
+  const halftime = store.get().halftime;
+  expect(halftime?.boundary).toBe('halftime');
+  expect(halftime?.score).toEqual({ a: 6, b: 6 });
+  expect(halftime?.players.a).toHaveLength(5);
+  expect(halftime?.players.b).toHaveLength(5);
 });
 
 it('preserves first match identity verification across context metadata refresh and mapEpoch changes', async () => {

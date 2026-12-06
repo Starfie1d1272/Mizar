@@ -377,7 +377,7 @@ function captureRegulationBreak(
   observation: TelemetryObservation,
   settledNow: boolean,
 ): MapPlayerStatsAccumulator {
-  if (observation.coverage.map !== 'present' || observation.coverage.allPlayers !== 'present') {
+  if (observation.coverage.map !== 'present') {
     return accumulator;
   }
   const map = observation.telemetry.map;
@@ -395,9 +395,7 @@ function captureRegulationBreak(
   }
   const boundary: RegulationBreakBoundary | null =
     ct + t === 12 ? 'halftime' : ct === 12 && t === 12 ? 'overtime_break' : null;
-  if (boundary === null || accumulator.regulationBreaks?.[boundary] !== undefined) {
-    return accumulator;
-  }
+  if (boundary === null) return accumulator;
   const phase = roundPhaseFromObservation(observation);
   const settled = boundary === 'halftime' ? 12 : 24;
   const roundNumber = roundNumberHintFromObservation(observation);
@@ -407,6 +405,16 @@ function captureRegulationBreak(
     map?.phase === 'intermission' ||
     (phase !== 'live' && (roundNumber === settled || roundNumber === settled - 1));
   if (!atBoundary) return accumulator;
+  const existing = accumulator.regulationBreaks?.[boundary];
+  if (existing) {
+    // Only an empty freeze may be completed before the next round starts live.
+    const backfill =
+      Object.keys(existing.players).length === 0 &&
+      phase !== 'live' &&
+      existing.score.ct === ct &&
+      existing.score.t === t;
+    if (!backfill) return accumulator;
+  }
   const allPlayers = observation.telemetry.allPlayers ?? [];
   const players: Record<string, RegulationBreakPlayerFact> = {};
   for (const player of allPlayers) {
@@ -430,7 +438,7 @@ function captureRegulationBreak(
           : null,
     };
   }
-  if (Object.keys(players).length === 0) return accumulator;
+  if (existing && Object.keys(players).length === 0) return accumulator;
   return {
     ...accumulator,
     regulationBreaks: {

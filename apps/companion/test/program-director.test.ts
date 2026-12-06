@@ -88,6 +88,7 @@ function createDirectorRig(
       map: { ...baseProjection.map, phase: 'warmup', roundNumber: 0 },
     } as ProgramProjection,
     telemetryFreshness: 'fresh' as 'fresh' | 'stale',
+    identity: 'matched' as 'matched' | 'mismatch',
     now: 1000,
     bp: null as BpProjection | null,
   };
@@ -97,7 +98,7 @@ function createDirectorRig(
       operator: {
         runtime: { telemetryFreshness: state.telemetryFreshness },
         matchContext: { freshness: 'fresh', origin: 'rivalhub' },
-        identity: { state: 'matched' },
+        identity: { state: state.identity },
       },
     }),
     getBpAssessment: () => ({ readiness: state.bp ? 'ready' : 'unavailable' }),
@@ -251,6 +252,39 @@ describe('program director results, recovery, and OBS transition readback', () =
     await rig.director.tick();
     expect(rig.director.get()).toMatchObject({ phase: 'gameplay', temporaryTakeover: true });
     expect(switched).toEqual(['gameplay']);
+  });
+
+  it('takes bound live gameplay on identity mismatch and respects a valid takeover', async () => {
+    const switched: ProgramSceneId[] = [];
+    const rig = createDirectorRig(async (scene) => {
+      switched.push(scene);
+    });
+    const live = {
+      ...rig.baseProjection,
+      status: {
+        context: 'fresh' as const,
+        telemetry: 'fresh' as const,
+        identity: 'mismatch' as const,
+      },
+      map: { ...rig.baseProjection.map, phase: 'live' as const, roundNumber: 1 },
+      round: { phase: 'live' as const, winnerSide: 'unknown' as const },
+    };
+    rig.state.program = live;
+    rig.state.identity = 'mismatch';
+    expect(rig.controller.automaticBlockedReason('gameplay')).toBeNull();
+    await rig.director.tick();
+    expect(switched).toEqual(['gameplay']);
+    expect(rig.director.get()).toMatchObject({ mode: 'auto', phase: 'gameplay' });
+
+    // A valid temporary takeover still owns the output.
+    rig.controller.obsProgramChanged('manual', 'waiting');
+    rig.state.program = {
+      ...live,
+      cursor: { ...live.cursor, runtimeSeq: live.cursor.runtimeSeq + 1 },
+    };
+    await rig.director.tick();
+    expect(switched).toEqual(['gameplay']);
+    expect(rig.director.get()).toMatchObject({ mode: 'manual', temporaryTakeover: true });
   });
 
   it('transitions gameplay -> map_result -> match_result after real series completion clears currentMapOrder', async () => {

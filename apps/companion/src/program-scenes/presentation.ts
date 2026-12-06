@@ -169,56 +169,71 @@ export class ProgramPresentationStore {
         priorBreak.cursor.producerInstanceId !== p.cursor.producerInstanceId)
     )
       this.value.halftime = null;
-    if (!p.match || !p.series || p.status.context !== 'fresh' || p.status.identity === 'mismatch')
+    if (!p.match || !p.series) return;
+    const series = p.series;
+    const currentMap = series.maps.find((map) => map.mapOrder === series.currentMapOrder);
+    const coreBreak =
+      p.regulationBreaks?.overtime_break ?? p.regulationBreaks?.halftime ?? undefined;
+    const coreBreakReady =
+      series.bindingState === 'bound' &&
+      currentMap?.status === 'current' &&
+      currentMap.mapName === p.map.name &&
+      coreBreak !== undefined &&
+      coreBreak.mapEpoch === p.cursor.mapEpoch;
+    if ((p.status.context !== 'fresh' || p.status.identity === 'mismatch') && !coreBreakReady)
       return;
     this.value.match = structuredClone(p.match);
-    this.value.series = programPresentationSchema.shape.series.parse(p.series);
-    this.value.seriesWinner = seriesWinnerSide(p.series);
-    if (p.status.telemetry !== 'fresh' || p.series.bindingState !== 'bound') return;
-    const currentMap = p.series.maps.find((map) => map.mapOrder === p.series?.currentMapOrder);
-    if (currentMap?.status === 'current' && currentMap.mapName === p.map.name) {
-      const coreBreak =
-        p.regulationBreaks?.overtime_break ?? p.regulationBreaks?.halftime ?? undefined;
-      if (coreBreak && coreBreak.mapEpoch === p.cursor.mapEpoch) {
-        const entryA = p.series.entrants.a.entryId;
-        const entryB = p.series.entrants.b.entryId;
-        const playersFor = (entryId: string) =>
+    this.value.series = programPresentationSchema.shape.series.parse(series);
+    this.value.seriesWinner = seriesWinnerSide(series);
+    if (coreBreakReady && coreBreak) {
+      const entryA = series.entrants.a.entryId;
+      const entryB = series.entrants.b.entryId;
+      const playersFor = (entryId: string) =>
+        coreBreak.players
+          .filter((player) => player.entryId === entryId)
+          .slice(0, 5)
+          .map((player) => ({
+            id: player.sourcePlayerId,
+            name: player.displayName,
+            avatarUrl: player.avatarUrl,
+            kills: player.kills,
+            assists: player.assists,
+            deaths: player.deaths,
+            statistics: structuredClone(player.statistics),
+          }));
+      // Only the players frozen in the Core break can prove the historical side.
+      const historicalSide = (entryId: string): 'CT' | 'T' | null => {
+        const sides = new Set(
           coreBreak.players
             .filter((player) => player.entryId === entryId)
-            .slice(0, 5)
-            .map((player) => ({
-              id: player.sourcePlayerId,
-              name: player.displayName,
-              avatarUrl: player.avatarUrl,
-              kills: player.kills,
-              assists: player.assists,
-              deaths: player.deaths,
-              statistics: structuredClone(player.statistics),
-            }));
-        const sideForFrozen = (entryId: string): 'CT' | 'T' | null => {
-          const sides = new Set(
-            coreBreak.players
-              .filter((player) => player.entryId === entryId)
-              .map((player) => player.side),
-          );
-          return sides.size === 1 ? [...sides][0]! : sideForEntry(p, entryId);
-        };
-        const sideA = sideForFrozen(entryA);
-        const sideB = sideForFrozen(entryB);
-        this.value.halftime = {
-          matchId: p.match.matchId,
-          mapOrder: currentMap.mapOrder,
-          mapName: p.map.name ?? '',
-          cursor: { ...p.cursor },
-          boundary: coreBreak.boundary,
-          score: {
-            a: sideA === 'CT' ? coreBreak.score.ct : sideA === 'T' ? coreBreak.score.t : null,
-            b: sideB === 'CT' ? coreBreak.score.ct : sideB === 'T' ? coreBreak.score.t : null,
-          },
-          players: { a: playersFor(entryA), b: playersFor(entryB) },
-        };
+            .map((player) => player.side),
+        );
+        return sides.size === 1 ? [...sides][0]! : null;
+      };
+      let sideA = historicalSide(entryA);
+      let sideB = historicalSide(entryB);
+      if (sideA !== null && sideA === sideB) {
+        sideA = null;
+        sideB = null;
+      } else if (sideA !== null) {
+        sideB = sideA === 'CT' ? 'T' : 'CT';
+      } else if (sideB !== null) {
+        sideA = sideB === 'CT' ? 'T' : 'CT';
       }
+      this.value.halftime = {
+        matchId: p.match.matchId,
+        mapOrder: currentMap.mapOrder,
+        mapName: p.map.name ?? '',
+        cursor: { ...p.cursor },
+        boundary: coreBreak.boundary,
+        score: {
+          a: sideA === 'CT' ? coreBreak.score.ct : sideA === 'T' ? coreBreak.score.t : null,
+          b: sideB === 'CT' ? coreBreak.score.ct : sideB === 'T' ? coreBreak.score.t : null,
+        },
+        players: { a: playersFor(entryA), b: playersFor(entryB) },
+      };
     }
+    if (p.status.telemetry !== 'fresh' || series.bindingState !== 'bound') return;
     const completed = completedMapResult(p);
     if (!completed?.finalScore) return;
     const snapshot = summarizeMap(p, completed.mapOrder, completed.finalScore);
