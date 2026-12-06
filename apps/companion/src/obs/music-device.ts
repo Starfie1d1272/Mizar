@@ -31,6 +31,18 @@ const mediaSettings = (path: string) => ({
   close_when_inactive: false,
 });
 
+function lostReply(error: unknown): boolean {
+  return (
+    error instanceof Error && (error.message === 'OBS request timeout' || lostReply(error.cause))
+  );
+}
+
+const settledMediaAction: Partial<Record<string, readonly string[]>> = {
+  play: ['OBS_MEDIA_STATE_PLAYING'],
+  pause: ['OBS_MEDIA_STATE_PAUSED'],
+  stop: ['OBS_MEDIA_STATE_STOPPED', 'OBS_MEDIA_STATE_ENDED', 'OBS_MEDIA_STATE_NONE'],
+};
+
 export function createMusicDevice(obs: ObsRpc, guardedPreparation = false): MusicDevice {
   return {
     async mediaStatus({ sourceId }) {
@@ -77,17 +89,35 @@ export function createMusicDevice(obs: ObsRpc, guardedPreparation = false): Musi
       await obs.call('SetMediaInputCursor', { inputUuid: sourceId, mediaCursor: cursorMs });
     },
     async loadMedia({ sourceId, path }) {
-      await obs.call('SetInputSettings', {
-        inputUuid: sourceId,
-        overlay: true,
-        inputSettings: mediaSettings(path),
-      });
+      try {
+        await obs.call('SetInputSettings', {
+          inputUuid: sourceId,
+          overlay: true,
+          inputSettings: mediaSettings(path),
+        });
+      } catch (error) {
+        if (!lostReply(error)) throw error;
+        const observed = await obs
+          .call('GetInputSettings', { inputUuid: sourceId })
+          .catch(() => null);
+        const settings = observed?.inputSettings as Record<string, unknown> | undefined;
+        if (settings?.local_file !== path || settings.is_local_file !== true) throw error;
+      }
     },
     async controlMedia({ sourceId, action }) {
-      await obs.call('TriggerMediaInputAction', {
-        inputUuid: sourceId,
-        mediaAction: `OBS_WEBSOCKET_MEDIA_INPUT_ACTION_${action.toUpperCase()}`,
-      });
+      try {
+        await obs.call('TriggerMediaInputAction', {
+          inputUuid: sourceId,
+          mediaAction: `OBS_WEBSOCKET_MEDIA_INPUT_ACTION_${action.toUpperCase()}`,
+        });
+      } catch (error) {
+        if (!lostReply(error)) throw error;
+        const observed = await obs
+          .call('GetMediaInputStatus', { inputUuid: sourceId })
+          .catch(() => null);
+        if (!settledMediaAction[action]?.some((state) => state === observed?.mediaState))
+          throw error;
+      }
     },
     reportsDispatch: Boolean(obs.reportsDispatch),
     guardWrites: (guard) =>
@@ -171,6 +201,7 @@ export class ObsMusicProvider implements MusicDeviceProvider {
     const rpc = await this.config.managedResources.bind(
       {
         reportsDispatch: true,
+        observationContext: () => connection.observationContext(),
         call: async (type, data, onDispatch) => {
           assertCurrent();
           const cacheable =

@@ -21,6 +21,7 @@ vi.mock('../workspace/client', () => ({
 
 vi.mock('../workspace/obs-client', () => ({
   useObsStatus: () => mockObsStatus,
+  useObsStatusRead: () => ({ value: mockObsStatus, refreshing: false, requestFailed: false }),
   obsCommand: vi.fn().mockResolvedValue({ ok: true }),
   obsStreamLabel: () => '待确认',
 }));

@@ -49,6 +49,10 @@ export class ObsAudioCoordinator {
     return this.microphone;
   }
 
+  clearMicrophoneObservation(): void {
+    this.microphone = null;
+  }
+
   async recoverMicrophone(obs: ObsRpc) {
     const routing = this.host.audioRouting;
     if (!routing) return;

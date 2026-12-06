@@ -160,6 +160,7 @@ export class ManagedObsResources {
     ]);
     let roles: Roles | undefined;
     let indexedGeneration: number | undefined;
+    let indexPending: Promise<Roles> | undefined;
     const inventory = async () => ({
       inputs: rows((await raw.call('GetInputList')).inputs),
       scenes: rows((await raw.call('GetSceneList')).scenes),
@@ -191,17 +192,23 @@ export class ManagedObsResources {
       return roles;
     };
 
-    const indexRoles = async () => {
+    const indexRoles = () => {
+      if (indexPending) return indexPending;
       const generation = raw.observationContext?.().collectionGeneration;
-      const { inputs, scenes } = await inventory();
-      const globals = new Set(Object.values(await raw.call('GetSpecialInputs')));
-      if (generation !== raw.observationContext?.().collectionGeneration) throw unconfirmed();
-      roles = scanRoles(
-        inputs.filter((input) => !globals.has(input.inputName)),
-        scenes,
-      );
-      indexedGeneration = generation;
-      return roles;
+      indexPending = (async () => {
+        const { inputs, scenes } = await inventory();
+        const globals = new Set(Object.values(await raw.call('GetSpecialInputs')));
+        if (generation !== raw.observationContext?.().collectionGeneration) throw unconfirmed();
+        roles = scanRoles(
+          inputs.filter((input) => !globals.has(input.inputName)),
+          scenes,
+        );
+        indexedGeneration = generation;
+        return roles;
+      })().finally(() => {
+        indexPending = undefined;
+      });
+      return indexPending;
     };
     const getRoles = () =>
       roles && indexedGeneration === raw.observationContext?.().collectionGeneration

@@ -180,12 +180,14 @@ export class ObsAdapter {
           return;
         }
         if (kind === 'disconnected') {
+          this.audio.clearMicrophoneObservation();
           this.expectedScene = undefined;
           this.expectedCollection = undefined;
           this.resetProgramContext();
           this.programChanged('disconnected');
           return;
         }
+        if (kind === 'collection-changing') this.audio.clearMicrophoneObservation();
         if (kind === 'scene' && this.expectedCollection) return;
         if (kind === 'scene' && this.expectedScene !== undefined && name === this.expectedScene) {
           this.expectedScene = undefined;
@@ -878,7 +880,16 @@ export class ObsAdapter {
     this.diagnostic('obs_audio_check', obsErrorEvidence(error));
     return [
       ...Object.values(this.audio.warningSnapshot()),
-      { code: 'audio_check_failed', message: 'OBS 音频检查未完成，请在声音设置和 OBS 中核对。' },
+      error instanceof Error && error.message === 'audio_global_path_unresolved'
+        ? {
+            code: 'audio_global_path_unresolved',
+            message:
+              '「Mizar 制播」集合仍启用了 OBS 全局音频。请在 OBS 音频设置核对设备，避免重复收音。',
+          }
+        : {
+            code: 'audio_check_failed',
+            message: 'OBS 音频检查未完成，请在声音设置和 OBS 中核对。',
+          },
     ];
   }
 

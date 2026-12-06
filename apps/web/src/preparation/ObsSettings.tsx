@@ -7,7 +7,7 @@ import {
   beginObsConfiguration,
   obsCommand,
   obsStreamLabel,
-  useObsStatus,
+  useObsStatusRead,
 } from '../workspace/obs-client';
 import { desktopInvoke } from '../workspace/client';
 
@@ -18,7 +18,7 @@ export function ObsSettings({
   onboarding?: boolean;
   onAction?: () => void;
 }) {
-  const obs = useObsStatus();
+  const { value: obs, requestFailed } = useObsStatusRead();
   const versionFinding = obs?.findings.find((item) => item.code.startsWith('obs_version_'));
   const evidence = obs?.programEvidence;
   const programIssue =
@@ -184,6 +184,9 @@ export function ObsSettings({
           打开 OBS
         </Button>
       </div>
+      {requestFailed && !message && !preparing ? (
+        <StatusBanner tone="info">OBS 状态刷新暂未完成，面板暂时显示上次确认的状态。</StatusBanner>
+      ) : null}
       {message &&
       !(
         failed &&
