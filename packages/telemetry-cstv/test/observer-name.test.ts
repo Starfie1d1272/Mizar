@@ -19,7 +19,6 @@ const fixture = {
         index: 1,
         serial: 1,
       },
-      name: '',
     },
   },
   eventTick: 100,
@@ -51,8 +50,11 @@ it('accepts old observer identities and trims optional names', () => {
   if (old.kind !== 'weapon-fire') throw new Error('unexpected event');
   expect(old.player.displayName).toBeUndefined();
   const row = structuredClone(fixture);
-  row.players.userid.name = `  ${'a'.repeat(300)}  `;
-  const named = normalizeObserverGameEvent(row, owner, context);
+  const namedRow = {
+    ...row,
+    players: { userid: { ...row.players.userid, name: `  ${'a'.repeat(300)}  ` } },
+  };
+  const named = normalizeObserverGameEvent(namedRow, owner, context);
   if (named.kind !== 'weapon-fire') throw new Error('unexpected event');
   expect(named.player.displayName).toBe('a'.repeat(256));
 });

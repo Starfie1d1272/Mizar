@@ -111,6 +111,21 @@ for await (const text of inputLines) {
     process.stdin.destroy();
     break;
   }
+  if (input.endpoint === '127.0.0.32:27020') {
+    process.stderr.write(v3Report('source-hltv-stop', {
+      outcome: 'closed',
+      sessionDecodeUs: 12345,
+      sessionDecodeMaxUs: 789,
+      health: {
+        type: 'cs2-observer-health/3', channel: 1, world: 1, state: 'ended',
+        decodeUs: null, decodeMaxUs: null,
+      },
+    }) + '\n');
+    process.exitCode = 0;
+    inputLines.close();
+    process.stdin.destroy();
+    break;
+  }
   if (input.endpoint === '127.0.0.4:27020') {
     process.stderr.write('x'.repeat(65537));
     process.exitCode = 2;

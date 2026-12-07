@@ -169,6 +169,38 @@ test('exit code 0 without report is not failure, while exit code 2 is failure', 
   assert.equal(cliResult.failed, true);
 });
 
+test('terminal reports retain session decode totals independently of the last health window', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'mizar-observer-report-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const driver = fileURLToPath(new URL('./fixtures/observer-child.mjs', import.meta.url));
+  const run = async (address: string) => {
+    const observer = startObserverProcess({
+      role: 'lookahead',
+      executable: driver,
+      native: driver,
+      steamApi: driver,
+      outputDirectory: join(root, randomUUID()),
+      hostVersion: 14197,
+      endpoint: `${address}:27020`,
+      password: 'pw',
+    });
+    t.after(() => observer.stop());
+    return (await observer.closed).terminal;
+  };
+
+  const current = await run('127.0.0.32');
+  assert.equal(current.report, 'received');
+  assert.equal(current.sessionDecodeUs, 12345);
+  assert.equal(current.sessionDecodeMaxUs, 789);
+  assert.equal(current.supervisor?.decodeUs, undefined);
+  assert.equal(current.supervisor?.decodeMaxUs, undefined);
+
+  const old = await run('127.0.0.10');
+  assert.equal(old.report, 'received');
+  assert.equal(old.sessionDecodeUs, undefined);
+  assert.equal(old.sessionDecodeMaxUs, undefined);
+});
+
 test('end-to-end: map tails survive reconnection and begin_new_match', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'mizar-observer-e2e-')));
   t.after(() => rm(root, { recursive: true, force: true }));
