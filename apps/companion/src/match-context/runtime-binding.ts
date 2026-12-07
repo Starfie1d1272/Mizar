@@ -7,7 +7,6 @@ export function subscribeRuntimeMatchBinding(
   controller: MatchContextController | null,
   options: {
     rehearseEnded: () => void;
-    onMatchChanged?: () => void;
     connection: RivalHubConnection | undefined;
     readStatsActive: () => boolean;
     publishBinding: (binding: MatchContextBinding | undefined) => void;
@@ -15,9 +14,6 @@ export function subscribeRuntimeMatchBinding(
   },
 ): (() => void) | undefined {
   return controller?.subscribeBinding((binding, previous) => {
-    if (previous?.context.matchId && previous.context.matchId !== binding?.context.matchId) {
-      options.onMatchChanged?.();
-    }
     options.connection?.bindingChanged?.(binding?.context.matchId ?? null);
     if (previous?.origin === 'fixture' && binding?.origin !== 'fixture') options.rehearseEnded();
     options.publishBinding(binding);

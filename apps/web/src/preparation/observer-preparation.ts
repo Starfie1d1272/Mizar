@@ -91,7 +91,6 @@ export type ObserverAssistStatus =
   | 'map_ended'
   | 'source_stale'
   | 'connecting'
-  | 'paused_match'
   | 'waiting_event'
   | 'buffering'
   | 'active';
@@ -131,7 +130,6 @@ export function deriveObserverAssistStatus(
     return 'map_ended';
   }
   if (observer?.waitingReason === 'source-stale') return 'source_stale';
-  if (observer?.state === 'paused') return 'paused_match';
   if (observer?.state === 'ready' && observer.waitingReason === 'waiting-event') {
     return 'waiting_event';
   }

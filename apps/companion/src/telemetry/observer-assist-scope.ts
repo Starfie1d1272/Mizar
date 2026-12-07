@@ -6,27 +6,26 @@ export function createObserverAssistScope(
   settings: ObserverSettingsStore,
   eligible: () => boolean,
 ) {
-  let matchId: string | null | undefined;
+  let matchId: string | null = null;
 
   return {
     projectionSettings: () => ({
       ...settings.settings,
-      enabled: settings.settings.enabled && !settings.receiverPaused && eligible(),
+      enabled: settings.settings.enabled && eligible(),
     }),
     observe(program: ProgramProjection) {
       const map = observerMapScope(program);
       const nextMatch = program.match?.matchId ?? null;
-      if (matchId !== undefined && matchId !== nextMatch) {
-        settings.clearConnection();
+      if (nextMatch !== null) {
+        if (matchId !== null && matchId !== nextMatch) settings.clearConnection();
+        matchId = nextMatch;
       }
-      matchId = nextMatch;
       settings.observeScope(JSON.stringify([matchId, map]));
     },
     subscribe(input: {
       program(): ProgramProjection;
       refresh(): void;
       refreshAssist(): void;
-      resetAssist(): void;
       mapConnectionChanged(): void;
     }) {
       return settings.subscribe((kind) => {
@@ -34,7 +33,6 @@ export function createObserverAssistScope(
           input.refresh();
         } else if (kind === 'map') {
           input.mapConnectionChanged();
-          input.resetAssist();
         } else if (kind !== 'game') {
           input.refreshAssist();
         }

@@ -30,7 +30,7 @@ export const assistPayloadSchema = z.object({
             }),
           }),
         )
-        .max(6),
+        .max(128),
     })
     .optional(),
 });

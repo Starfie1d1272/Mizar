@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MatchContext } from '@mizar/core/match-context';
@@ -11,21 +12,24 @@ import {
   seriesCheckpointIdentity,
 } from '@mizar/core/series-progress';
 import type { TelemetryObservation } from '@mizar/core/telemetry';
-import {
-  MatchContextController,
-  MatchManifestLkgStore,
-  type MatchContextBinding,
-} from '../src/match-context/index.js';
+import type { MatchContextBinding } from '../src/match-context/index.js';
 import { createLocalWebOriginPolicy } from '../src/local-web/origin-policy.js';
 import { registerManagedSourceRoutes } from '../src/match-context/managed-source.js';
 import { registerOperatorCommandRoutes } from '../src/operator/controller.js';
-import { subscribeRuntimeMatchBinding } from '../src/match-context/runtime-binding.js';
 import { OutputService } from '../src/output/service.js';
 import { ReliableOutbox } from '../src/output/reliable-outbox.js';
 import { createProjectionCoordinator } from '../src/projections/projection-coordinator.js';
 import { createProgramRuntime } from '../src/runtime/program-runtime.js';
 import { JsonSeriesProgressCheckpointStore } from '../src/series-progress/checkpoint-store.js';
-import { createCstvSourceManagers } from '../src/telemetry/cstv-source-manager.js';
+import {
+  createCstvSourceManagers,
+  selectCstvSources,
+} from '../src/telemetry/cstv-source-manager.js';
+import { createObserverAssistScope } from '../src/telemetry/observer-assist-scope.js';
+import {
+  registerWorkspaceObserver,
+  WorkspaceObserver,
+} from '../src/telemetry/observer-workspace.js';
 import { ObserverSettingsStore } from '../src/telemetry/observer-settings.js';
 
 type Roster = readonly [readonly string[], readonly string[]];
@@ -685,114 +689,121 @@ describe('Direct match switching & source continuity isolation', () => {
     await runtime.close();
   });
 
-  it('disconnects old observer assist source and blocks old hints on same-map match switch', async () => {
-    const matchA = makeMatch('11111111-1111-4111-8111-111111111116', ['de_mirage'], ROSTER_A);
-    const matchB = makeMatch('22222222-2222-4222-8222-222222222226', ['de_mirage'], ROSTER_B);
-    const dir = makeTempDir('mizar-assist-');
-    const controller = new MatchContextController({
-      lkgStore: new MatchManifestLkgStore({ filePath: join(dir, 'lkg.json') }),
-      initialBinding: makeBinding(matchA),
-    });
-    const runtime = createProgramRuntime('prod-assist');
-    const cstv = createCstvSourceManagers();
-    const settings = new ObserverSettingsStore(undefined);
-    settings.setConnection({
-      earlyEndpoint: '127.0.0.1:27025',
-      programEndpoint: '127.0.0.1:27026',
-      password: 'secret',
-    });
-    const coordinator = createProjectionCoordinator({
-      programRuntime: runtime,
-      cstvSources: cstv,
-      observerSettings: () => ({
-        ...settings.settings,
-        enabled: true,
-        leadSeconds: 5,
-        delaySeconds: 120,
-      }),
-      nowMonotonicMs: () => 5000,
-    });
-    const unsub = subscribeRuntimeMatchBinding(controller, {
-      rehearseEnded: () => {},
-      onMatchChanged: () => settings.clearConnection(),
-      connection: undefined,
-      readStatsActive: () => false,
-      publishBinding: (b) =>
-        coordinator.setMatchContextBinding(b, runtime.bindContext(b?.context, b?.origin)),
-      refreshCues: () => {},
-    });
-
-    expect(settings.configured()).toBeDefined();
-
-    let emitKill: Parameters<typeof cstv.lookahead.subscribeLiveGameEvents>[0] | undefined;
-    const realSubscribe = cstv.lookahead.subscribeLiveGameEvents.bind(cstv.lookahead);
-    vi.spyOn(cstv.lookahead, 'subscribeLiveGameEvents').mockImplementation((listener) => {
-      emitKill = listener;
-      return realSubscribe(listener);
-    });
-    const coordinatorWithSource = createProjectionCoordinator({
-      programRuntime: runtime,
-      cstvSources: cstv,
-      matchContextBinding: controller.getActiveBinding()!,
-      observerSettings: () => ({
-        ...settings.settings,
-        enabled: true,
-        leadSeconds: 5,
-        delaySeconds: 120,
-      }),
-      nowMonotonicMs: () => 5000,
-    });
-    const unsubSource = subscribeRuntimeMatchBinding(controller, {
-      rehearseEnded: () => {},
-      onMatchChanged: () => settings.clearConnection(),
-      connection: undefined,
-      readStatsActive: () => false,
-      publishBinding: (b) =>
-        coordinatorWithSource.setMatchContextBinding(b, runtime.bindContext(b?.context, b?.origin)),
-      refreshCues: () => {},
-    });
-
-    // Simulate an observer-assist kill candidate queued during Match A, then switch to Match B.
-    emitKill?.({
-      kind: 'player-death',
-      receivedAt: '2026-11-29T00:00:05.000Z',
-      receivedMonotonicMs: 5000,
-      mapName: 'de_mirage',
-      roundNumber: 1,
-      weapon: 'ak47',
-      assistedFlash: false,
-      headshot: true,
-      penetratedObjects: 0,
-      noScope: false,
-      throughSmoke: false,
-      attackerBlind: false,
-      attackerInAir: false,
-      victim: { steam64: ROSTER_A[1][0]!, name: 'T1' },
-      attacker: { steam64: ROSTER_A[0][0]!, name: 'CT1' },
-      cursor: {
+  it.each(['restore', 'switch'] as const)(
+    'preserves the observer through a missing binding, then handles %s',
+    async (outcome) => {
+      const matchA = makeMatch('11111111-1111-4111-8111-111111111116', ['de_mirage'], ROSTER_A);
+      const matchB = makeMatch('22222222-2222-4222-8222-222222222226', ['de_mirage'], ROSTER_B);
+      const dir = makeTempDir('mizar-assist-binding-');
+      const driver = fileURLToPath(new URL('./fixtures/observer-child.mjs', import.meta.url));
+      const observer = new WorkspaceObserver(async () => ({
         role: 'lookahead',
-        generation: 1,
-        sequence: 1,
-        receivedAt: '2026-11-29T00:00:05.000Z',
-        receivedMonotonicMs: 5000,
-      },
-    } as never);
+        executable: driver,
+        native: driver,
+        steamApi: driver,
+        hostVersion: 14197,
+        outputDirectory: join(dir, 'observer'),
+      }));
+      const app = Fastify();
+      const settings = new ObserverSettingsStore();
+      await settings.configure({
+        enabled: true,
+        nicknameSource: 'game',
+        leadSeconds: 5,
+        delaySeconds: 120,
+      });
+      const connection = {
+        earlyEndpoint: '127.0.0.30:27020',
+        programEndpoint: '127.0.0.30:27021',
+        password: 'secret',
+      };
+      settings.setConnection(connection);
+      registerWorkspaceObserver(app, observer, 'token', () => true, settings);
+      const scope = createObserverAssistScope(settings, () => true);
+      const runtime = createProgramRuntime('prod-assist');
+      const base = Math.max(performance.now(), 2000);
+      let now = base;
+      let pending = 0;
+      let deliver: Parameters<typeof observer.source.subscribeLiveGameEvents>[0] | undefined;
+      let firstEvent: Parameters<NonNullable<typeof deliver>>[0] | undefined;
+      observer.source.subscribeLiveGameEvents((event) => {
+        firstEvent = event;
+      });
+      const subscribeEvents = observer.source.subscribeLiveGameEvents.bind(observer.source);
+      vi.spyOn(observer.source, 'subscribeLiveGameEvents').mockImplementation((listener) => {
+        deliver = listener;
+        return subscribeEvents(listener);
+      });
+      const coordinator = createProjectionCoordinator({
+        programRuntime: runtime,
+        cstvSources: selectCstvSources(undefined, observer.source),
+        observerSettings: scope.projectionSettings,
+        nowMonotonicMs: () => now,
+        onProjection: (bundle) => scope.observe(bundle.program),
+        onObserverDiagnostics: (diagnostics) => {
+          pending = diagnostics.pending;
+        },
+      });
+      const unsubscribe = scope.subscribe({
+        program: () => coordinator.getCurrent().program,
+        refresh: () => coordinator.refresh(),
+        refreshAssist: () => coordinator.refreshAssist(),
+        mapConnectionChanged: () => {},
+      });
+      const bind = (match: MatchContext | undefined) =>
+        coordinator.setMatchContextBinding(
+          match ? makeBinding(match) : undefined,
+          runtime.bindContext(match, match ? 'online' : undefined),
+        );
+      try {
+        bind(matchA);
+        coordinator.afterRuntimeMutation(
+          runtime.acceptObservation(makeObservation(1, 'de_mirage', ROSTER_A, 0, 0, 'warmup')),
+        );
+        await observer.start(process.execPath, connection.earlyEndpoint, connection.password);
+        await vi.waitFor(() => expect(pending).toBe(1));
+        const stop = vi.spyOn(observer, 'stop');
+        now = firstEvent!.cursor.observedMonotonicMs + 116_000;
+        coordinator.refreshAssist();
+        const before = coordinator.getCurrent().assist.observer!.hints[0]!.remainingSeconds;
+        bind(undefined);
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(settings.configured()).toEqual(connection);
+        expect(stop).not.toHaveBeenCalled();
+        expect(observer.view().active).toBe(true);
+        now += 1000;
+        coordinator.refreshAssist();
+        expect(coordinator.getCurrent().assist.observer!.hints[0]!.remainingSeconds).toBeCloseTo(
+          before - 1,
+        );
 
-    await controller.clearActive();
-    coordinatorWithSource.setMatchContextBinding(
-      makeBinding(matchB),
-      runtime.bindContext(matchB, 'online'),
-    );
-    expect(settings.configured()).toBeUndefined();
-    expect(coordinatorWithSource.getCurrent().assist.observer?.hints ?? []).toEqual([]);
-
-    unsubSource?.();
-    await coordinatorWithSource.close();
-
-    unsub?.();
-    await coordinator.close();
-    await runtime.close();
-  });
+        if (outcome === 'restore') {
+          bind(matchA);
+          expect(settings.configured()).toEqual(connection);
+          expect(stop).not.toHaveBeenCalled();
+          expect(observer.view().active).toBe(true);
+          expect(firstEvent).toBeDefined();
+          deliver!({
+            ...firstEvent!,
+            cursor: { ...firstEvent!.cursor, sequence: 99, sourceArrivalMonotonicMs: now },
+          });
+          expect(pending).toBe(2);
+        } else {
+          bind(matchB);
+          expect(settings.configured()).toBeUndefined();
+          expect(pending).toBe(0);
+          await vi.waitFor(() => expect(stop).toHaveBeenCalled());
+          expect(coordinator.getCurrent().assist.observer?.hints ?? []).toEqual([]);
+        }
+      } finally {
+        unsubscribe();
+        await coordinator.close();
+        await app.close();
+        await observer.close();
+        await runtime.close();
+      }
+    },
+  );
 
   it('keeps A isolated across A -> B -> C chained switches and brief disconnect/restore, then restores on A', async () => {
     const matchA = makeMatch('11111111-1111-4111-8111-111111111117', ['de_mirage'], ROSTER_A);

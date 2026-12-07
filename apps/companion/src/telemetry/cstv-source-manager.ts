@@ -49,7 +49,6 @@ export interface CstvSourceManager<R extends GameEventSourceRole = GameEventSour
   getSnapshot(): CstvSourceSnapshot<R>;
   subscribe(listener: () => void): () => void;
   subscribeLiveGameEvents(listener: (event: RoleScopedGameEventObservation<R>) => void): () => void;
-  subscribeTimelineReset?(listener: () => void): () => void;
 }
 
 export interface ObserverSourceManager<R extends GameEventSourceRole> extends CstvSourceManager<R> {
@@ -74,7 +73,6 @@ class DefaultCstvSourceManager<R extends GameEventSourceRole> implements Observe
   private readonly liveGameEventListeners = new Set<
     (event: RoleScopedGameEventObservation<R>) => void
   >();
-  private readonly timelineResetListeners = new Set<() => void>();
   private state: CstvSourceState;
   private generation = 0;
   private lastReceiveMonotonicMs: number | undefined;
@@ -161,11 +159,6 @@ class DefaultCstvSourceManager<R extends GameEventSourceRole> implements Observe
   ): () => void {
     this.liveGameEventListeners.add(listener);
     return () => this.liveGameEventListeners.delete(listener);
-  }
-
-  subscribeTimelineReset(listener: () => void): () => void {
-    this.timelineResetListeners.add(listener);
-    return () => this.timelineResetListeners.delete(listener);
   }
 
   disconnectObserver(reason: 'failed' | 'ended'): void {
@@ -290,13 +283,6 @@ class DefaultCstvSourceManager<R extends GameEventSourceRole> implements Observe
     const name = row.name;
     if (typeof name !== 'string') return;
     if (name === 'begin_new_match' || name === 'round_announce_warmup') {
-      for (const listener of [...this.timelineResetListeners]) {
-        try {
-          listener();
-        } catch {
-          this.recordDiagnostic({ code: 'event-sink-failed' });
-        }
-      }
       this.notifySnapshotChanged();
       return;
     }

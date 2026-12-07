@@ -34,7 +34,7 @@ test('next-map connect allows reusing GoTV endpoints and reuses the accepted req
   assert.deepEqual(settings.configured(), original);
 });
 
-test('managed v3 keeps channel, world, residenceUs, and timeline reset authority', async () => {
+test('managed v3 keeps channel, world and residenceUs', async () => {
   const manager = createObserverSourceManager({
     role: 'lookahead',
     clock: { now: () => ({ observedAt: new Date().toISOString(), observedMonotonicMs: 1000 }) },
@@ -43,9 +43,7 @@ test('managed v3 keeps channel, world, residenceUs, and timeline reset authority
     await readFile(new URL('./fixtures/observer-event.json', import.meta.url), 'utf8'),
   );
   const seen: number[] = [];
-  let resets = 0;
   manager.subscribeLiveGameEvents(({ cursor }) => seen.push(cursor.sequence));
-  manager.subscribeTimelineReset?.(() => resets++);
   manager.start();
   const write = (sequence: number, row: object, channel = 1, world = 1) =>
     manager.consumeObserverRecord({ ...row, sequence, channel, world });
@@ -79,7 +77,6 @@ test('managed v3 keeps channel, world, residenceUs, and timeline reset authority
     fields: {},
     players: {},
   });
-  assert.equal(resets, 1);
 
   write(6, { kind: 'discontinuity', scope: 'world' }, 1, 2);
   write(7, fixture, 1, 2);
@@ -172,7 +169,39 @@ test('exit code 0 without report is not failure, while exit code 2 is failure', 
   assert.equal(cliResult.failed, true);
 });
 
-test('end-to-end: map 1 hints with reconnect -> map 1 ends -> new observer process for map 2 -> begin_new_match clears buffer', async (t) => {
+test('terminal reports retain session decode totals independently of the last health window', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'mizar-observer-report-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const driver = fileURLToPath(new URL('./fixtures/observer-child.mjs', import.meta.url));
+  const run = async (address: string) => {
+    const observer = startObserverProcess({
+      role: 'lookahead',
+      executable: driver,
+      native: driver,
+      steamApi: driver,
+      outputDirectory: join(root, randomUUID()),
+      hostVersion: 14197,
+      endpoint: `${address}:27020`,
+      password: 'pw',
+    });
+    t.after(() => observer.stop());
+    return (await observer.closed).terminal;
+  };
+
+  const current = await run('127.0.0.32');
+  assert.equal(current.report, 'received');
+  assert.equal(current.sessionDecodeUs, 12345);
+  assert.equal(current.sessionDecodeMaxUs, 789);
+  assert.equal(current.supervisor?.decodeUs, undefined);
+  assert.equal(current.supervisor?.decodeMaxUs, undefined);
+
+  const old = await run('127.0.0.10');
+  assert.equal(old.report, 'received');
+  assert.equal(old.sessionDecodeUs, undefined);
+  assert.equal(old.sessionDecodeMaxUs, undefined);
+});
+
+test('end-to-end: map tails survive reconnection and begin_new_match', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'mizar-observer-e2e-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const driver = fileURLToPath(new URL('./fixtures/observer-child.mjs', import.meta.url));
@@ -228,7 +257,6 @@ test('end-to-end: map 1 hints with reconnect -> map 1 ends -> new observer proce
     program: () => coordinator.getCurrent().program,
     refresh: () => coordinator.refresh(),
     refreshAssist: () => coordinator.refreshAssist(),
-    resetAssist: () => coordinator.resetObserverAssist(),
     mapConnectionChanged: () => {},
   });
   t.after(unsubscribeScope);
@@ -295,10 +323,10 @@ test('end-to-end: map 1 hints with reconnect -> map 1 ends -> new observer proce
   nowMs = baseMs + 118_000;
   coordinator.afterRuntimeMutation(programRuntime.acceptObservation(gsiFrame(3, 'de_mirage', 0)));
   await observer.start(process.execPath, '127.0.0.30:27020', 'pw2');
-  for (let i = 0; i < 50 && (latestDiagnostics?.pending ?? 0) < 1; i++) await delay(10);
+  for (let i = 0; i < 50 && (latestDiagnostics?.acceptedDeaths ?? 0) < 3; i++) await delay(10);
   assert.equal(
     latestDiagnostics?.pending,
-    1,
+    3,
     JSON.stringify({
       health: observer.source.getHealth(),
       diag: observer.source.getRecentDiagnostics(),
@@ -316,8 +344,7 @@ test('end-to-end: map 1 hints with reconnect -> map 1 ends -> new observer proce
     JSON.stringify({ latestDiagnostics, assist: coordinator.getCurrent().assist }),
   );
 
-  // 3. Process 2 emits begin_new_match -> subscribeTimelineReset clears buffer via ProjectionCoordinator.
-  for (let i = 0; i < 50 && (latestDiagnostics?.pending ?? 0) > 0; i++) await delay(15);
-  assert.equal(latestDiagnostics?.pending, 0);
-  assert.equal(coordinator.getCurrent().assist.observer?.hints.length, 0);
+  // A new match announcement must not clear the pending timeline.
+  await delay(100);
+  assert.ok((latestDiagnostics?.pending ?? 0) > 0);
 });

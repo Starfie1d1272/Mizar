@@ -61,6 +61,8 @@ export interface ObserverAttemptEvidence {
   readonly world?: number | undefined;
   readonly lastOutputSequence?: number;
   readonly reconnects?: number | undefined;
+  readonly sessionDecodeUs?: number | undefined;
+  readonly sessionDecodeMaxUs?: number | undefined;
   readonly supervisor?: ReturnType<typeof supervisorHealth>;
 }
 
@@ -139,6 +141,8 @@ function v3Report(input: unknown, password: string) {
   const channel = integer(row.channel);
   const world = integer(row.world);
   const reconnects = integer(row.reconnects);
+  const sessionDecodeUs = integer(row.sessionDecodeUs);
+  const sessionDecodeMaxUs = integer(row.sessionDecodeMaxUs);
   return {
     report: 'received' as const,
     outcome: row.outcome as 'closed' | 'stopped' | 'failed',
@@ -148,6 +152,8 @@ function v3Report(input: unknown, password: string) {
     ...(channel === undefined ? {} : { channel }),
     ...(world === undefined ? {} : { world }),
     ...(reconnects === undefined ? {} : { reconnects }),
+    ...(sessionDecodeUs === undefined ? {} : { sessionDecodeUs }),
+    ...(sessionDecodeMaxUs === undefined ? {} : { sessionDecodeMaxUs }),
     ...(phase ? { phase } : {}),
     ...(nativeBootCode === undefined ? {} : { nativeBootCode }),
     ...(steamInitResult === undefined ? {} : { steamInitResult }),
@@ -520,9 +526,6 @@ export function startObserverProcess<R extends GameEventSourceRole>(
     getSnapshot: () => manager.getSnapshot(),
     subscribe: (listener) => manager.subscribe(listener),
     subscribeLiveGameEvents: (listener) => manager.subscribeLiveGameEvents(listener),
-    ...(manager.subscribeTimelineReset
-      ? { subscribeTimelineReset: (listener) => manager.subscribeTimelineReset!(listener) }
-      : {}),
   };
   return { ...owner, source, health: diagnostics.health };
 }
