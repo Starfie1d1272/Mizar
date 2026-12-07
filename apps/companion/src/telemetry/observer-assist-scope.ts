@@ -6,7 +6,7 @@ export function createObserverAssistScope(
   settings: ObserverSettingsStore,
   eligible: () => boolean,
 ) {
-  let matchId: string | null | undefined;
+  let matchId: string | null = null;
 
   return {
     projectionSettings: () => ({
@@ -16,10 +16,10 @@ export function createObserverAssistScope(
     observe(program: ProgramProjection) {
       const map = observerMapScope(program);
       const nextMatch = program.match?.matchId ?? null;
-      if (matchId !== undefined && matchId !== nextMatch) {
-        settings.clearConnection();
+      if (nextMatch !== null) {
+        if (matchId !== null && matchId !== nextMatch) settings.clearConnection();
+        matchId = nextMatch;
       }
-      matchId = nextMatch;
       settings.observeScope(JSON.stringify([matchId, map]));
     },
     subscribe(input: {

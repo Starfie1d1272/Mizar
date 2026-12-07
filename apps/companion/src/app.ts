@@ -539,7 +539,6 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
   });
   const unsubscribeMatchBinding = subscribeRuntimeMatchBinding(matchContextController, {
     rehearseEnded: () => rehearsal?.exitFixtureRuntimeState(),
-    onMatchChanged: () => observer.settings.clearConnection(),
     connection: options.rivalhubConnection,
     readStatsActive: production.statsActive,
     publishBinding: (binding) => {
