@@ -740,7 +740,10 @@ it.each([false, true])(
     const bp = { get: () => ({ state: 'hidden' }), setPaused: () => {} };
     const takes: ProgramSceneId[] = [];
     let queuedTakeStarted = false;
-    const releaseTake = Promise.withResolvers<void>();
+    let releaseTake!: () => void;
+    const pendingTake = new Promise<void>((resolve) => {
+      releaseTake = resolve;
+    });
     const managed = () => adapter.collectionState === 'managed';
     const controller = new ProgramSceneController(
       projection as never,
@@ -748,7 +751,7 @@ it.each([false, true])(
       async (id, options) => {
         if (id === 'intermap') {
           queuedTakeStarted = true;
-          await releaseTake.promise;
+          await pendingTake;
         }
         if (options.valid?.()) takes.push(id);
       },
@@ -766,19 +769,48 @@ it.each([false, true])(
     await store.load();
     await store.update((state) => {
       state.sources.bgm = 'bgm';
+      state.sources.stinger = 'stinger';
     });
     const provider = new ObsMusicProvider(f.store, undefined, managed);
+    let musicPhaseOverride: 'gameplay' | undefined;
     const music = new MusicDirector(store, provider, () => ({
       program,
-      phase: controller.programPhase(),
+      phase: musicPhaseOverride ?? controller.programPhase(),
       active: controller.get().observedActive ?? 'waiting',
       production: true,
     }));
     cleanups.push(() => music.close());
-    f.state.inputs = [{ inputName: '音乐', inputUuid: 'bgm', inputKind: 'ffmpeg_source' }];
+    f.state.inputs = [
+      { inputName: '音乐', inputUuid: 'bgm', inputKind: 'ffmpeg_source' },
+      { inputName: '一次性音乐', inputUuid: 'stinger', inputKind: 'ffmpeg_source' },
+    ];
     await adapter.outputStatus(false);
     expect(managed()).toBe(true);
     await music.tick();
+    const routing = new ObsAudioRouting(f.path + '.audio-routing.json');
+    const initialRouting = await routing.preferences();
+    await routing.save(initialRouting, {
+      ...initialRouting,
+      mode: 'independent',
+      bindings: {
+        ...initialRouting.bindings,
+        game: {
+          inputUuid: 'game',
+          inputKind: 'wasapi_process_output_capture',
+          endpoint: `ws://127.0.0.1:${(await f.store.read()).port}`,
+          collection: OBS_COLLECTION,
+        },
+      },
+    });
+    const gameAudio = new GameAudioController(
+      routing,
+      f.store,
+      f.path + '.game-audio.json',
+      managed,
+    );
+    cleanups.push(async () => gameAudio.close());
+    await gameAudio.load();
+    await gameAudio.configure({ mode: 'mute' }, gameAudio.status().revision);
     if (manual) expect(controller.setManual(controller.get().revision)).toBe(true);
     else controller.obsProgramChanged('manual', 'waiting');
     await director.tick();
@@ -787,10 +819,21 @@ it.each([false, true])(
       ? undefined
       : controller.selectAutomatic('intermap', controller.get().revision, () => true);
     if (staleTake) await vi.waitFor(() => expect(queuedTakeStarted).toBe(true));
+    musicPhaseOverride = 'gameplay';
+    music.opening('opening:expired', {
+      id: `${'a'.repeat(64)}.mp3`,
+      name: '开场音乐',
+      startMs: 0,
+      endMs: null,
+    });
+    musicPhaseOverride = undefined;
     f.writes.length = 0;
+    const callsBeforeSwitch = f.state.calls.length;
     f.notify('CurrentSceneCollectionChanging', { sceneCollectionName: OBS_COLLECTION });
     await vi.waitFor(() => expect(adapter.collectionState).toBe('switching'));
-    releaseTake.resolve();
+    gameAudio.tick('halftime');
+    await gameAudio.manual(async () => {});
+    releaseTake();
     if (staleTake) expect(await staleTake).toMatchObject({ ok: false, cancelled: true });
     await director.tick();
     await music.tick();
@@ -812,6 +855,9 @@ it.each([false, true])(
     };
     const mediaReads = f.state.calls.filter((rpc) => rpc === 'GetMediaInputStatus').length;
     adapter.startRecovery();
+    gameAudio.tick('halftime');
+    await gameAudio.manual(async () => {});
+    await expect(adapter.setBpCompactVisible(true)).rejects.toThrow();
     await controller.reconcileObs(() => true);
     await director.tick();
     await music.tick();
@@ -825,6 +871,11 @@ it.each([false, true])(
     expect(music.get()).toMatchObject({ held: false, failure: null });
     expect(f.state.calls.filter((rpc) => rpc === 'GetMediaInputStatus')).toHaveLength(mediaReads);
     expect(f.writes).toEqual([]);
+    expect(
+      f.state.calls
+        .slice(callsBeforeSwitch)
+        .filter((rpc) => /^(Set|Create|Remove|Start|Stop|Trigger)/.test(rpc)),
+    ).toEqual([]);
     expect(takes).toEqual([]);
     expect(events).not.toContain('music_operation_failed');
     expect(diagnostics).toEqual([]);
@@ -838,7 +889,10 @@ it.each([false, true])(
     await vi.waitFor(() => expect(adapter.collectionState).toBe('switching'));
     f.state.collection = OBS_COLLECTION;
     f.state.scene = '赛前等待';
-    f.state.inputs = [{ inputName: '音乐', inputUuid: 'bgm', inputKind: 'ffmpeg_source' }];
+    f.state.inputs = [
+      { inputName: '音乐', inputUuid: 'bgm', inputKind: 'ffmpeg_source' },
+      { inputName: '一次性音乐', inputUuid: 'stinger', inputKind: 'ffmpeg_source' },
+    ];
     f.notify('CurrentSceneCollectionChanged', { sceneCollectionName: OBS_COLLECTION });
     await vi.waitFor(() => expect(adapter.collectionState).toBe('managed'));
     expect(f.state.inputListReads).toBeGreaterThan(inputReads);
@@ -847,6 +901,10 @@ it.each([false, true])(
     await music.tick();
     expect(takes).toEqual(manual ? [] : ['gameplay']);
     expect(music.get().held).toBe(manual);
+    expect(store.state.consumed).not.toContain('opening:expired');
+    expect(store.state.stinger).toBeNull();
+    expect(f.state.calls.slice(callsBeforeSwitch)).not.toContain('TriggerMediaInputAction');
+    if (manual) expect(store.state.holdReason).toBe('stop');
     expect(director.get().intent).toBe(manual ? 'manual' : 'auto');
     expect(f.writes).not.toContain('SetCurrentSceneCollection');
   },
