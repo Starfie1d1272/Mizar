@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { projectPublicRadarFrame } from '@mizar/radar';
 
+import { canonicalizeCs2MapName } from '@mizar/core/map-name';
 import { completedSeriesMapForProgram } from '@mizar/core/projection';
 import {
   parseLiveSnapshotV1,
@@ -271,6 +272,26 @@ export function extractMapRosterSnapshot(bundle: ProjectionBundle): MapRosterSna
   };
 }
 
+export function plannedMapForStart(
+  program: ProjectionBundle['program'],
+  binding: MatchContextBinding | undefined,
+) {
+  if (program.series?.bindingState !== 'bound' || program.map.name === null) return undefined;
+  const current = program.series.maps.find(
+    (map) => map.mapOrder === program.series?.currentMapOrder,
+  );
+  const mapName = canonicalizeCs2MapName(program.map.name);
+  if (!current?.mapId || !mapName || canonicalizeCs2MapName(current.mapName) !== mapName)
+    return undefined;
+  return binding?.context.maps.find(
+    (map) =>
+      map.mapId === current.mapId &&
+      map.mapOrder === current.mapOrder &&
+      map.completedAt == null &&
+      canonicalizeCs2MapName(map.mapName) === mapName,
+  );
+}
+
 export function buildReliableEventV2(input: {
   readonly kind: ReliableEventKindV2;
   readonly bundle: ProjectionBundle;
@@ -333,8 +354,11 @@ export function buildReliableEventV2(input: {
     input.kind === 'map_ended' ? (observedEnd ?? entrantRelativeMapResult(bundle)) : null;
   if (input.kind === 'map_ended' && mapResult === null) return null;
 
-  const mapId = mapResult?.mapId ?? currentMap?.mapId ?? null;
-  const mapName = mapResult?.mapName ?? bundle.program.map.name;
+  const plannedStart =
+    input.kind === 'map_ended' ? undefined : plannedMapForStart(bundle.program, binding);
+  if (input.kind !== 'map_ended' && plannedStart === undefined) return null;
+  const mapId = plannedStart?.mapId ?? mapResult?.mapId ?? currentMap?.mapId ?? null;
+  const mapName = plannedStart?.mapName ?? mapResult?.mapName ?? bundle.program.map.name;
   const sameCurrentMap = mapResult === null || bundle.program.map.name === mapResult.mapName;
   const roster =
     input.roster ??

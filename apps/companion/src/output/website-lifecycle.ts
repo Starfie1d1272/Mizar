@@ -61,9 +61,13 @@ export function createWebsiteOutput({
     production: Pick<ReturnType<typeof createProduction>, 'isTrialPending' | 'get'>;
   };
   let peers: RuntimePeers | undefined;
-  const isCurrentOnlineMatch = (matchId: string) => {
+  const useRivalHubLive = (matchId: string) => {
     const binding = options.readBinding();
-    return binding?.origin === 'online' && binding.context.matchId === matchId;
+    return (
+      connection?.view().paired === true &&
+      binding?.origin === 'online' &&
+      binding.context.matchId === matchId
+    );
   };
   const outbox =
     options.reliableOutboxPath === undefined
@@ -105,8 +109,10 @@ export function createWebsiteOutput({
             },
           },
           liveSink: {
+            getSendDelayMs: (snapshot) =>
+              useRivalHubLive(snapshot.matchId) ? connection.liveSendDelayMs() : 0,
             send: (snapshot) =>
-              connection.view().paired && isCurrentOnlineMatch(snapshot.matchId)
+              useRivalHubLive(snapshot.matchId)
                 ? connection.sendLive(snapshot)
                 : (options.liveSink?.send(snapshot) ?? Promise.resolve()),
           },

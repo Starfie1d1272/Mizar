@@ -57,6 +57,7 @@ export function createProgramScenes(
             result: 'confirmed',
           });
         } catch (error) {
+          if (options.valid?.() === false) throw error;
           const detail = error as { code?: unknown; message?: unknown } | null;
           const reason =
             typeof detail?.code === 'number' || typeof detail?.code === 'string'
@@ -83,6 +84,7 @@ export function createProgramScenes(
     obs && ((visible, valid) => obs.setBpCompactVisible(visible, valid)),
     readBpPresentationMode,
     () => obs?.gameBackgroundReady() ?? Promise.resolve(false),
+    () => !obs || obs.collectionState === 'managed',
   );
 }
 

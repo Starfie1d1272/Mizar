@@ -213,6 +213,9 @@ function SummaryBoard({ data, scene }: { data: ProgramPresentation; scene: Progr
                   <Media src={player.avatarUrl} fallback={(player.name ?? '?').slice(0, 1)} />
                 </div>
                 <strong className="summary-player-name">{player.name ?? 'UNKNOWN PLAYER'}</strong>
+                {player.identityPending ? (
+                  <span className="summary-player-identity">身份待核对</span>
+                ) : null}
                 <div className="summary-player-stats" aria-label="Kills / Deaths">
                   <span>{number(player.statistics.scoreboard.kills.value)}</span>
                   <span className="summary-stat-separator" aria-hidden="true">
@@ -351,6 +354,17 @@ function MapResult({ data }: { data: ProgramPresentation }) {
 function summaryForScene(data: ProgramPresentation, scene: ProgramSceneId) {
   if (scene === 'halftime') return data.halftime;
   const snapshot = data.completed.at(-1);
+  if (
+    scene === 'intermap' &&
+    data.intermap &&
+    data.intermap.mapOrder >= (snapshot?.mapOrder ?? 0)
+  ) {
+    const { intermap } = data;
+    const score = data.series?.maps.find(
+      (map) => map.mapOrder === intermap.mapOrder && map.mapName === intermap.mapName,
+    )?.finalScore;
+    return score ? { ...intermap, score } : intermap;
+  }
   if (snapshot) return snapshot;
   const completed = data.series?.maps
     .filter((map) => map.status === 'completed' && map.finalScore)

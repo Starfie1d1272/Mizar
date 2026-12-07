@@ -47,6 +47,7 @@ export interface MusicDevice {
 
 export interface MusicDeviceProvider {
   readonly collectionRevision?: number;
+  readonly managed?: boolean;
   session<T>(run: (device: MusicDevice, epoch: number) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }

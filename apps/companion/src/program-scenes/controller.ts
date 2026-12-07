@@ -11,6 +11,7 @@ import {
 } from '@mizar/protocol/program-scenes';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
 import type { BpSession } from '../bp/controller.js';
+import type { ObsProgramObservation } from '../obs/adapter.js';
 import { ObsActionError } from '../obs/action-error.js';
 import { ObsExitSafetyError, type ObsSceneSwitchOptions } from '../obs/reconcile.js';
 import { ObsVideoError } from '../obs/video-transaction.js';
@@ -69,7 +70,7 @@ export class ProgramSceneController {
   }
 
   automaticReassertNeeded(): boolean {
-    return this.obsReconciliationNeeded || this.obsSceneUnknown;
+    return this.obsSceneUnknown;
   }
 
   controlValid(): () => boolean {
@@ -90,7 +91,7 @@ export class ProgramSceneController {
       if (!director || !valid() || !(await director.setWarmupScene(scene, valid)))
         return { ok: false as const, message: '播出状态已变化，请核对后重试。' };
       this.revision = randomUUID();
-      if (!director.canApplyWarmupScene()) return { ok: true as const };
+      if (!this.obsWritesAllowed() || !director.canApplyWarmupScene()) return { ok: true as const };
       const result = await this.selectSerial(
         scene,
         this.revision,
@@ -115,8 +116,6 @@ export class ProgramSceneController {
   private introRevision: string | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   private automaticSwitch: AbortController | undefined;
-  private obsReconciliationNeeded = false;
-  private obsReconnectPending = false;
   private obsSceneUnknown = false;
   private obsReconciliation: Promise<void> | undefined;
   private nextObsReconciliation = 0;
@@ -139,28 +138,23 @@ export class ProgramSceneController {
     private readonly switchBpCompact?: (visible: boolean, valid?: () => boolean) => Promise<void>,
     private readonly bpPresentationMode: () => 'full' | 'compact' = () => 'full',
     private readonly gameBackgroundReady: () => Promise<boolean> = () => Promise.resolve(false),
+    readonly obsWritesAllowed: () => boolean = () => true,
   ) {}
 
-  /** External scene Takes and transport observations have distinct control effects. */
-  obsProgramChanged(
-    kind: 'changed' | 'disconnected' | 'manual' | 'reconnected' = 'changed',
-    scene?: ProgramSceneId | null,
-  ): void {
+  /** Only a scene Take within the managed collection counts as a temporary takeover. */
+  obsProgramChanged(kind: ObsProgramObservation, scene?: ProgramSceneId | null): void {
     this.interruptAutomatic();
-    if (kind === 'disconnected') this.obsReconnectPending = true;
-    if (kind === 'disconnected' || kind === 'changed') {
-      this.obsReconciliationNeeded = true;
+    this.revision = randomUUID();
+    if (kind === 'disconnected' || kind === 'suspended') {
+      this.obsSceneUnknown = true;
       return;
     }
-    this.obsReconnectPending = false;
-    this.obsReconciliationNeeded = false;
     this.obsSceneUnknown = scene == null;
     if (scene && scene !== this.active) {
       if (this.active === 'bp') this.bpSession.finishSceneExit();
       this.active = scene;
     }
     if (kind === 'manual') this.director?.takeOver();
-    this.revision = randomUUID();
   }
 
   obsConfigurationChanged(): void {
@@ -168,40 +162,37 @@ export class ProgramSceneController {
   }
 
   reconcileObs(productionValid: () => boolean, now = performance.now()): Promise<void> {
-    if (this.obsReconciliation) return Promise.resolve();
+    const needsCleanup = () => this.bpCompactTarget === 'managed' && this.bpCompact === 'unknown';
     if (
-      !this.obsReconciliationNeeded ||
-      this.obsReconnectPending ||
-      this.obsSceneUnknown ||
-      this.director?.isHeld() ||
+      this.obsReconciliation ||
+      !needsCleanup() ||
+      !this.obsWritesAllowed() ||
       !productionValid() ||
       now < this.nextObsReconciliation
     )
       return Promise.resolve();
-    const result = this.queue.then(async () => {
-      const current = this.controlValid();
-      const revision = this.revision;
-      const valid = () =>
-        productionValid() && current() && revision === this.revision && !this.director?.isHeld();
-      if (!valid() || !this.switchObs) return;
-      const target = this.active === 'bp' && this.bpCompact === 'on' ? 'gameplay' : this.active;
-      await this.switchObs(target, {
-        transition: programTransition(target, target, true),
-        reconcileCollection: true,
-        valid,
-      });
-      if (valid()) this.obsReconciliationNeeded = false;
+    const current = this.controlValid();
+    const valid = () => current() && productionValid() && this.obsWritesAllowed();
+    const result = this.enqueueSerial(async () => {
+      if (!valid() || !needsCleanup() || !this.switchBpCompact) return;
+      try {
+        await this.switchBpCompact(false, valid);
+      } catch (error) {
+        if (valid()) throw error;
+      }
+      if (!valid()) return;
+      this.bpCompact = 'off';
+      this.bpFallbackReason = null;
     });
-    this.queue = result.catch(() => undefined);
     this.obsReconciliation = result.finally(() => {
       this.obsReconciliation = undefined;
-      this.nextObsReconciliation = performance.now() + 5000;
+      this.nextObsReconciliation = current() ? performance.now() + 5000 : 0;
     });
     return this.obsReconciliation;
   }
 
   automaticBlockedReason(id: ProgramSceneId): string | null {
-    return this.obsReconnectPending ? '等待 OBS 确认当前画面。' : this.blockedReason(id, true);
+    return this.blockedReason(id, true);
   }
 
   private blockedReason(id: ProgramSceneId, automatic = false): string | null {
@@ -235,9 +226,14 @@ export class ProgramSceneController {
     if (id === 'map_result' || id === 'intermap') {
       if (!automatic && completed) return null;
       if (automatic) {
-        if (!completed && !isRehearsal) return '尚无已确认的单图结果。';
         if (id === 'intermap' && series?.status === 'completed' && !isRehearsal)
           return '整场比赛已结束。';
+        if (
+          !completed &&
+          !isRehearsal &&
+          !(id === 'intermap' && this.director?.hasObservedIntermap())
+        )
+          return '尚无已确认的单图结果。';
         return null;
       }
     }
@@ -264,7 +260,7 @@ export class ProgramSceneController {
     return programSceneStateSchema.parse({
       schemaVersion: 'mizar.program-scenes.v1',
       active: this.active,
-      ...(this.obsSceneUnknown || this.obsReconciliationNeeded
+      ...(this.obsSceneUnknown || !this.obsWritesAllowed()
         ? { observedActive: null }
         : { observedActive: this.active }),
       bpCompact: this.bpCompact,
@@ -298,8 +294,9 @@ export class ProgramSceneController {
       const cleanup = this.queue.then(async () => {
         try {
           if (this.bpCompactTarget === 'managed') {
+            if (!this.obsWritesAllowed()) return;
             if (!this.switchBpCompact) throw new Error('OBS 状态待确认。');
-            await this.switchBpCompact(false);
+            await this.switchBpCompact(false, this.obsWritesAllowed);
           }
           this.bpCompact = 'off';
         } catch {
@@ -342,7 +339,6 @@ export class ProgramSceneController {
     if (!this.compactPreparing && (this.bpCompactTarget !== 'managed' || this.bpCompact === 'off'))
       return;
     if (!preservePlayback || this.active !== 'bp') this.bpSession.finishSceneExit();
-    if (preservePlayback) this.obsReconciliationNeeded = true;
     this.bpCompact = 'unknown';
     this.bpFallbackReason = '紧凑 BP 状态待核对，请检查 OBS。';
     this.revision = randomUUID();
@@ -359,7 +355,7 @@ export class ProgramSceneController {
       const actualTarget = visible ? target : this.bpCompactTarget;
       if (visible && this.bpCompact !== 'off' && actualTarget !== this.bpCompactTarget)
         return { ok: false as const, message: '请先关闭当前底栏再切换输出。' };
-      if (actualTarget === 'managed' && !this.switchBpCompact)
+      if (actualTarget === 'managed' && (!this.switchBpCompact || !this.obsWritesAllowed()))
         return { ok: false as const, message: 'OBS 未配置，无法确认底栏状态。' };
       if (
         visible &&
@@ -446,6 +442,12 @@ export class ProgramSceneController {
               : this.switchObs?.(target, options)
         : this.switchObs;
     const valid = () => current() && (automaticValid?.() ?? true);
+    if (!exiting && !this.obsWritesAllowed())
+      return {
+        ok: false as const,
+        cancelled: automaticValid !== undefined,
+        message: '请先在 OBS 切回「Mizar 制播」。',
+      };
     if (!valid())
       return {
         ok: false as const,
@@ -531,20 +533,24 @@ export class ProgramSceneController {
         if (!valid() || expectedRevision !== this.revision || this.blockedReason(id) !== null) {
           if (restartedBp) this.bpSession.finishSceneExit();
           await restoreCurrent();
-          return { ok: false as const, message: '播出状态已变化，请核对后重试。' };
+          return {
+            ok: false as const,
+            cancelled: automaticValid !== undefined && !valid(),
+            message: '播出状态已变化，请核对后重试。',
+          };
         }
         if (id === 'bp') {
           if (replayBp) this.bpSession.replay();
           else if (restartedBp) this.bpSession.command('play', this.bpSession.get().revision);
         }
         this.obsSceneUnknown = false;
-        this.obsReconciliationNeeded = false;
         this.revision = randomUUID();
       } catch (error) {
         if (restartedBp) this.bpSession.finishSceneExit();
         await restoreCurrent();
         return {
           ok: false as const,
+          cancelled: automaticValid !== undefined && !valid(),
           message:
             error instanceof ObsExitSafetyError
               ? error.message
@@ -682,7 +688,6 @@ export class ProgramSceneController {
         if (id !== 'bp') this.bpFallbackReason = null;
         this.active = id;
         this.obsSceneUnknown = false;
-        this.obsReconciliationNeeded = false;
         this.revision = nextRevision;
         if (id === 'matchup') this.introRevision = nextRevision;
       } catch (error) {

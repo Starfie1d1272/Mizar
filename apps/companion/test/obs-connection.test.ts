@@ -92,6 +92,7 @@ async function obsServer(password?: string) {
         GetVirtualCamStatus: { outputActive: false },
         GetSceneCollectionList: { currentSceneCollectionName: 'Mizar 制播' },
         GetCurrentProgramScene: { currentProgramSceneName: '赛前等待' },
+        GetInputList: { inputs: [] },
         GetSceneList: { scenes: [], currentProgramSceneName: '赛前等待' },
       };
       const reply = () =>

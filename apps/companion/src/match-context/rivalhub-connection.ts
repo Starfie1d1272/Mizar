@@ -735,6 +735,10 @@ export class RivalHubConnection {
     return this.eventTransport.sendLive(snapshot);
   }
 
+  liveSendDelayMs(): number {
+    return this.eventTransport.liveSendDelayMs();
+  }
+
   sendReliableV2(event: ReliableEventV2, signal?: AbortSignal): Promise<ReliableDeliveryResult> {
     return this.eventTransport.sendReliableV2(event, signal);
   }

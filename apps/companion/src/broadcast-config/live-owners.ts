@@ -79,8 +79,10 @@ export function registerBroadcastOwners(
     (stage, evidence) => options.record(stage, evidence),
     options.builtinMusicPack,
   );
-  const musicProvider = new ObsMusicProvider(obsConfigStore, () =>
-    music.noteMonitorSettingsChanged(),
+  const musicProvider = new ObsMusicProvider(
+    obsConfigStore,
+    () => music.noteMonitorSettingsChanged(),
+    sceneController.obsWritesAllowed,
   );
   const music = new MusicDirector(musicStore, musicProvider, () => ({
     program: projectionCoordinator.getCurrent().program,

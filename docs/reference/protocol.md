@@ -119,7 +119,7 @@ LAN 仅开放 `program/radar/program-cue`，协议发现也只列可访问通道
 RivalHub 另有业务确认：
 
 - LIVE 必须 `accepted:true` 才表示网站接受。`delivery_dropped`、`frame_expired` 和 `contended` 属于正常丢帧。新的成功回执清除持续未接收状态。授权或来源权威拒绝后通过来源续租重新验证，只发送当前最新帧。
-- LIVE 先等待当前认领、生产实例、会话、代际和地图执行的可靠 `map_started` ACK。认领成功、HTTP 200 或 `needs_attention` 均不替代该门槛和实际 LIVE 接收。
+- LIVE 与可靠事件独立投递。RivalHub HTTP LIVE 请求的最小发送间隔为 250 ms。同一时间只发送一帧，等待期间用当前最新快照替换旧帧，地图、比分与回合阶段变化随下一次发送提交。本机 HUD 与雷达按原频率更新。
 - 可靠拒收只接纳约定的原因/恢复动作/合法请求 ID，未知正文不回显。`context_stale` 仅在原范围和名单仍匹配时合并刷新，兼容激活后等待新遥测；`reconcile` 不授权抬升游标或重放事件。
 - 超时传递取消，迟到或已被新操作取代的回执不得修改新授权。网络重试有界、按原因退避，日志保留安全阶段与原因码，不逐帧保存网址、凭据或远端正文。
 
@@ -129,7 +129,7 @@ RivalHub 另有业务确认：
 
 可选 `allowLineupMismatch:true` 只用于新鲜授权本场、正确地图绑定、当前十名唯一真人与 CT/T 各五人均已证明，且唯一身份问题为首发/替补差异的情况。重复账号、缺项、队伍歧义、错图和过期输入不能取得例外。
 
-`capability.lineupMismatchOnly` / `evidence.lineupMismatchOnly` 缺省 false。例外可展示实时观测并取得可靠开局，未匹配选手保持 observed 身份；LIVE 仍等当前开局 ACK。差异结束只记录观察到的结束与候选比分，不冻结正式比分/胜者、不增加系列胜场，网站关闭自动赛果写入。两端支持后使用，不修改平台首发或正式赛果。
+`capability.lineupMismatchOnly` / `evidence.lineupMismatchOnly` 缺省 false。例外可展示实时观测并在绑定合法计划图后提交 `match_started` 和 `map_started`。地图开局的去重范围包含地图执行代际和计划地图 ID，刷新为另一条合法绑定后可重新提交。未匹配选手保持观察身份。差异结束只记录观察到的结束与候选比分，不冻结正式比分/胜者、不增加系列胜场，网站关闭自动赛果写入。两端支持后使用，不修改平台首发或正式赛果。
 
 ### 本机网站同步健康
 
@@ -202,7 +202,7 @@ Host 私有 `POST /operator/runtime/managed-source` 使用 `prepare/commit/resum
 
 音频操作限定在「Mizar 制播」集合的受管输入。应用选择按当前探测源重新枚举可用窗口，再解析提交的标识。音频模式切换提交修订和目标模式。
 
-状态、检查、现有设备枚举和采集证据通过共享 OBS 连接异步读取，在配置写入队列外执行。跨代观察结果丢弃。`GET /local/v1/obs` 用 `rpcState` 表达断开、连接、初始化、就绪和集合切换，单独返回准备任务及 OBS 实际输出。客户端遇到刷新失败时保留最近一次快照，等待下一次查询。
+状态、检查、现有设备枚举和采集证据通过共享 OBS 连接异步读取，在配置写入队列外执行。跨代观察结果丢弃。`GET /local/v1/obs` 用 `rpcState` 表达断开、连接、初始化、就绪和集合切换，单独返回准备任务、OBS 实际输出与 `collectionState`（`disconnected`、`switching`、`managed`、`external`）。客户端遇到刷新失败时保留最近一次快照，等待下一次查询。
 
 `programEvidence/captureDiagnostic` 区分节目是否对齐、来源启用、可选目标、尺寸及有限日志原因。场景变化标记 changed，查询失败保持未知；活动、尺寸、日志 `reported_success` 都不证明实际像素。敏感采证 GET 要求可信本机来源；无 Origin 的同源浏览器须同时满足 Fetch Metadata、Referrer、回环和本机 Host，不能仅凭缺 Origin 放行。支持包中的 OBS 日志收录与脱敏规则见[反馈契约](diagnostics-delivery.md)。
 

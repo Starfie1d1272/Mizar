@@ -28,6 +28,7 @@ export interface ObsStatus {
     readonly reason: 'unavailable' | 'preferred_unavailable' | null;
   } | null;
   readonly rpcState?: 'disconnected' | 'connecting' | 'initializing' | 'ready' | 'switching';
+  readonly collectionState?: 'disconnected' | 'switching' | 'managed' | 'external';
   readonly facts?: ObsConnectionFacts;
   readonly readiness?: {
     readonly ready: boolean;
