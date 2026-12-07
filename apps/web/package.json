@@ -14,7 +14,7 @@
     "@fontsource/inter": "catalog:",
     "@cs2-toolkit/assets": "0.1.0",
     "@cs2-toolkit/game-data": "0.1.1",
-    "@cs2-toolkit/radar": "0.1.0",
+    "@cs2-toolkit/radar": "0.2.0",
     "@mizar/broadcast-config": "workspace:*",
     "@mizar/core": "workspace:*",
     "@mizar/cs2-assets": "workspace:*",
