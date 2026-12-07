@@ -21,15 +21,6 @@ export function createObsRuntime(
     };
   const configStore = new ObsConfigStore(configPath);
   const audioRouting = new ObsAudioRouting(`${configPath}.audio-routing.json`);
-  const gameAudio = configPath
-    ? new GameAudioController(audioRouting, configStore, `${configPath}.game-audio.json`)
-    : undefined;
-  if (gameAudio)
-    app.addHook('onReady', async () => {
-      await gameAudio
-        .load()
-        .catch((error) => app.log.error({ err: error }, '游戏音频策略加载失败'));
-    });
   const adapter = new ObsAdapter(
     configStore,
     options.httpOrigin,
@@ -43,6 +34,20 @@ export function createObsRuntime(
     new ObsCaptureWarmup(),
     options.appVersion,
   );
+  const gameAudio = configPath
+    ? new GameAudioController(
+        audioRouting,
+        configStore,
+        `${configPath}.game-audio.json`,
+        () => adapter.collectionState === 'managed',
+      )
+    : undefined;
+  if (gameAudio)
+    app.addHook('onReady', async () => {
+      await gameAudio
+        .load()
+        .catch((error) => app.log.error({ err: error }, '游戏音频策略加载失败'));
+    });
   const connection = configStore.connection;
   const stopEvidence = [
     connection.subscribe('CurrentSceneCollectionChanging', ({ sceneCollectionName }) =>

@@ -30,6 +30,7 @@ export interface LatestWinsConsumer<T> {
 export interface LatestWinsConsumerOptions<T> {
   readonly id: string;
   readonly send: (snapshot: T) => PromiseLike<void> | void;
+  readonly getSendDelayMs?: (snapshot: T) => number;
   readonly closeTimeoutMs?: number;
   readonly onDiagnostic?: (diagnostic: LatestWinsConsumerDiagnostic) => void;
 }
@@ -39,6 +40,7 @@ type Lifecycle = 'accepting' | 'closing' | 'closed';
 class BoundedLatestWinsConsumer<T> implements LatestWinsConsumer<T> {
   private readonly id: string;
   private readonly send: (snapshot: T) => PromiseLike<void> | void;
+  private readonly getSendDelayMs: LatestWinsConsumerOptions<T>['getSendDelayMs'];
   private readonly closeTimeoutMs: number;
   private readonly onDiagnostic: ((diagnostic: LatestWinsConsumerDiagnostic) => void) | undefined;
 
@@ -46,6 +48,7 @@ class BoundedLatestWinsConsumer<T> implements LatestWinsConsumer<T> {
   private inFlight = false;
   private pendingLatest: T | undefined;
   private hasPendingLatest = false;
+  private sendTimer: ReturnType<typeof setTimeout> | undefined;
   private offered = 0;
   private sent = 0;
   private coalesced = 0;
@@ -64,6 +67,7 @@ class BoundedLatestWinsConsumer<T> implements LatestWinsConsumer<T> {
 
     this.id = options.id;
     this.send = options.send;
+    this.getSendDelayMs = options.getSendDelayMs;
     this.closeTimeoutMs = closeTimeoutMs;
     this.onDiagnostic = options.onDiagnostic;
   }
@@ -72,17 +76,15 @@ class BoundedLatestWinsConsumer<T> implements LatestWinsConsumer<T> {
     if (this.lifecycle !== 'accepting') return;
 
     this.offered += 1;
-    if (this.inFlight) {
-      if (this.hasPendingLatest) this.coalesced += 1;
-      this.pendingLatest = snapshot;
-      this.hasPendingLatest = true;
-      return;
-    }
-
-    this.start(snapshot);
+    if (this.hasPendingLatest) this.coalesced += 1;
+    this.pendingLatest = snapshot;
+    this.hasPendingLatest = true;
+    this.sendPending();
   }
 
   discardPending(): void {
+    clearTimeout(this.sendTimer);
+    this.sendTimer = undefined;
     this.pendingLatest = undefined;
     this.hasPendingLatest = false;
   }
@@ -138,7 +140,19 @@ class BoundedLatestWinsConsumer<T> implements LatestWinsConsumer<T> {
     return this.closePromise;
   }
 
-  private start(snapshot: T): void {
+  private sendPending(): void {
+    if (this.inFlight || this.sendTimer !== undefined || !this.hasPendingLatest) return;
+
+    const snapshot = this.pendingLatest as T;
+    const delay = this.getSendDelayMs?.(snapshot) ?? 0;
+    if (delay > 0) {
+      this.sendTimer = setTimeout(() => {
+        this.sendTimer = undefined;
+        this.sendPending();
+      }, Math.ceil(delay));
+      return;
+    }
+    this.discardPending();
     this.inFlight = true;
 
     let result: PromiseLike<void> | void;
@@ -170,15 +184,7 @@ class BoundedLatestWinsConsumer<T> implements LatestWinsConsumer<T> {
       return;
     }
 
-    if (this.hasPendingLatest) {
-      const pending = this.pendingLatest;
-      this.pendingLatest = undefined;
-      this.hasPendingLatest = false;
-      this.start(pending as T);
-      return;
-    }
-
-    this.lifecycle = 'accepting';
+    this.sendPending();
   }
 
   private finishClose(): void {

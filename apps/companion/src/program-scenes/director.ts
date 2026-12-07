@@ -156,6 +156,14 @@ export class ProgramDirector {
     return { ...this.view, warmupScene: this.warmupChoice, sceneElapsedMs: this.elapsed };
   }
 
+  hasObservedIntermap(): boolean {
+    const presentation = this.presentation();
+    return (
+      presentation?.intermap !== undefined &&
+      presentation.intermap.mapOrder > (presentation.completed.at(-1)?.mapOrder ?? 0)
+    );
+  }
+
   async setWarmupScene(scene: WarmupScene, valid: () => boolean): Promise<boolean> {
     if (!valid()) return false;
     if (this.preferencePath) {
@@ -279,7 +287,10 @@ export class ProgramDirector {
       phase === 'intermap' ||
       phase === 'postmatch'
     ) {
-      const result = this.presentation()?.completed.at(-1);
+      const result =
+        phase === 'intermap' && this.hasObservedIntermap()
+          ? undefined
+          : this.presentation()?.completed.at(-1);
       const isResult = phase === 'intermap' || phase === 'postmatch';
       const following =
         phase === 'postmatch'
@@ -363,6 +374,7 @@ export class ProgramDirector {
 
   async tick(): Promise<void> {
     const time = this.now();
+    const obsWritable = this.scenes.obsWritesAllowed();
     const { program: p, operator } = this.projections.getCurrent();
     const active = this.scenes.get().active;
     const phase = this.currentPhase(p);
@@ -420,7 +432,7 @@ export class ProgramDirector {
         decision.replayBp === true);
     const blocked = taking ? this.scenes.automaticBlockedReason(decision.scene!) : null;
     const retrying = taking && time < this.nextAttemptAt;
-    const ready = producing && taking && !held && !blocked && !retrying;
+    const ready = obsWritable && producing && taking && !held && !blocked && !retrying;
     this.view = {
       ...this.view,
       phase,
@@ -434,7 +446,7 @@ export class ProgramDirector {
       readyToTake: ready ? decision.scene : null,
       reason: held ? '人工控制当前画面。' : (blocked ?? (retrying ? this.view.reason : null)),
     };
-    if (!producing || held) return;
+    if (!producing || held || !obsWritable) return;
     if (this.inFlight) {
       if (
         this.inFlight !== 'gameplay' &&
@@ -460,6 +472,7 @@ export class ProgramDirector {
       const current = this.projections.getCurrent().program;
       if (
         !this.production() ||
+        !this.scenes.obsWritesAllowed() ||
         this.generation !== generation ||
         sceneMatchScope(current) !== matchKey ||
         this.currentPhase(current) !== phase

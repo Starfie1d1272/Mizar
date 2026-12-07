@@ -9,6 +9,7 @@ import {
   buildReliableEventV2,
   extractMapRosterSnapshot,
   liveSnapshotBlockedReason,
+  plannedMapForStart,
   projectLiveSnapshotV1,
   type LiveSnapshotBlockedReason,
   type MapRosterSnapshot,
@@ -29,6 +30,7 @@ export interface LiveSnapshotStatus {
 
 export interface LiveSnapshotConsumer {
   send(snapshot: LiveSnapshotV1): Promise<void>;
+  getSendDelayMs?(snapshot: LiveSnapshotV1): number;
 }
 
 export interface OutputServiceOptions {
@@ -167,28 +169,28 @@ export class OutputService {
     };
 
     const { program } = bundle;
+    const plannedMap = plannedMapForStart(program, activeBinding);
+    if (!plannedMap) return;
     const liveEligible = liveSnapshotBlockedReason(bundle, activeBinding) === null;
-    const warmupForSelectedMap =
-      program.map.phase === 'warmup' &&
-      program.series?.maps.some(
-        (map) =>
-          map.mapOrder === program.series?.currentMapOrder && map.mapName === program.map.name,
-      );
+    const matchedWarmup = program.map.phase === 'warmup' && program.status.identity === 'matched';
     if (
       program.series?.status === 'live' &&
-      program.status.identity === 'matched' &&
-      (liveEligible || warmupForSelectedMap) &&
+      (liveEligible || matchedWarmup) &&
       this.lastMatchStartedScope !== matchScope &&
       enqueueKind('match_started')
     ) {
       this.lastMatchStartedScope = matchScope;
     }
 
-    const scope = JSON.stringify([matchScope, cursor.mapEpoch, bundle.program.map.name]);
+    const scope = JSON.stringify([
+      matchScope,
+      cursor.mapEpoch,
+      plannedMap.mapId,
+      plannedMap.mapName,
+    ]);
     if (
       program.map.phase === 'live' &&
       liveEligible &&
-      program.status.identity === 'matched' &&
       this.lastMapStartedScope !== scope &&
       enqueueKind('map_started')
     ) {
@@ -346,6 +348,7 @@ export class OutputService {
     const wrapped = createLatestWinsConsumer<LiveSnapshotV1>({
       id: 'live-snapshot',
       send: (snapshot) => consumer.send(snapshot),
+      getSendDelayMs: (snapshot) => consumer.getSendDelayMs?.(snapshot) ?? 0,
     });
     this.consumers.set(wrapped, includeRadar);
     const snapshot = this.current(includeRadar);

@@ -16,6 +16,8 @@ import {
 import { executionKey } from './rivalhub-source.js';
 import type { ExactSource, SourceScope } from './rivalhub-source.js';
 
+const LIVE_SEND_INTERVAL_MS = 250;
+
 export type LiveFailure = {
   stage: 'fetch' | 'response' | 'read' | 'validate' | 'cancel' | 'parse' | 'acceptance';
   httpStatus?: number;
@@ -108,6 +110,7 @@ export class RivalHubEventTransport {
     recovered: 0,
   };
   private lastLiveMatch: string | undefined;
+  private nextLiveRequestAt = 0;
   private lastLiveOutcome:
     keyof Omit<typeof this.liveCounters, 'attempted' | 'recovered'> | undefined;
   private observeLive(
@@ -296,10 +299,12 @@ export class RivalHubEventTransport {
     };
   }
 
+  liveSendDelayMs(): number {
+    return Math.max(0, this.nextLiveRequestAt - this.host.monotonicNow());
+  }
+
   async sendLive(snapshot: LiveSnapshotV1): Promise<void> {
-    // Claiming a source does not establish the website's map/identity evidence.
-    // Keep the disposable lane behind the reliable start acknowledgement, also
-    // after re-claim, generation advance and map change. No old snapshot is queued.
+    // LIVE snapshots expire independently of the reliable start events.
     const source = this.host.source();
     const suppression =
       this.host.stoppedMatchId() === snapshot.matchId
@@ -341,6 +346,7 @@ export class RivalHubEventTransport {
       this.observeLive(snapshot, 'suppressed', { reason: 'network_backoff' });
       return;
     }
+    if (this.liveSendDelayMs() > 0) return;
     let reason: string;
     let accepted = false;
     let dropped = false;
@@ -353,6 +359,8 @@ export class RivalHubEventTransport {
     let serverDate: string | null = null;
     try {
       // LIVE is disposable: one bounded request, no retries and no response payload logging.
+      const body = JSON.stringify(snapshot);
+      this.nextLiveRequestAt = this.host.monotonicNow() + LIVE_SEND_INTERVAL_MS;
       this.liveCounters.attempted++;
       const response = await this.host.fetchImpl(
         `${this.host.installation()!.baseUrl}/api/mizar/live`,
@@ -365,7 +373,7 @@ export class RivalHubEventTransport {
             'content-type': 'application/json',
             'x-rivalhub-authority': String(source.authorityRevision),
           },
-          body: JSON.stringify(snapshot),
+          body,
         },
       );
       httpStatus = response.status;

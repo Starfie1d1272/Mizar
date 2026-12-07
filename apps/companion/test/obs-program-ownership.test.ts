@@ -6,6 +6,9 @@ import websocket from '@fastify/websocket';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import type { ProgramProjection } from '@mizar/core/projection';
+import type { ProgramSceneId } from '@mizar/protocol/program-scenes';
+import { MusicDirector } from '../src/music/director.js';
 import { ManagedObsResources } from '../src/obs/managed-resources.js';
 import { ObsConfigStore } from '../src/obs/config.js';
 import { ObsAdapter } from '../src/obs/adapter.js';
@@ -361,6 +364,7 @@ it('reuses the visual input inventory for preparation observations', async () =>
   await managed.prepareManagedCollection!(true, managed);
   const adapter = new ObsAdapter(f.store, 'http://127.0.0.1:3000');
   cleanups.push(() => adapter.close());
+  await adapter.outputStatus(false);
   const before = f.state.inputListReads;
   f.writes.length = 0;
   expect(await adapter.check()).toContainEqual({
@@ -438,11 +442,14 @@ it('keeps the original program across preparation retries and restores it after 
   const events: string[] = [];
   adapter.onProgramChanged((kind) => events.push(kind));
   await adapter.outputStatus();
+  expect(adapter.collectionState).toBe('managed');
+  events.length = 0;
   await adapter.restoreProgram();
   expect(f.state.collection).toBe('个人');
   expect(f.state.scene).toBe('personal-program');
   // Changing carries the OLD collection; this must not be mistaken for outside control.
   expect(events).toEqual([]);
+  expect(adapter.collectionState).toBe('external');
   expect(await f.store.managedResources.hasPendingReturn()).toBe(false);
 });
 
@@ -674,25 +681,234 @@ it('returns to the owned collection without overwriting the original, and retain
   expect(f.state.scene).toBe('personal-program');
 });
 
-it('restores the selected program without manual hold and leaves OBS alone after exit', async () => {
-  let actualProgram = 'external';
-  const controller = new ProgramSceneController({} as never, {} as never, async (id, options) => {
-    if (options.valid?.()) actualProgram = id;
-  });
-  let active = true;
-  const director = new ProgramDirector({} as never, controller, {} as never, () => active);
-  controller.attachDirector(director);
-  controller.obsProgramChanged();
-  await Promise.all([controller.reconcileObs(() => active), controller.reconcileObs(() => active)]);
-  expect(actualProgram).toBe('waiting');
-  expect(director.get().mode).not.toBe('manual');
-  actualProgram = 'external';
-  controller.obsProgramChanged();
-  const late = controller.reconcileObs(() => active, Infinity);
-  active = false;
-  await late;
-  expect(actualProgram).toBe('external');
-});
+it.each([false, true])(
+  'observes an external OBS collection while the director advances, then resumes the latest intent (manual: %s)',
+  async (manual) => {
+    const f = await rig();
+    seedManagedScenes(f);
+    f.state.collection = OBS_COLLECTION;
+    f.state.scene = '图间';
+    const diagnostics: string[] = [];
+    const adapter = new ObsAdapter(f.store, 'http://127.0.0.1:3000', (stage) =>
+      diagnostics.push(stage),
+    );
+    cleanups.push(() => adapter.close());
+    const real = JSON.parse(
+      await readFile(
+        new URL(
+          '../../web/src/program/fixtures/generated/real-program-fixtures.generated.json',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    ).fixtures['real-gameover'].snapshot as {
+      cursor: ProgramProjection['cursor'];
+      payload: ProgramProjection;
+    };
+    const previousMap = real.payload.series!.maps[0]!;
+    const nextMap = {
+      ...previousMap,
+      mapOrder: previousMap.mapOrder + 1,
+      mapName: 'de_nuke',
+      status: 'current' as const,
+      finalScore: null,
+      winnerEntryId: null,
+    };
+    let program: ProgramProjection = {
+      ...real.payload,
+      cursor: real.cursor,
+      status: { context: 'fresh', telemetry: 'fresh', identity: 'matched' },
+      series: {
+        ...real.payload.series!,
+        status: 'live',
+        bindingState: 'bound',
+        currentMapOrder: nextMap.mapOrder,
+        maps: [{ ...previousMap, status: 'completed', finalScore: { a: 13, b: 8 } }, nextMap],
+      },
+    };
+    const projection = {
+      getCurrent: () => ({
+        program,
+        operator: {
+          runtime: { telemetryFreshness: 'fresh' },
+          matchContext: { freshness: 'fresh', origin: 'rivalhub' },
+          identity: { state: 'matched' },
+        },
+      }),
+      getBpAssessment: () => ({ readiness: 'unavailable' }),
+    };
+    const bp = { get: () => ({ state: 'hidden' }), setPaused: () => {} };
+    const takes: ProgramSceneId[] = [];
+    let queuedTakeStarted = false;
+    let releaseTake!: () => void;
+    const pendingTake = new Promise<void>((resolve) => {
+      releaseTake = resolve;
+    });
+    const managed = () => adapter.collectionState === 'managed';
+    const controller = new ProgramSceneController(
+      projection as never,
+      bp as never,
+      async (id, options) => {
+        if (id === 'intermap') {
+          queuedTakeStarted = true;
+          await pendingTake;
+        }
+        if (options.valid?.()) takes.push(id);
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      managed,
+    );
+    const director = new ProgramDirector(projection as never, controller, bp as never, () => true);
+    controller.attachDirector(director);
+    adapter.onProgramChanged((kind, scene) => controller.obsProgramChanged(kind, scene));
+    const events: string[] = [];
+    const store = new MusicStore(dirname(f.path), (stage) => events.push(stage));
+    await store.load();
+    await store.update((state) => {
+      state.sources.bgm = 'bgm';
+      state.sources.stinger = 'stinger';
+    });
+    const provider = new ObsMusicProvider(f.store, undefined, managed);
+    let musicPhaseOverride: 'gameplay' | undefined;
+    const music = new MusicDirector(store, provider, () => ({
+      program,
+      phase: musicPhaseOverride ?? controller.programPhase(),
+      active: controller.get().observedActive ?? 'waiting',
+      production: true,
+    }));
+    cleanups.push(() => music.close());
+    f.state.inputs = [
+      { inputName: '音乐', inputUuid: 'bgm', inputKind: 'ffmpeg_source' },
+      { inputName: '一次性音乐', inputUuid: 'stinger', inputKind: 'ffmpeg_source' },
+    ];
+    await adapter.outputStatus(false);
+    expect(managed()).toBe(true);
+    await music.tick();
+    const routing = new ObsAudioRouting(f.path + '.audio-routing.json');
+    const initialRouting = await routing.preferences();
+    await routing.save(initialRouting, {
+      ...initialRouting,
+      mode: 'independent',
+      bindings: {
+        ...initialRouting.bindings,
+        game: {
+          inputUuid: 'game',
+          inputKind: 'wasapi_process_output_capture',
+          endpoint: `ws://127.0.0.1:${(await f.store.read()).port}`,
+          collection: OBS_COLLECTION,
+        },
+      },
+    });
+    const gameAudio = new GameAudioController(
+      routing,
+      f.store,
+      f.path + '.game-audio.json',
+      managed,
+    );
+    cleanups.push(async () => gameAudio.close());
+    await gameAudio.load();
+    await gameAudio.configure({ mode: 'mute' }, gameAudio.status().revision);
+    if (manual) expect(controller.setManual(controller.get().revision)).toBe(true);
+    else controller.obsProgramChanged('manual', 'waiting');
+    await director.tick();
+    expect(director.get()).toMatchObject({ phase: 'intermap', mode: 'manual' });
+    const staleTake = manual
+      ? undefined
+      : controller.selectAutomatic('intermap', controller.get().revision, () => true);
+    if (staleTake) await vi.waitFor(() => expect(queuedTakeStarted).toBe(true));
+    musicPhaseOverride = 'gameplay';
+    music.opening('opening:expired', {
+      id: `${'a'.repeat(64)}.mp3`,
+      name: '开场音乐',
+      startMs: 0,
+      endMs: null,
+    });
+    musicPhaseOverride = undefined;
+    f.writes.length = 0;
+    const callsBeforeSwitch = f.state.calls.length;
+    f.notify('CurrentSceneCollectionChanging', { sceneCollectionName: OBS_COLLECTION });
+    await vi.waitFor(() => expect(adapter.collectionState).toBe('switching'));
+    gameAudio.tick('halftime');
+    await gameAudio.manual(async () => {});
+    releaseTake();
+    if (staleTake) expect(await staleTake).toMatchObject({ ok: false, cancelled: true });
+    await director.tick();
+    await music.tick();
+    f.state.collection = '个人';
+    f.state.scene = 'personal-program';
+    f.state.inputs = [];
+    f.notify('CurrentSceneCollectionChanged', { sceneCollectionName: '个人' });
+    await vi.waitFor(() => expect(adapter.collectionState).toBe('external'));
+    f.state.output = true;
+    f.notify('StreamStateChanged', {
+      outputActive: true,
+      outputState: 'OBS_WEBSOCKET_OUTPUT_STARTED',
+    });
+    program = {
+      ...program,
+      cursor: { ...program.cursor, mapEpoch: program.cursor.mapEpoch + 1 },
+      map: { ...program.map, name: nextMap.mapName, phase: 'live', roundNumber: 1 },
+      round: { phase: 'live', winnerSide: 'unknown' },
+    };
+    const mediaReads = f.state.calls.filter((rpc) => rpc === 'GetMediaInputStatus').length;
+    adapter.startRecovery();
+    gameAudio.tick('halftime');
+    await gameAudio.manual(async () => {});
+    await expect(adapter.setBpCompactVisible(true)).rejects.toThrow();
+    await controller.reconcileObs(() => true);
+    await director.tick();
+    await music.tick();
+    await adapter.settleAutomatic();
+    expect((await adapter.outputStatus(false)).stream.phase).toBe('active');
+    expect(director.get()).toMatchObject({
+      phase: 'gameplay',
+      temporaryTakeover: false,
+      readiness: 'waiting',
+    });
+    expect(music.get()).toMatchObject({ held: false, failure: null });
+    expect(f.state.calls.filter((rpc) => rpc === 'GetMediaInputStatus')).toHaveLength(mediaReads);
+    expect(f.writes).toEqual([]);
+    expect(
+      f.state.calls
+        .slice(callsBeforeSwitch)
+        .filter((rpc) => /^(Set|Create|Remove|Start|Stop|Trigger)/.test(rpc)),
+    ).toEqual([]);
+    expect(takes).toEqual([]);
+    expect(events).not.toContain('music_operation_failed');
+    expect(diagnostics).toEqual([]);
+    if (manual) {
+      await music.command('stop');
+      expect(store.state.holdReason).toBe('stop');
+    }
+
+    const inputReads = f.state.inputListReads;
+    f.notify('CurrentSceneCollectionChanging', { sceneCollectionName: '个人' });
+    await vi.waitFor(() => expect(adapter.collectionState).toBe('switching'));
+    f.state.collection = OBS_COLLECTION;
+    f.state.scene = '赛前等待';
+    f.state.inputs = [
+      { inputName: '音乐', inputUuid: 'bgm', inputKind: 'ffmpeg_source' },
+      { inputName: '一次性音乐', inputUuid: 'stinger', inputKind: 'ffmpeg_source' },
+    ];
+    f.notify('CurrentSceneCollectionChanged', { sceneCollectionName: OBS_COLLECTION });
+    await vi.waitFor(() => expect(adapter.collectionState).toBe('managed'));
+    expect(f.state.inputListReads).toBeGreaterThan(inputReads);
+    expect(controller.get().observedActive).toBe('waiting');
+    await director.tick();
+    await music.tick();
+    expect(takes).toEqual(manual ? [] : ['gameplay']);
+    expect(music.get().held).toBe(manual);
+    expect(store.state.consumed).not.toContain('opening:expired');
+    expect(store.state.stinger).toBeNull();
+    expect(f.state.calls.slice(callsBeforeSwitch)).not.toContain('TriggerMediaInputAction');
+    if (manual) expect(store.state.holdReason).toBe('stop');
+    expect(director.get().intent).toBe(manual ? 'manual' : 'auto');
+    expect(f.writes).not.toContain('SetCurrentSceneCollection');
+  },
+);
 
 it('notifies opening media only when the current matchup take starts in OBS', async () => {
   const projection = {
@@ -1123,6 +1339,108 @@ it.each([false, true])(
   },
 );
 
+it('resets each input once and reads remaining items after OBS removes its references', async () => {
+  const f = await rig();
+  const [waiting] = seedManagedScenes(f);
+  f.state.collection = OBS_COLLECTION;
+  const browser = {
+    inputUuid: 'waiting-old',
+    inputName: waiting!.browserInput,
+    inputKind: 'browser_source',
+  };
+  const microphone = {
+    inputUuid: 'global',
+    inputName: '全局麦克风',
+    inputKind: 'wasapi_input_capture',
+  };
+  f.state.inputs = [browser, microphone];
+  f.state.sceneItems.set(waiting!.sceneName, [
+    {
+      sceneItemId: 1,
+      sourceUuid: browser.inputUuid,
+      sourceName: browser.inputName,
+      sceneItemEnabled: true,
+    },
+    {
+      sceneItemId: 2,
+      sourceUuid: microphone.inputUuid,
+      sourceName: microphone.inputName,
+      sceneItemEnabled: true,
+    },
+  ]);
+  const removedInputs: unknown[] = [];
+  const removedItems: unknown[] = [];
+  const managed = await f.bind(async (type, data) => {
+    if (type === 'GetSpecialInputs') return { mic1: microphone.inputName };
+    if (type === 'RemoveInput') {
+      const uuid = data?.inputUuid;
+      removedInputs.push(uuid);
+      for (const [name, items] of f.state.sceneItems)
+        f.state.sceneItems.set(
+          name,
+          items.filter((item) => item.sourceUuid !== uuid),
+        );
+    }
+    if (type === 'RemoveSceneItem') removedItems.push(data?.sceneItemId);
+    return f.rpc.call(type, data);
+  });
+
+  await managed.resetManagedCollection!(managed);
+
+  expect(removedInputs).toEqual([browser.inputUuid]);
+  expect(removedItems).toEqual([2]);
+  expect(f.state.inputs).toEqual([microphone]);
+});
+
+it.each(['replacement', 'missing', 'external', 'conflict'] as const)(
+  'reobserves the waiting browser after OBS 600 (%s)',
+  async (outcome) => {
+    const f = await rig();
+    const [waiting] = seedManagedScenes(f);
+    const name = waiting!.browserInput;
+    const old = { inputUuid: 'waiting-old', inputName: name, inputKind: 'browser_source' };
+    const replacement = { ...old, inputUuid: 'waiting-new' };
+    f.state.collection = OBS_COLLECTION;
+    f.state.inputs = [old];
+    const created: unknown[] = [];
+    const settingsWrites: unknown[] = [];
+    const settingsReads: unknown[] = [];
+    const managed = await f.bind(async (type, data) => {
+      if (type === 'GetInputSettings') {
+        settingsReads.push(data?.inputUuid);
+        if (data?.inputUuid === old.inputUuid) {
+          if (outcome === 'external') f.state.collection = '个人';
+          else if (outcome === 'conflict')
+            f.state.inputs = [{ ...replacement, inputKind: 'image_source' }];
+          else f.state.inputs = outcome === 'replacement' ? [replacement] : [];
+          throw Object.assign(new Error('Input not found'), { code: 600 });
+        }
+      }
+      if (type === 'CreateInput') created.push(data?.inputName);
+      if (type === 'SetInputSettings') settingsWrites.push(data?.inputUuid);
+      return f.rpc.call(type, data);
+    });
+    await managed.observeManagedResources!();
+
+    const repair = repairObsConfiguration(managed, 'http://127.0.0.1:3000');
+    if (outcome === 'external' || outcome === 'conflict') {
+      await expect(repair).rejects.toThrow('无法确认 OBS 专用集合状态');
+      expect(created).toEqual([]);
+      expect(settingsWrites).toEqual([]);
+      return;
+    }
+    await repair;
+
+    expect(created.includes(name)).toBe(outcome === 'missing');
+    expect(settingsReads.includes(replacement.inputUuid)).toBe(outcome === 'replacement');
+    expect(settingsWrites.includes(replacement.inputUuid)).toBe(outcome === 'replacement');
+    expect(await managed.managedInputIdentity!(name)).toEqual({
+      uuid: outcome === 'replacement' ? replacement.inputUuid : name,
+      kind: 'browser_source',
+    });
+  },
+);
+
 it('refuses switching collection while streaming or recording is active, but allows live repair inside verified collection', async () => {
   const f = await rig();
   f.scenes.set(OBS_COLLECTION, ['赛前等待']);
@@ -1207,7 +1525,9 @@ function createLiveRepairRig(options: {
       if (type === 'GetSceneItemList')
         return { sceneItems: sceneItems.get(String(data?.sceneName)) ?? [] };
       if (type === 'GetInputSettings') {
-        if (data?.inputName === '游戏画面')
+        const name =
+          data?.inputName ?? inputs.find((input) => input.inputUuid === data?.inputUuid)?.inputName;
+        if (name === '游戏画面')
           return {
             inputSettings: {
               capture_mode: 'window',
@@ -1215,8 +1535,8 @@ function createLiveRepairRig(options: {
               priority: 2,
             },
           };
-        if (options.staleBrowserInput && data?.inputName === options.staleBrowserInput) {
-          const matched = desired.find((s) => s.browserInput === data?.inputName);
+        if (options.staleBrowserInput && name === options.staleBrowserInput) {
+          const matched = desired.find((s) => s.browserInput === name);
           return {
             inputSettings: {
               url: fixedStale ? matched?.browserUrl : 'http://127.0.0.1:17777/stale',
@@ -1225,7 +1545,7 @@ function createLiveRepairRig(options: {
             },
           };
         }
-        const matched = desired.find((s) => s.browserInput === data?.inputName);
+        const matched = desired.find((s) => s.browserInput === name);
         return { inputSettings: { url: matched?.browserUrl, width: 1920, height: 1080 } };
       }
       if (type === 'SetInputSettings' && data?.inputName === options.staleBrowserInput) {

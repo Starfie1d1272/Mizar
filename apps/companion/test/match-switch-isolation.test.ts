@@ -438,6 +438,119 @@ describe('Direct match switching & source continuity isolation', () => {
     await runtime.close();
   });
 
+  it('starts LIVE for a trusted lineup difference and re-enqueues after the planned map binding changes', async ({
+    onTestFinished,
+  }) => {
+    const dir = makeTempDir('mizar-lineup-start-');
+    const match = makeMatch(
+      '11111111-1111-4111-8111-111111111114',
+      ['de_mirage', 'de_inferno', 'de_nuke'],
+      ROSTER_A,
+    );
+    const observed: Roster = [[...ROSTER_A[0].slice(0, 4), ROSTER_B[0][0]!], ROSTER_A[1]];
+    const binding = makeBinding(match);
+    const runtime = createProgramRuntime('prod-lineup-start', {
+      liveSession: { kind: 'bound', liveSessionId: 'live-1' },
+    });
+    const coordinator = createProjectionCoordinator({
+      programRuntime: runtime,
+      cstvSources: createCstvSourceManagers(),
+      matchContextBinding: binding,
+      nowMonotonicMs: () => 2000,
+    });
+    const output = new OutputService({
+      exactSource: () => claimedSource(binding, 'prod-lineup-start'),
+      outbox: new ReliableOutbox(join(dir, 'outbox.json')),
+      now: () => new Date('2026-11-29T00:00:00.000Z'),
+    });
+    const live = vi.fn(async () => {});
+    output.subscribe({ send: live });
+    onTestFinished(async () => {
+      await output.close();
+      await runtime.close();
+    });
+    await output.start();
+    coordinator.setMatchContextBinding(binding, runtime.bindContext(match, 'online'));
+
+    const result = runtime.acceptObservation(makeObservation(1, 'de_mirage', observed, 3, 1));
+    const bundle = coordinator.afterRuntimeMutation(result);
+    const newMapId = '11111111-1111-4111-8111-111111111119';
+    const revised = makeBinding({
+      ...match,
+      maps: match.maps.map((map) =>
+        map.mapOrder === 1 ? { ...map, mapId: newMapId, mapName: 'DE_MIRAGE' } : map,
+      ),
+    });
+    output.afterRuntimeMutation(result, bundle, revised);
+    expect(output.getReliableRecords()).toHaveLength(0);
+
+    output.afterRuntimeMutation(result, bundle, binding);
+    const first = output.getReliableRecords().map(({ event }) => event);
+    expect(first).toMatchObject([
+      { kind: 'match_started', mapId: match.maps[0]!.mapId },
+      { kind: 'map_started', mapId: match.maps[0]!.mapId },
+    ]);
+    expect(output.current()).toMatchObject({
+      map: { mapId: match.maps[0]!.mapId },
+      capability: { lineupMismatchOnly: true },
+    });
+    expect(live).toHaveBeenLastCalledWith(
+      expect.objectContaining({ map: expect.objectContaining({ mapId: match.maps[0]!.mapId }) }),
+    );
+    expect(output.getReliableRecords().every(({ status }) => status === 'pending')).toBe(true);
+
+    // Context refresh may change the plan ID while the observed map epoch stays the same.
+    const rebound = {
+      ...bundle,
+      program: {
+        ...bundle.program,
+        series: {
+          ...bundle.program.series!,
+          maps: bundle.program.series!.maps.map((map) =>
+            map.mapOrder === 1 ? { ...map, mapId: newMapId } : map,
+          ),
+        },
+      },
+    };
+    output.afterRuntimeMutation(result, rebound, revised);
+    output.afterRuntimeMutation(result, rebound, revised);
+    const mapStarts = output
+      .getReliableRecords()
+      .filter(({ event }) => event.kind === 'map_started');
+    expect(mapStarts.map(({ event }) => event.mapId)).toEqual([match.maps[0]!.mapId, newMapId]);
+    expect(mapStarts[1]?.event.mapName).toBe('DE_MIRAGE');
+    expect(mapStarts[1]?.event.idempotencyKey).not.toBe(mapStarts[0]?.event.idempotencyKey);
+
+    let official = match;
+    for (const mapOrder of [2, 3]) {
+      const completedAt = '2026-11-29T00:00:05.000Z';
+      official = {
+        ...official,
+        maps: official.maps.map((map) =>
+          map.mapOrder === mapOrder - 1
+            ? {
+                ...map,
+                completedAt,
+                scoreA: mapOrder === 2 ? 13 : 7,
+                scoreB: mapOrder === 2 ? 8 : 13,
+              }
+            : map,
+        ),
+      };
+      const refreshed = makeBinding(official);
+      coordinator.setMatchContextBinding(refreshed, runtime.bindContext(official, 'online'));
+      const map = official.maps[mapOrder - 1]!;
+      const opening = runtime.acceptObservation(
+        makeObservation(mapOrder, map.mapName, observed, 1, 0),
+      );
+      output.afterRuntimeMutation(opening, coordinator.afterRuntimeMutation(opening), refreshed);
+      expect(output.current()?.map.mapId).toBe(map.mapId);
+      expect(output.getReliableRecords().map(({ event }) => event)).toContainEqual(
+        expect.objectContaining({ kind: 'map_started', mapId: map.mapId }),
+      );
+    }
+  });
+
   it('keeps repeat active commits idempotent and preserves completed map history on crash-reconnect', async () => {
     const app = Fastify();
     const token = 'a'.repeat(64);

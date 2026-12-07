@@ -8,6 +8,12 @@ import type { MatchContext } from '@mizar/core/match-context';
 import { createSeriesProgress, syncSeriesProgress } from '@mizar/core/series-progress';
 import { projectSeries } from '@mizar/core/projection';
 import type { ProgramProjection, ProgramRegulationBreakProjection } from '@mizar/core/projection';
+import Fastify from 'fastify';
+import { BpSession } from '../src/bp/controller.js';
+import { ProgramSceneController } from '../src/program-scenes/controller.js';
+import { ProgramDirector } from '../src/program-scenes/director.js';
+import { registerProgramPresentation } from '../src/program-scenes/presentation-routes.js';
+import type { MatchContextBinding } from '../src/match-context/index.js';
 
 const ids = Array.from(
   { length: 10 },
@@ -49,6 +55,152 @@ function frame(sequence: number, phase: 'freezetime' | 'live' | 'over'): Telemet
 }
 
 describe('program statistics integration', () => {
+  it('shows the observed ten in halftime and intermap without confirming a result', async () => {
+    const fixture = JSON.parse(
+      readFileSync(
+        new URL('../../../packages/protocol/test/fixtures/match-document-v1.json', import.meta.url),
+        'utf8',
+      ),
+    ) as MatchContext;
+    const lineup = ids.map((steam64, index) => ({
+      playerId: `canonical-${index + 1}`,
+      steam64: index === 9 ? '76561198000000099' : steam64,
+      displayName: `Official ${index + 1}`,
+      avatarUrl: `https://example.test/${index + 1}.png`,
+      isStarter: true,
+    }));
+    const context: MatchContext = {
+      ...fixture,
+      status: 'in_progress',
+      format: 'bo3',
+      entrants: {
+        a: { ...fixture.entrants.a, players: lineup.slice(0, 5) },
+        b: { ...fixture.entrants.b, players: lineup.slice(5) },
+      },
+      maps: ['de_mirage', 'de_anubis', 'de_inferno'].map((mapName, index) => ({
+        mapId: `map-${index + 1}`,
+        mapOrder: index + 1,
+        mapName,
+        pickedByEntryId: null,
+        teamAStartSide: 'CT',
+        scoreA: null,
+        scoreB: null,
+        completedAt: null,
+      })),
+    };
+    const binding = {
+      context,
+      origin: 'online',
+      freshness: 'fresh',
+      diagnostics: [],
+      manifest: { revision: 'r1' },
+    } as unknown as MatchContextBinding;
+    const runtime = createProgramRuntime('observed-ten');
+    const projections = createProjectionCoordinator({
+      programRuntime: runtime,
+      cstvSources: createCstvSourceManagers({}),
+      matchContextBinding: binding,
+      nowMonotonicMs: () => 10,
+    });
+    const app = Fastify();
+    const bp = new BpSession(() => null);
+    const take = vi.fn(async () => undefined);
+    const scenes = new ProgramSceneController(projections, bp, take);
+    const { presentation, unsubscribe } = registerProgramPresentation(app, {
+      projections,
+      connection: undefined,
+      readBinding: () => binding,
+      readDocument: () => undefined,
+      readLocalSchedule: () => undefined,
+      readTrialActive: () => false,
+      readPhase: () => scenes.programPhase(),
+      readScene: () => scenes.get().active,
+      recordProjection: () => undefined,
+    });
+    const director = new ProgramDirector(
+      projections,
+      scenes,
+      bp,
+      () => true,
+      () => 0,
+      undefined,
+      () => presentation.get(),
+    );
+    scenes.attachDirector(director);
+    const observe = (
+      seq: number,
+      phase: 'live' | 'gameover',
+      roundNumber: number,
+      score: { ct: number; t: number },
+    ) => {
+      const observation = frame(seq, 'over');
+      return projections.afterRuntimeMutation(
+        runtime.acceptObservation({
+          ...observation,
+          telemetry: {
+            ...observation.telemetry,
+            allPlayers: observation.telemetry.allPlayers!.map((player, index) => ({
+              ...player,
+              displayName: index === 9 ? 'Observed alternate' : `Game ${index + 1}`,
+            })),
+            map: {
+              name: 'de_mirage',
+              phase,
+              roundNumber,
+              sides: { ct: { score: score.ct }, t: { score: score.t } },
+            },
+          },
+        }),
+      );
+    };
+    const expectObservedTen = (
+      summary: NonNullable<ReturnType<typeof presentation.get>['halftime']>,
+    ) => {
+      expect(summary.players.a).toHaveLength(5);
+      expect(summary.players.b).toHaveLength(5);
+      const players = [...summary.players.a, ...summary.players.b];
+      expect(players.filter((player) => player.identityPending)).toEqual([
+        expect.objectContaining({ id: ids[9], name: 'Observed alternate', avatarUrl: null }),
+      ]);
+      expect(
+        players.filter((player) => !player.identityPending).map((player) => player.name),
+      ).toEqual(lineup.slice(0, 9).map((player) => player.displayName));
+    };
+    try {
+      runtime.resetSession(false);
+      projections.setMatchContextBinding(binding, runtime.bindContext(context, 'online'));
+      observe(1, 'live', 11, { ct: 6, t: 5 });
+      observe(2, 'live', 12, { ct: 6, t: 6 });
+      expectObservedTen(presentation.get().halftime!);
+
+      const result = observe(3, 'gameover', 23, { ct: 13, t: 10 });
+      expect(
+        result.program.players.find((player) => player.sourcePlayerId === ids[9]),
+      ).toMatchObject({
+        canonicalPlayerId: null,
+      });
+      expect(result.program.series?.maps[0]).toMatchObject({
+        status: 'completed',
+        finalScore: null,
+      });
+      const published = (await app.inject('/local/v1/program-presentation')).json<
+        ReturnType<typeof presentation.get>
+      >();
+      expect(published.completed).toEqual([]);
+      expect(published.intermap?.score).toEqual({ a: null, b: null });
+      expectObservedTen(published.intermap!);
+      scenes.forceScene('gameplay');
+      await director.tick();
+      expect(take).toHaveBeenCalledOnce();
+      expect(take).toHaveBeenCalledWith('intermap', expect.anything());
+      expect(scenes.get().active).toBe('intermap');
+    } finally {
+      unsubscribe();
+      await app.close();
+      await projections.close();
+    }
+  });
+
   it('binds a unique later planned map without inventing earlier results', () => {
     const context: MatchContext = JSON.parse(
       readFileSync(

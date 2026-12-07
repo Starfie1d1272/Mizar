@@ -374,6 +374,15 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.summary-player-identity {
+  flex: none;
+  margin-inline: 0 16px;
+  font-size: 20px;
+  color: var(--mizar-broadcast-pulse-muted);
+}
+.summary-side--b .summary-player-identity {
+  margin-inline: 16px 0;
+}
 .summary-player-stats {
   display: flex;
   gap: 6px;

@@ -53,6 +53,8 @@ export interface ObsRpc {
     inputGeneration: number;
   };
   managedInputIdentity?(name: string): Promise<{ uuid: string; kind: string } | null>;
+  /** Refresh a fixed input's UUID after OBS reports it missing. */
+  reobserveManagedInput?(name: string): Promise<string | null>;
   observeManagedResources?(): Promise<boolean>;
   prepareManagedCollection?(allowChange: boolean, writer: ObsRpc): Promise<void>;
   resetManagedCollection?(writer: ObsRpc): Promise<void>;
@@ -74,8 +76,6 @@ export interface ObsRpc {
 export class ObsExitSafetyError extends Error {}
 
 export interface ObsSceneSwitchOptions {
-  /** Reassert the prepared collection after an external OBS change during production. */
-  readonly reconcileCollection?: boolean;
   readonly transition: ProgramTransition;
   readonly onStarted?: () => void;
   readonly onCompleted?: () => void;
@@ -570,26 +570,44 @@ export async function repairObsConfiguration(
   ]);
   const blocked = new Set<string>(conflictsList);
   const sceneNames = new Set(names(scenes.scenes, 'sceneName'));
-  const inputKinds = new Map(
-    objects(inputs.inputs).map((item) => [String(item.inputName), String(item.inputKind)]),
-  );
-  if (inputKinds.has(OBS_CAPTURE_INPUT) && inputKinds.get(OBS_CAPTURE_INPUT) !== 'game_capture')
+  const inputRows = new Map(objects(inputs.inputs).map((item) => [String(item.inputName), item]));
+  if (
+    inputRows.has(OBS_CAPTURE_INPUT) &&
+    inputRows.get(OBS_CAPTURE_INPUT)?.inputKind !== 'game_capture'
+  )
     blocked.add(OBS_CAPTURE_INPUT);
   for (const scene of desired) {
     if (
-      inputKinds.has(scene.browserInput) &&
-      inputKinds.get(scene.browserInput) !== 'browser_source'
+      inputRows.has(scene.browserInput) &&
+      inputRows.get(scene.browserInput)?.inputKind !== 'browser_source'
     )
       blocked.add(scene.browserInput);
   }
 
+  const readRepairInput = async (name: string) => {
+    const input = inputRows.get(name);
+    if (!input) return null;
+    const uuid = input.inputUuid;
+    try {
+      return await obs.call(
+        'GetInputSettings',
+        typeof uuid === 'string' ? { inputUuid: uuid } : { inputName: name },
+      );
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code !== 600 || !obs.reobserveManagedInput)
+        throw error;
+      const observed = await obs.reobserveManagedInput(name);
+      if (observed) return obs.call('GetInputSettings', { inputUuid: observed });
+      inputRows.delete(name);
+      return null;
+    }
+  };
+
   const syncCaptureSettings = async () => {
-    if (blocked.has(OBS_CAPTURE_INPUT) || inputKinds.get(OBS_CAPTURE_INPUT) !== 'game_capture')
-      return;
-    const [capture, target] = await Promise.all([
-      obs.call('GetInputSettings', { inputName: OBS_CAPTURE_INPUT }),
-      cs2CaptureWindow(obs),
-    ]);
+    if (blocked.has(OBS_CAPTURE_INPUT)) return;
+    const capture = await readRepairInput(OBS_CAPTURE_INPUT);
+    if (!capture) return;
+    const target = await cs2CaptureWindow(obs);
     const settings = capture.inputSettings as Record<string, unknown> | undefined;
     const windowMismatch = target.source === 'enumerated' && settings?.window !== target.window;
     if (settings?.capture_mode === 'window' && settings?.priority === 2 && !windowMismatch) return;
@@ -614,9 +632,9 @@ export async function repairObsConfiguration(
     if (
       scene.composition === 'gameplay_overlay' &&
       !blocked.has(OBS_CAPTURE_INPUT) &&
-      !inputKinds.has(OBS_CAPTURE_INPUT)
+      !inputRows.has(OBS_CAPTURE_INPUT)
     ) {
-      await obs.call('CreateInput', {
+      const capture = await obs.call('CreateInput', {
         sceneName: scene.sceneName,
         inputName: OBS_CAPTURE_INPUT,
         inputKind: 'game_capture',
@@ -629,7 +647,7 @@ export async function repairObsConfiguration(
         },
         sceneItemEnabled: true,
       });
-      inputKinds.set(OBS_CAPTURE_INPUT, 'game_capture');
+      inputRows.set(OBS_CAPTURE_INPUT, capture);
       const target = await cs2CaptureWindow(obs);
       if (target.source === 'enumerated' && target.window !== CS2_WINDOW_FALLBACK)
         await obs.call('SetInputSettings', {
@@ -639,7 +657,8 @@ export async function repairObsConfiguration(
         });
     }
     if (!blocked.has(scene.browserInput)) {
-      if (!inputKinds.has(scene.browserInput)) {
+      const browser = await readRepairInput(scene.browserInput);
+      if (!browser) {
         await obs.call('CreateInput', {
           sceneName: scene.sceneName,
           inputName: scene.browserInput,
@@ -647,10 +666,8 @@ export async function repairObsConfiguration(
           inputSettings: { url: scene.browserUrl, width: OBS_WIDTH, height: OBS_HEIGHT },
           sceneItemEnabled: true,
         });
-        inputKinds.set(scene.browserInput, 'browser_source');
       } else {
-        const settings = (await obs.call('GetInputSettings', { inputName: scene.browserInput }))
-          .inputSettings as Record<string, unknown> | undefined;
+        const settings = browser.inputSettings as Record<string, unknown> | undefined;
         if (
           settings?.url !== scene.browserUrl ||
           settings.width !== OBS_WIDTH ||
