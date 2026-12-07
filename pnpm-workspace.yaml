@@ -32,7 +32,7 @@ catalog:
 minimumReleaseAge: 1440
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
-  - '@cs2-toolkit/radar@0.2.0'
+  - '@cs2-toolkit/radar@0.2.1'
 trustPolicy: no-downgrade
 trustPolicyExcludePrune: true
 blockExoticSubdeps: true
