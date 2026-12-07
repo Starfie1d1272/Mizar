@@ -16,12 +16,12 @@
 ## 正式发布不变量
 
 1. **单一工作流构建与签发**：正式资产（Full / Core、NSIS 安装器、WebInstaller、EPL 资源包与 `update-manifest.json`）在 `main` 的单一 `Release` 工作流中一次生成、签发并发布到 GitHub Release（启用 Immutable Releases）。
-2. **先验证再发布**：通过 CI 与对应风险的 Windows / CS2 / OBS 实机验收（安装、升级、卸载、带空格/中文路径、制播保护与用户资料保留）。
+2. **先通过 CI 再发布**：正式发布前通过对应源码的 CI；Windows / CS2 / OBS 实机验证按需在发布后进行，并如实记录结果。
 3. **保留证据**：发布页与元数据保留源码 SHA、SHA-256 与构建证明链接。
 
 ## 精简 Windows 制播实测矩阵
 
-使用目标 Windows 候选包的正常制播入口进行实测。桌面冒烟使用 [desktop-smoke.mjs](../../scripts/qualification/desktop-smoke.mjs)，更新恢复通过[受控 Windows 工作流](development-validation.md#ci-检查)验证。发布前按受影响范围核对：
+需要实测时，使用目标 Windows 版本的正常制播入口。桌面冒烟使用 [desktop-smoke.mjs](../../scripts/qualification/desktop-smoke.mjs)，更新恢复通过[受控 Windows 工作流](development-validation.md#ci-检查)验证。按受影响范围核对：
 
 | 场景             | 核对要点                                                                    |
 | ---------------- | --------------------------------------------------------------------------- |
