@@ -29,6 +29,9 @@ logs/
 # Large/local CS2 artifacts
 *.dem
 
+# Local tooling indexes
+.codegraph/
+
 # Editors / OS
 .DS_Store
 Thumbs.db
