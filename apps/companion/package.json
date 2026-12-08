@@ -9,7 +9,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@cs2-toolkit/gsi": "0.1.0",
+    "@cs2-toolkit/gsi": "0.1.1",
     "@mizar/broadcast-config": "workspace:*",
     "@fastify/static": "catalog:",
     "@fastify/websocket": "catalog:",
