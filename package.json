@@ -60,7 +60,7 @@
     "build:packages": "pnpm --filter './packages/*...' --fail-if-no-match run build"
   },
   "devDependencies": {
-    "@cs2-toolkit/gsi": "0.1.0",
+    "@cs2-toolkit/gsi": "0.1.1",
     "@eslint/js": "catalog:",
     "@types/node": "catalog:",
     "@typescript/native": "catalog:",

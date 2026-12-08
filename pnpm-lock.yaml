@@ -261,8 +261,8 @@ importers:
   .:
     devDependencies:
       '@cs2-toolkit/gsi':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: 0.1.1
+        version: 0.1.1
       '@eslint/js':
         specifier: 'catalog:'
         version: 10.0.1(eslint@10.16.0(supports-color@10.2.2))
@@ -312,8 +312,8 @@ importers:
   apps/companion:
     dependencies:
       '@cs2-toolkit/gsi':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: 0.1.1
+        version: 0.1.1
       '@fastify/static':
         specifier: 'catalog:'
         version: 10.1.12
@@ -471,14 +471,14 @@ importers:
   apps/web:
     dependencies:
       '@cs2-toolkit/assets':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: 0.1.2
+        version: 0.1.2
       '@cs2-toolkit/game-data':
-        specifier: 0.2.1
-        version: 0.2.1
+        specifier: 0.2.2
+        version: 0.2.2
       '@cs2-toolkit/radar':
-        specifier: 0.2.1
-        version: 0.2.1(react@19.3.1)
+        specifier: 0.2.3
+        version: 0.2.3(react@19.3.1)
       '@fontsource/inter':
         specifier: 'catalog:'
         version: 5.3.0
@@ -585,8 +585,8 @@ importers:
   packages/core:
     dependencies:
       '@cs2-toolkit/game-data':
-        specifier: 0.2.1
-        version: 0.2.1
+        specifier: 0.2.2
+        version: 0.2.2
     devDependencies:
       '@typescript/native':
         specifier: 'catalog:'
@@ -595,8 +595,8 @@ importers:
   packages/cs2-assets:
     dependencies:
       '@cs2-toolkit/game-data':
-        specifier: 0.2.1
-        version: 0.2.1
+        specifier: 0.2.2
+        version: 0.2.2
     devDependencies:
       '@typescript/native':
         specifier: 'catalog:'
@@ -617,14 +617,14 @@ importers:
   packages/hud-view:
     dependencies:
       '@cs2-toolkit/assets':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: 0.1.2
+        version: 0.1.2
       '@cs2-toolkit/game-data':
-        specifier: 0.2.1
-        version: 0.2.1
+        specifier: 0.2.2
+        version: 0.2.2
       '@cs2-toolkit/radar':
-        specifier: 0.2.1
-        version: 0.2.1(react@19.3.1)
+        specifier: 0.2.3
+        version: 0.2.3(react@19.3.1)
       '@mizar/broadcast-config':
         specifier: workspace:*
         version: link:../broadcast-config
@@ -664,8 +664,8 @@ importers:
   packages/radar:
     dependencies:
       '@cs2-toolkit/game-data':
-        specifier: 0.2.1
-        version: 0.2.1
+        specifier: 0.2.2
+        version: 0.2.2
       '@mizar/core':
         specifier: workspace:*
         version: link:../core
@@ -718,8 +718,8 @@ importers:
   packages/telemetry-gsi:
     dependencies:
       '@cs2-toolkit/gsi':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: 0.1.1
+        version: 0.1.1
       '@mizar/core':
         specifier: workspace:*
         version: link:../core
@@ -922,26 +922,22 @@ packages:
       vitest:
         optional: true
 
-  '@cs2-toolkit/assets@0.1.0':
-    resolution: {integrity: sha512-TGLXCY7RlxqNRxIGX8gXP97rlzXivjHZMZHS4ytfPg4qefJ9TBLPK5BuIChzBeP/fhzM/Zb4qstby/FIBk9+UA==}
-    engines: {node: '>=24.0.0'}
+  '@cs2-toolkit/assets@0.1.2':
+    resolution: {integrity: sha512-yjmhpg9TWtagJ2c8VIUw3/CNWomwNK8wmBfWCL5FPCUwva1BxKqKB3v2srSBPNpWwCxETiFVdxTo0LjvWAIRMQ==}
+    engines: {node: '>=22.0.0'}
     hasBin: true
 
-  '@cs2-toolkit/game-data@0.1.1':
-    resolution: {integrity: sha512-zlTfpA3VWMLpkM+J3hG7EQAqBllkS3RC54VCkP4lGmg2jP/K7MqPKIsMfAeJv9wa1WpezOoAXMRNn8wrXezOhw==}
-    engines: {node: '>=24.0.0'}
+  '@cs2-toolkit/game-data@0.2.2':
+    resolution: {integrity: sha512-gLKJ834ranupQyhnbf0z5YRdeBmLAmER6cCb3QwcMR3kCosg8hovwgEUNzwg/exQIh0mHR2ALYTKnKMtX0JAFQ==}
+    engines: {node: '>=22.0.0'}
 
-  '@cs2-toolkit/game-data@0.2.1':
-    resolution: {integrity: sha512-l9/IRiJo4A3d/QRdipfn9xSp4Rx2zqmhNqwnqJrOyeemSSpm0ZKatHua/fLh6CJMFhjXNkRmQX1tF+mhJV8OPg==}
-    engines: {node: '>=24.0.0'}
+  '@cs2-toolkit/gsi@0.1.1':
+    resolution: {integrity: sha512-hCrqaYOIq3hoBhSuXTQymzcDa7myslCd8Qvo6XvEG+rgd6qw5hyFeta/9xXtmQ469+G8YJkq96pTDK9vF9Dhqg==}
+    engines: {node: '>=22.0.0'}
 
-  '@cs2-toolkit/gsi@0.1.0':
-    resolution: {integrity: sha512-IbAMeiwNSieXy3Mub39mS+vB4v0ubsgCmL/JIyrbtsnUvi1ITb4WjUyEc5J3dIHFnPeMrGe9eMgunScS59Quqw==}
-    engines: {node: '>=24.0.0'}
-
-  '@cs2-toolkit/radar@0.2.1':
-    resolution: {integrity: sha512-5bU196YsPVXQCddykuJxJQ7u4bkuvwBjiTrwmeKjurPW80TawjhPyMGgN11cy89/gXpYsfSnsfe1A4ZQi057hQ==}
-    engines: {node: '>=24.0.0'}
+  '@cs2-toolkit/radar@0.2.3':
+    resolution: {integrity: sha512-++YoIqDHsfMO8IZotM6FDTkB2lDGjhu9tYSo7MZldNrZsUnedaMSyQ1vB3SBdm3al9rej9aBs1w9BQfoexK+zA==}
+    engines: {node: '>=22.0.0'}
     peerDependencies:
       react: '>=18.0.0'
     peerDependenciesMeta:
@@ -4146,19 +4142,17 @@ snapshots:
     optionalDependencies:
       vitest: 5.1.2(@types/node@26.6.11)(jsdom@30.1.3)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
-  '@cs2-toolkit/assets@0.1.0':
+  '@cs2-toolkit/assets@0.1.2':
     dependencies:
-      '@cs2-toolkit/game-data': 0.1.1
+      '@cs2-toolkit/game-data': 0.2.2
 
-  '@cs2-toolkit/game-data@0.1.1': {}
+  '@cs2-toolkit/game-data@0.2.2': {}
 
-  '@cs2-toolkit/game-data@0.2.1': {}
+  '@cs2-toolkit/gsi@0.1.1': {}
 
-  '@cs2-toolkit/gsi@0.1.0': {}
-
-  '@cs2-toolkit/radar@0.2.1(react@19.3.1)':
+  '@cs2-toolkit/radar@0.2.3(react@19.3.1)':
     dependencies:
-      '@cs2-toolkit/game-data': 0.1.1
+      '@cs2-toolkit/game-data': 0.2.2
     optionalDependencies:
       react: 19.3.1
 
