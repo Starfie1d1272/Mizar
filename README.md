@@ -80,4 +80,6 @@ _10 步 BO3 地图禁选依次展开。[查看禁选完成静帧](docs/screensho
 
 Mizar 使用 [AGPL-3.0-only](LICENSE) 许可证，欢迎试用、[反馈问题](https://github.com/Starfie1d1272/Mizar/issues)和[参与开发](CONTRIBUTING.md)。
 
+Mizar 的版本化 CS2 游戏数据、官方雷达素材、WebGL 2 雷达渲染与零依赖 GSI 协议解析基于共享基础设施 [cs2-toolkit](https://github.com/Starfie1d1272/cs2-toolkit)（`@cs2-toolkit/game-data`、`@cs2-toolkit/assets`、`@cs2-toolkit/radar`、`@cs2-toolkit/gsi`）。
+
 感谢开源社区的 HUD、雷达与制播实践；CS2 资源处理使用 [ValveResourceFormat](https://github.com/ValveResourceFormat/ValveResourceFormat)。项目与相关赛事品牌无隶属或背书关系。依赖、字体和素材权利见[第三方说明](THIRD-PARTY-NOTICES.md)，研究来源见[参考项目](docs/reference/references.md)。
