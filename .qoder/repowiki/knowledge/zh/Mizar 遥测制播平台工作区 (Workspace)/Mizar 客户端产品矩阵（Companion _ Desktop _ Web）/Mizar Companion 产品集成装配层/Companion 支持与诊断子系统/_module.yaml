@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: apps/companion/support
+title: Companion 支持与诊断子系统
+scope:
+    - apps/companion/src/support/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 21bd4b6d-1389-4267-8998-9748eff841a2
+kk_ordinal: 8
+kk_cards:
+    architecture_design:
+        id: 94d38dba-ccd2-46c7-b0d4-760eac353d16
+        title: Companion 支持与诊断子系统
+    coding_conventions:
+        id: 1b045ddf-64fd-4b97-840d-969d1ea6d505
+        title: Companion 支持与诊断子系统
+    overview:
+        id: 8e9b931d-aaef-419e-b453-76e30bb3678e
+        title: Companion 支持与诊断子系统
+    tech_stack:
+        id: 90e3529b-6c7d-4f2d-816c-823e86645f3f
+        title: Companion 支持与诊断子系统
+    unique_setup_and_commands:
+        id: bb8e85fc-2f75-4cb4-a6c4-c53669a54c45
+        title: Companion 支持与诊断子系统

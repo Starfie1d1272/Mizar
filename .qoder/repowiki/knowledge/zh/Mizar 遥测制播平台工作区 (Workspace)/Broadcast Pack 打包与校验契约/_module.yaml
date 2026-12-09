@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: packages_broadcast_pack
+title: Broadcast Pack 打包与校验契约
+scope:
+    - packages/broadcast-pack/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_rivalhub
+      reason: Broadcast Pack 清单校验依赖 packages_broadcast_config 的模块类型/引用 schema；RivalHub Manifest 也基于其 BroadcastManifest 结构定义与 Zod 校验。
+kk_module_id: 6ff7e475-a6d2-4f5f-80e3-2d5468d651a9
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 9a0ae766-a274-4359-a509-e6f72a4e2c5e
+        title: Broadcast Pack 打包与校验契约
+    coding_conventions:
+        id: a6f3bf78-acfe-448c-87f8-6fc7ecd3c6f0
+        title: Broadcast Pack 打包与校验契约
+    overview:
+        id: 34db4d1f-646a-4014-b4e8-2181090d4641
+        title: Broadcast Pack 打包与校验契约
+    tech_stack:
+        id: 8a6ed5b3-08fb-43c6-a116-67a2de2e6b9f
+        title: Broadcast Pack 打包与校验契约
+    unique_setup_and_commands:
+        id: 562504c2-37a0-4a5b-8fc4-54e362c59dea
+        title: Broadcast Pack 打包与校验契约

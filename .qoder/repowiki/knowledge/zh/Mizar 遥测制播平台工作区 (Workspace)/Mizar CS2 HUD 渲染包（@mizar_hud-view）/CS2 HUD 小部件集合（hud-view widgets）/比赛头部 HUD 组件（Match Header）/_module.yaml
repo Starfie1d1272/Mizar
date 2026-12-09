@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: packages_hud_view/hud_widgets/match_header
+title: 比赛头部 HUD 组件（Match Header）
+scope:
+    - packages/hud-view/src/widgets/match-header/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_hud_view/hud_widgets/player_rails
+      reason: MatchHeader 引用 PlayerRails 中的队伍经济/道具备份数据来展示半场比分、冻结回合历史与目标点状态。
+    - path: packages_hud_view/hud_widgets/broadcast_pause
+      reason: BroadcastPause 场景消费 MatchHeader、PlayerRails 与 PlayerEquipment 数据来渲染暂停界面的比分条、两支队伍与装备展示。
+kk_module_id: 3da908d0-0d39-4379-99b0-36afdda13295
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 8ed37f23-15b9-4238-ad81-c228459cf4af
+        title: 比赛头部 HUD 组件（Match Header）
+    coding_conventions:
+        id: 8497cca4-9168-4c02-a7d9-5a25c5b3d4fb
+        title: 比赛头部 HUD 组件（Match Header）
+    overview:
+        id: 54607853-39c2-4b06-8561-75d9c3f3849c
+        title: 比赛头部 HUD 组件（Match Header）
+    tech_stack:
+        id: bbcc03fb-ae5c-4e60-8b75-2bdd760e5636
+        title: 比赛头部 HUD 组件（Match Header）

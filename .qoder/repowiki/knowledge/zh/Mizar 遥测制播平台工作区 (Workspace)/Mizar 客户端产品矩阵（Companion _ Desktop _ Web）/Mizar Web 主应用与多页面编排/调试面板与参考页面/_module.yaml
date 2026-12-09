@@ -1,0 +1,24 @@
+schema_version: 1
+module_path: apps/web/debug_reference
+title: 调试面板与参考页面
+scope:
+    - apps/web/src/debug/
+    - apps/web/src/reference/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: a6b7ed4f-95ca-4499-a97e-586b09e24e07
+kk_ordinal: 9
+kk_cards:
+    architecture_design:
+        id: bfab3fae-db53-479d-9204-00466755bb7f
+        title: 调试面板与参考页面
+    coding_conventions:
+        id: 4b82f283-fae8-49f4-8151-0924029ac50b
+        title: 调试面板与参考页面
+    overview:
+        id: 38840197-5f50-462c-b87f-dfe259d1c04a
+        title: 调试面板与参考页面
+    tech_stack:
+        id: 23e0cf62-20e5-42c7-82f7-55107ca61bdc
+        title: 调试面板与参考页面

@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: apps/web/music_and_audio
+title: 现场音乐播放与音频混音控制
+scope:
+    - apps/web/src/music/
+    - apps/web/src/audio/
+source_files: []
+depends_on: []
+related_to:
+    - path: apps/companion/music
+      reason: Web MusicControls 与 Companion MusicDirector 共享同一组节目 cue/bgm/stinger 控制约定，前端通过实时通道驱动 OBS 音轨播放与卷面。
+kk_module_id: b272762c-3098-49be-9a35-de5f9a8389a5
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: 4a0b747e-d7b7-4915-8398-9551472a0972
+        title: 现场音乐播放与音频混音控制
+    coding_conventions:
+        id: d7f2d265-9e0c-4ad2-8699-9961ef19f2d2
+        title: 现场音乐播放与音频混音控制
+    overview:
+        id: 9d652ee6-0839-4186-8fb0-1fbe372e0bec
+        title: 现场音乐播放与音频混音控制
+    tech_stack:
+        id: dde45dd7-180b-4bfc-a3bb-0802d27b5998
+        title: 现场音乐播放与音频混音控制

@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: packages_hud_config/geometry_layout_resolvers
+title: HUD 几何布局与变体解析器
+scope:
+    - packages/hud-config/src/geometry.ts
+    - packages/hud-config/src/resolver.ts
+    - packages/hud-config/src/variant-layout.ts
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 9dfca613-1a6c-4d21-b874-57bdb02eae2b
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 90803feb-704d-4a59-9ede-c1ff901976f4
+        title: HUD 几何布局与变体解析器
+    coding_conventions:
+        id: 02f414cf-1cec-46a9-b19c-228b729e5cf0
+        title: HUD 几何布局与变体解析器
+    overview:
+        id: 8f74b6ca-67c6-4549-aa8a-451af4718904
+        title: HUD 几何布局与变体解析器
+    tech_stack:
+        id: 95d52591-f147-4748-96d8-05e2b8c6ff50
+        title: HUD 几何布局与变体解析器

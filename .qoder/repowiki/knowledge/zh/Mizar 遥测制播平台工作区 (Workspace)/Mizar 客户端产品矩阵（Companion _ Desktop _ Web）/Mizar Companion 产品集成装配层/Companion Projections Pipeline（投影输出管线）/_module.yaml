@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: apps/companion/projections
+title: Companion Projections Pipeline（投影输出管线）
+scope:
+    - apps/companion/src/projections/
+source_files: []
+depends_on: []
+related_to:
+    - path: apps/companion/program_scenes
+      reason: Companion 节目场景编排依赖输出管线推送的比赛快照与可靠事件，并订阅 OBS/OBP 状态以自动推进预播、热身、比赛画面阶段。
+    - path: packages_core/game_events
+      reason: Companion 的节目提示符 coordinator 基于 @mIZAR/core/game_events 的游戏事件投影生成 ProgramCue，驱动节目场景切换。
+kk_module_id: 2f1c744d-bc5f-4676-9209-b3cfded9e5ec
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: e714d86e-9328-45ba-a091-8c4ac36e78d4
+        title: Companion Projections Pipeline（投影输出管线）
+    coding_conventions:
+        id: 22269670-324b-4388-a247-11c198110ac6
+        title: Companion Projections Pipeline（投影输出管线）
+    overview:
+        id: e5cbec2e-75b7-4789-80fa-46a0a1d1824d
+        title: Companion Projections Pipeline（投影输出管线）
+    tech_stack:
+        id: 95bd52d4-f4e8-4ddd-b07f-ad07ccec34ea
+        title: Companion Projections Pipeline（投影输出管线）

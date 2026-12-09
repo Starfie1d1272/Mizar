@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: apps/companion/updates
+title: Companion 更新分发与升级管理
+scope:
+    - apps/companion/src/updates/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: ea47a729-eb1e-480b-8c4b-4f84e2896fe0
+kk_ordinal: 9
+kk_cards:
+    architecture_design:
+        id: 7cf7c0d5-6c03-42b1-92ee-fbce9a825137
+        title: Companion 更新分发与升级管理
+    coding_conventions:
+        id: 2e056400-148d-4901-b828-4ea5a8ed83d2
+        title: Companion 更新分发与升级管理
+    overview:
+        id: 22a0dd42-830a-4320-8d81-7555ca0f6199
+        title: Companion 更新分发与升级管理
+    tech_stack:
+        id: b5242819-a725-49eb-88ef-4b340f73b1b9
+        title: Companion 更新分发与升级管理
+    unique_setup_and_commands:
+        id: 31c8322f-eef9-457b-8b5c-17148132b6fd
+        title: Companion 更新分发与升级管理

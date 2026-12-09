@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: packages_core/match_context
+title: 比赛上下文与赛程邻域数据模型
+scope:
+    - packages/core/src/match-context/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_core/identity
+      reason: Identity 将遥测观测、canonical roster 与 MatchContext 组合推导活跃阵容，依赖 @mIZAR/core/telemetry 的观测类型与 @mIZAR/core/match-context 的比赛上下文。
+    - path: packages_rivalhub
+      reason: "@mizar/core MatchContext 领域模型（单场比赛、ScheduleWindow）由 @mizar/rivalhub 转换层解析广播 Manifest 后统一消费。"
+kk_module_id: 9be82136-22ff-4122-909c-8b1322ab5cb7
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: ea92cb9b-be44-4dc6-a005-de746a7e665c
+        title: 比赛上下文与赛程邻域数据模型
+    coding_conventions:
+        id: b500edd0-b7ef-466e-83e0-b456fc14d3d3
+        title: 比赛上下文与赛程邻域数据模型
+    overview:
+        id: 2e8c6795-73e8-4c2d-96be-948b28a35874
+        title: 比赛上下文与赛程邻域数据模型
+    tech_stack:
+        id: 07cd404e-6b40-431e-bac6-f266d2f2e75d
+        title: 比赛上下文与赛程邻域数据模型

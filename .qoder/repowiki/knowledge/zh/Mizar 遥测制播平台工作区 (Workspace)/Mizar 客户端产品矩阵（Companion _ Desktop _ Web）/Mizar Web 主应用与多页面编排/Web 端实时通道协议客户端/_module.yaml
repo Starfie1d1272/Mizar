@@ -1,0 +1,30 @@
+schema_version: 1
+module_path: apps/web/realtime_transport
+title: Web 端实时通道协议客户端
+scope:
+    - apps/web/src/realtime/
+source_files: []
+depends_on: []
+related_to:
+    - path: apps/companion/runtime_and_platform
+      reason: ProgramCue/WireProtocol 通过本地 WebSocket 通道发布给 Web 端 useLocalChannelClient，由 ProgramScenePage 与 StatsInsertPage 订阅。
+    - path: packages_hud_view/program_broadcast_gameplay_presentation
+      reason: ProgramSceneView / BroadcastArc 渲染层消费 program-cue wire 通道数据，将 cue 效果桥接进 GameplayHud 画面。
+kk_module_id: 78b07dbc-35dc-45c9-a1f4-456fd3315ac2
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: 19251ee5-521c-4405-8108-f04e09cd2af6
+        title: Web 端实时通道协议客户端
+    coding_conventions:
+        id: 5d291014-b320-4f87-a152-116bd0af87c2
+        title: Web 端实时通道协议客户端
+    overview:
+        id: a493e5e1-96a2-4ebc-8577-4017dc722b52
+        title: Web 端实时通道协议客户端
+    tech_stack:
+        id: c7bd3fd9-dac3-45af-8399-5aa7affa5829
+        title: Web 端实时通道协议客户端
+    unique_setup_and_commands:
+        id: 6bfe5eef-55ef-4064-ab7b-6a5722805549
+        title: Web 端实时通道协议客户端

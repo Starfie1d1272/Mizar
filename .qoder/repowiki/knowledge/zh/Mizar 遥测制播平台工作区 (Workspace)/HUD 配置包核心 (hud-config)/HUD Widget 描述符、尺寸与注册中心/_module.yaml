@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: packages_hud_config/widget_system
+title: HUD Widget 描述符、尺寸与注册中心
+scope:
+    - packages/hud-config/src/widget-descriptor.ts
+    - packages/hud-config/src/widget-dimensions.ts
+    - packages/hud-config/src/widget-registry.ts
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 936ee660-c74e-4e9c-ba10-f333a946fb74
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: a8afc5a2-6f15-40d7-9b36-a9f9b97d3071
+        title: HUD Widget 描述符、尺寸与注册中心
+    coding_conventions:
+        id: 901fd890-7fe7-4dd2-b175-29d784b2311d
+        title: HUD Widget 描述符、尺寸与注册中心
+    overview:
+        id: 9fb7bd3a-1b84-43b7-827b-a9814ef035ad
+        title: HUD Widget 描述符、尺寸与注册中心
+    tech_stack:
+        id: f7293907-4fa6-4668-a539-a04dd0480a03
+        title: HUD Widget 描述符、尺寸与注册中心

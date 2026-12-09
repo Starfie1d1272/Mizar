@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: apps/companion/broadcast_config
+title: Companion Broadcast Config 管理模块
+scope:
+    - apps/companion/src/broadcast-config/
+source_files: []
+depends_on: []
+related_to:
+    - path: apps/web/operator_surface
+      reason: Operator Surface 与 Orchestration 前端调用 Companion 的 operator/fastify routes.ts 与 /broadcast-config API 控制 HUD/资源/OBS。
+kk_module_id: 5508fb83-9842-4066-8a7f-26d8fb994913
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: b2df5205-0c05-4ba5-b1b5-34d7a4abb91f
+        title: Companion Broadcast Config 管理模块
+    coding_conventions:
+        id: 2689c8f3-18c3-4675-b399-e24249376192
+        title: Companion Broadcast Config 管理模块
+    overview:
+        id: a413667c-ac30-4648-b7b4-91d175bb7496
+        title: Companion Broadcast Config 管理模块
+    tech_stack:
+        id: e36fd554-0659-4c58-9565-03d927f8cd98
+        title: Companion Broadcast Config 管理模块

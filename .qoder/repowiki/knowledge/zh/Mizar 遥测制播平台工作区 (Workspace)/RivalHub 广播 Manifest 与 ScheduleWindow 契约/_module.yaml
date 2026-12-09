@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: packages_rivalhub
+title: RivalHub 广播 Manifest 与 ScheduleWindow 契约
+scope:
+    - packages/rivalhub/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: f73fd8e0-2b7d-4b5d-a300-12aa34e86ce6
+kk_ordinal: 12
+kk_cards:
+    architecture_design:
+        id: ab8b8325-42cf-4e7d-81b5-41b37d12db69
+        title: RivalHub 广播 Manifest 与 ScheduleWindow 契约
+    coding_conventions:
+        id: 786e1b37-16de-4f65-8dc5-1e4ab00ad9f0
+        title: RivalHub 广播 Manifest 与 ScheduleWindow 契约
+    overview:
+        id: 6cad0906-6d6e-43f5-9623-8b714f3c5703
+        title: RivalHub 广播 Manifest 与 ScheduleWindow 契约
+    tech_stack:
+        id: 657a98d5-86bc-43e8-956a-3f719df128f6
+        title: RivalHub 广播 Manifest 与 ScheduleWindow 契约

@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: packages_core
+title: CS2 赛事分析核心库 (packages/core)
+scope:
+    - packages/core/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: b130bebd-e212-42da-aa09-39af9fe93e8b
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 240704ee-f7ed-40ee-999c-cd073dcc4afa
+        title: CS2 赛事分析核心库 (packages/core)
+    overview:
+        id: 4b9f11cd-6077-47ce-ab4d-1a471e684c57
+        title: CS2 赛事分析核心库 (packages/core)
+    tech_stack:
+        id: f0f031f3-10f3-4d27-89f9-1721beaf7265
+        title: CS2 赛事分析核心库 (packages/core)
+    unique_setup_and_commands:
+        id: 0f0e3516-29e1-4c0a-aef3-e8debaf29582
+        title: CS2 赛事分析核心库 (packages/core)

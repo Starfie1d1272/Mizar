@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: apps/companion/program_scenes
+title: Program Scenes 节目场景编排
+scope:
+    - apps/companion/src/program-scenes/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 327e2e16-a8dc-4967-ab06-71e85de721ba
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 2510972b-9a17-4fa4-93a7-0708fbdcb0b6
+        title: Program Scenes 节目场景编排
+    coding_conventions:
+        id: 6c9481d9-89bf-420b-911a-7a9b79d6d0fa
+        title: Program Scenes 节目场景编排
+    overview:
+        id: 1c80be52-ea49-49f7-bb03-de928fd5411a
+        title: Program Scenes 节目场景编排
+    tech_stack:
+        id: cb78434f-00bf-45f4-ab51-215ac20db658
+        title: Program Scenes 节目场景编排

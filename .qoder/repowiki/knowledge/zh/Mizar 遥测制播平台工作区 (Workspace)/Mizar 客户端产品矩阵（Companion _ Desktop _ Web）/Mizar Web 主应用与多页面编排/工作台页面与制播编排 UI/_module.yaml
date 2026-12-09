@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: apps/web/workspace_surface
+title: 工作台页面与制播编排 UI
+scope:
+    - apps/web/src/workspace/
+source_files: []
+depends_on: []
+related_to:
+    - path: apps/companion/obs_integration
+      reason: Workspace Surface 中的 OBS PreflightReview/ObsCaptureGuidance 通过本地 WebSocket 调用 Companion 的 obs/routes.ts 探测、连接并编排路由。
+kk_module_id: 86f30100-020d-4fd9-8b9b-7c9940e93874
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 3bd849ac-bc99-49f0-9ea3-a55fb5399465
+        title: 工作台页面与制播编排 UI
+    coding_conventions:
+        id: dbb82974-bbe7-4db4-9ddd-1f441c0cc2c3
+        title: 工作台页面与制播编排 UI
+    overview:
+        id: 66af71e1-8156-4a5d-996d-b2bdf147ede0
+        title: 工作台页面与制播编排 UI
+    tech_stack:
+        id: 384b28f6-ee43-4104-b430-fb1881baa669
+        title: 工作台页面与制播编排 UI

@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: packages_cs2_assets
+title: CS2 游戏资源包 (CS2 Assets Catalog & Manifest)
+scope:
+    - packages/cs2-assets/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_hud_view/hud_widgets/player_equipment
+      reason: CS2 游戏内图标/武器等 asset manifest 解析由 cs2-assets 提供，供 player_equipment、hud_designs_themes 等加载战队皮肤与道具资源。
+kk_module_id: 14e61b17-30d1-4f41-97f5-a11c3cb97675
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: 15de2ca3-2edf-4b0f-8c4f-489def9e2671
+        title: CS2 游戏资源包 (CS2 Assets Catalog & Manifest)
+    coding_conventions:
+        id: 6791e09c-6c82-44ae-a2a2-b5d81a776b02
+        title: CS2 游戏资源包 (CS2 Assets Catalog & Manifest)
+    overview:
+        id: c7fa2a56-8e34-44bb-bdcf-218f9723fdc7
+        title: CS2 游戏资源包 (CS2 Assets Catalog & Manifest)
+    tech_stack:
+        id: 448e3734-0d8b-4b9e-a2c1-21915aa13acf
+        title: CS2 游戏资源包 (CS2 Assets Catalog & Manifest)
+    unique_setup_and_commands:
+        id: 35e85cd5-cb39-43c3-8cb0-f5b6cb63517e
+        title: CS2 游戏资源包 (CS2 Assets Catalog & Manifest)

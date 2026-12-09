@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: packages_hud_view/hud_widgets
+title: CS2 HUD 小部件集合（hud-view widgets）
+scope:
+    - packages/hud-view/src/widgets/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 1263a7b4-31db-46d6-afea-51fff85dcfc6
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 1e418f82-3101-4b99-a388-fa3261a12644
+        title: CS2 HUD 小部件集合（hud-view widgets）
+    coding_conventions:
+        id: 6c6fd616-8749-469d-8f81-32ba073723ef
+        title: CS2 HUD 小部件集合（hud-view widgets）
+    overview:
+        id: 8b89abb7-ad86-441e-8330-7035abc2634f
+        title: CS2 HUD 小部件集合（hud-view widgets）
+    tech_stack:
+        id: bec8b1b6-7921-4734-a2e8-67da88ed73ce
+        title: CS2 HUD 小部件集合（hud-view widgets）

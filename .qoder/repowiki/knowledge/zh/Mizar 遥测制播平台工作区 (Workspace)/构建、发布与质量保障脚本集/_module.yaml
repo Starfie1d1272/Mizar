@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: scripts
+title: 构建、发布与质量保障脚本集
+scope:
+    - scripts/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: c31ebee7-149d-419c-ac8f-2e142a7823ac
+kk_ordinal: 18
+kk_cards:
+    architecture_design:
+        id: 43e10392-0823-4151-ad15-c2470ace7e07
+        title: 构建、发布与质量保障脚本集
+    coding_conventions:
+        id: 89bda3a2-be95-4cf0-b1bf-664c7d136ecc
+        title: 构建、发布与质量保障脚本集
+    overview:
+        id: 81583fb9-c5d4-417a-87ec-2535c7eb2163
+        title: 构建、发布与质量保障脚本集
+    tech_stack:
+        id: 7591d248-508e-476f-8dfb-9b1a7d822d39
+        title: 构建、发布与质量保障脚本集
+    unique_setup_and_commands:
+        id: 41b6538f-5e48-422d-bb87-b87de17e441b
+        title: 构建、发布与质量保障脚本集

@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: packages_hud_config/preset_theme_recipe
+title: HUD 预设主题配方与广播风格注册
+scope:
+    - packages/hud-config/src/presets/
+    - packages/hud-config/src/theme-recipe.ts
+    - packages/hud-config/src/preset-pack.ts
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_hud_config/core_runtime
+      reason: PresetThemeRecipe 结合 core_runtime 的内置布局/主题工厂生成最终 HudPreset/Pack，供广播阶段加载。
+kk_module_id: db8febcc-8e2f-488c-90c7-2b0175ce30db
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 3a3eb333-6f0f-4ed8-a4ae-904ece4a3f71
+        title: HUD 预设主题配方与广播风格注册
+    coding_conventions:
+        id: f767d617-3967-4814-ab69-c04fcb9d4198
+        title: HUD 预设主题配方与广播风格注册
+    overview:
+        id: 137acaec-b4e1-448c-a459-ed229844c6bc
+        title: HUD 预设主题配方与广播风格注册
+    tech_stack:
+        id: 927d98c3-0d29-499d-961c-870b6fe610b2
+        title: HUD 预设主题配方与广播风格注册

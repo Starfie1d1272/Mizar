@@ -1,0 +1,24 @@
+schema_version: 1
+module_path: packages_hud_view/hud_designs_themes
+title: HUD 战队皮肤与主题样式库
+scope:
+    - packages/hud-view/src/designs/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_design_tokens
+      reason: HUD 主题样式（ESL/IEM/EWC/PW）在设计令牌基础上生成，被 hud_view 按变体动态注入 CSS 变量。
+kk_module_id: 1eccf214-635e-435f-9319-69b7d7d32ee5
+kk_cards:
+    architecture_design:
+        id: b6cf9170-c1b7-4cc1-b466-b7fcd1ec3818
+        title: HUD 战队皮肤与主题样式库
+    coding_conventions:
+        id: 52a2c467-1aaa-4132-9bc5-cc3eae68e217
+        title: HUD 战队皮肤与主题样式库
+    overview:
+        id: 27005bba-6aea-4aff-8d62-ca4a7c9dda04
+        title: HUD 战队皮肤与主题样式库
+    tech_stack:
+        id: 5c26f244-6b5c-4883-9ec5-8b3eb8cdb8af
+        title: HUD 战队皮肤与主题样式库

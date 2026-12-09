@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: packages_replay
+title: Replay Playback 会话与回放帧驱动
+scope:
+    - packages/replay/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_testkit
+      reason: "@mIZAR/testkit 提供捕获帧读取、金样快照清洗与故障注入驱动，供 @mIZAR/replay 与 Companion 回放做确定性回归验证。"
+kk_module_id: 90f91a4a-c957-4e8c-b648-91f9e714a801
+kk_ordinal: 10
+kk_cards:
+    architecture_design:
+        id: db63dc10-f43f-4612-9679-f40920877966
+        title: Replay Playback 会话与回放帧驱动
+    coding_conventions:
+        id: eb2731df-cefa-4416-ae3b-0dba4dace7c6
+        title: Replay Playback 会话与回放帧驱动
+    overview:
+        id: da80b7c8-50fb-4303-9925-f3c4ba367f0c
+        title: Replay Playback 会话与回放帧驱动
+    tech_stack:
+        id: de5ce09d-944e-4431-9a41-b72dbdd09a7c
+        title: Replay Playback 会话与回放帧驱动
+    unique_setup_and_commands:
+        id: 74e2f25c-22a3-4e64-a5ab-11fa3ff0c675
+        title: Replay Playback 会话与回放帧驱动

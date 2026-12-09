@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: packages_core/series_progress
+title: 比赛系列（BOX）进度状态机与检查点持久化
+scope:
+    - packages/core/src/series-progress/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: febed77f-94e6-46ac-8a56-a74ba53ff8f3
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: f64087ed-681d-477f-8ec5-22744300c134
+        title: 比赛系列（BOX）进度状态机与检查点持久化
+    coding_conventions:
+        id: f6ea51ee-cd61-477e-bbaf-3c0ce784a362
+        title: 比赛系列（BOX）进度状态机与检查点持久化
+    overview:
+        id: 1bb20201-488c-472b-a932-c35418636b0b
+        title: 比赛系列（BOX）进度状态机与检查点持久化
+    tech_stack:
+        id: 8edb5636-8d3a-4f2e-8699-34a3fc0beda7
+        title: 比赛系列（BOX）进度状态机与检查点持久化

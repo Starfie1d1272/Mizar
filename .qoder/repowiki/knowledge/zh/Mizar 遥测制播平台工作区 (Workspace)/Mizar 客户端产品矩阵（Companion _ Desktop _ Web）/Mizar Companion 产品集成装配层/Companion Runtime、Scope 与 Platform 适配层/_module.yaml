@@ -1,0 +1,29 @@
+schema_version: 1
+module_path: apps/companion/runtime_and_platform
+title: Companion Runtime、Scope 与 Platform 适配层
+scope:
+    - apps/companion/src/runtime/
+    - apps/companion/src/scope/
+    - apps/companion/src/platform/
+source_files: []
+depends_on: []
+related_to:
+    - path: apps/web/music_and_audio
+      reason: MusicControls 通过实时通道协议订阅 Companion MusicDirector 的播放/音量状态，驱动 OBS bgm/stinger 音轨播放与卷面。
+    - path: packages_protocol
+      reason: Companion 的调试状态输出与回放重放使用 @mIZAR/protocol 的类型定义来构造 ProgramCue/ProgramSnapshot。
+kk_module_id: 7c6843aa-59be-4f41-9065-7bebc1747ad2
+kk_ordinal: 11
+kk_cards:
+    architecture_design:
+        id: 075f748e-3ed3-429d-b7b9-e031b46ecbaa
+        title: Companion Runtime、Scope 与 Platform 适配层
+    coding_conventions:
+        id: 5c1606f2-bd22-4896-9df6-8a7121cefee0
+        title: Companion Runtime、Scope 与 Platform 适配层
+    overview:
+        id: 677472ac-ba78-4c12-8b5e-7f02e7fe01c0
+        title: Companion Runtime、Scope 与 Platform 适配层
+    tech_stack:
+        id: 58cfffac-64c7-45a4-ba7f-d2cd53d697f5
+        title: Companion Runtime、Scope 与 Platform 适配层

@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: packages_core/projection
+title: 比赛数据投影层 (Projection)
+scope:
+    - packages/core/src/projection/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: dd416603-366f-41e6-94e7-9093c33b594d
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: a3987157-0eb6-4783-b8c8-b3db781e9198
+        title: 比赛数据投影层 (Projection)
+    coding_conventions:
+        id: a2cfa6fd-855e-4fd9-b14d-13b328844012
+        title: 比赛数据投影层 (Projection)
+    overview:
+        id: 873f47db-a67d-4e58-a6f5-3cf68181aa3f
+        title: 比赛数据投影层 (Projection)
+    tech_stack:
+        id: 4ad03811-d398-4206-9971-d1929114df57
+        title: 比赛数据投影层 (Projection)

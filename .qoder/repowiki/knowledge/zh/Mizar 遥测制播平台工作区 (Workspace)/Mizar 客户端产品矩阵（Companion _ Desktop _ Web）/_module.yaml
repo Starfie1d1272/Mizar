@@ -1,0 +1,22 @@
+schema_version: 1
+module_path: apps
+title: Mizar 客户端产品矩阵（Companion / Desktop / Web）
+scope:
+    - apps/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: d31079d5-3d12-48b6-bde4-3a4fb6268b5c
+kk_cards:
+    architecture_design:
+        id: 5246301a-7bc1-40c0-8449-1f5950fbfc3b
+        title: Mizar 客户端产品矩阵（Companion / Desktop / Web）
+    coding_conventions:
+        id: e32dc800-ba27-4324-a489-9fa7fd42923d
+        title: Mizar 客户端产品矩阵（Companion / Desktop / Web）
+    overview:
+        id: f2a88045-76cf-4180-9d4e-746e747360a0
+        title: Mizar 客户端产品矩阵（Companion / Desktop / Web）
+    tech_stack:
+        id: 83afcf68-11c4-43c8-a052-26878f08c5a0
+        title: Mizar 客户端产品矩阵（Companion / Desktop / Web）

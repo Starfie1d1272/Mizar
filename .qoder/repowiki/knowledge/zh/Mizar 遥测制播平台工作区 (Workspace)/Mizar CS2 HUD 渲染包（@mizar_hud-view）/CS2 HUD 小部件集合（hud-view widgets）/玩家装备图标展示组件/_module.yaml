@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: packages_hud_view/hud_widgets/player_equipment
+title: 玩家装备图标展示组件
+scope:
+    - packages/hud-view/src/widgets/player-equipment/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: c92c4031-4cff-483e-9f64-99dc5132238d
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: f88797b5-2731-4190-ab0d-9b2a4c2150e8
+        title: 玩家装备图标展示组件
+    coding_conventions:
+        id: 7cbd4ca6-dc71-4db9-aa15-4925a1a26901
+        title: 玩家装备图标展示组件
+    overview:
+        id: 52e6b7c6-126f-4d84-843b-237dcfc63097
+        title: 玩家装备图标展示组件
+    tech_stack:
+        id: 2f71771f-1a45-4145-abb7-47650a36d7f3
+        title: 玩家装备图标展示组件

@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: apps/companion/music
+title: Companion 音乐播放子系统
+scope:
+    - apps/companion/src/music/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: eb980ccd-881d-4182-a1b4-44861638a267
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 3b570e73-13b6-4ac6-ae0e-ab3ad1a83922
+        title: Companion 音乐播放子系统
+    coding_conventions:
+        id: 9d26d48f-1c5b-41d4-a795-45721cf0e806
+        title: Companion 音乐播放子系统
+    overview:
+        id: 1c46c78f-c99f-4f79-944e-8b8f3cc2b659
+        title: Companion 音乐播放子系统
+    tech_stack:
+        id: ab479dc4-c4f4-4274-8544-589c638085fe
+        title: Companion 音乐播放子系统

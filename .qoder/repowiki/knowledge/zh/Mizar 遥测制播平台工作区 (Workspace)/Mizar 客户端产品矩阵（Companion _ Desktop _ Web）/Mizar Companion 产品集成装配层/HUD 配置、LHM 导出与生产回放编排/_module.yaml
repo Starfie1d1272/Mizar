@@ -1,0 +1,29 @@
+schema_version: 1
+module_path: apps/companion/misc_subsystems
+title: HUD 配置、LHM 导出与生产回放编排
+scope:
+    - apps/companion/src/hud-config/
+    - apps/companion/src/hud-export/
+    - apps/companion/src/replay/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_broadcast_pack
+      reason: LHM/打包导出走 Broadcast Pack v1 清单（ZIP32）规范，调用其资源引用验证与转换接口生成合规包。
+    - path: packages_replay
+      reason: Companion 基于 Replay 的生产回放接受器调用 @mIZAR/replay 提供的帧索引/seek 能力，将 captured frame 按时间线重放给节目管线。
+kk_module_id: 00088cee-bef6-4893-b3be-7366491c0823
+kk_ordinal: 12
+kk_cards:
+    architecture_design:
+        id: 5999ae2d-b0ba-4cef-9f87-751874ead4b0
+        title: HUD 配置、LHM 导出与生产回放编排
+    coding_conventions:
+        id: aa20a539-0f6b-43eb-809f-5ddba7b5f675
+        title: HUD 配置、LHM 导出与生产回放编排
+    overview:
+        id: 14b19bb1-a411-4c5d-b434-b8f19978e67d
+        title: HUD 配置、LHM 导出与生产回放编排
+    tech_stack:
+        id: f886fa84-68d7-41ae-8eec-fd8a9c7527e6
+        title: HUD 配置、LHM 导出与生产回放编排

@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: docs
+title: Mizar 项目文档与决策记录
+scope:
+    - docs/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: d649fd25-3aa8-48e1-be3e-f136ddf41679
+kk_ordinal: 16
+kk_cards:
+    architecture_design:
+        id: 87de1210-ad2c-49e0-b582-9e698ef3b0a6
+        title: Mizar 项目文档与决策记录
+    coding_conventions:
+        id: 7a83f4a9-c335-421f-a51b-f3d9450ef241
+        title: Mizar 项目文档与决策记录
+    overview:
+        id: f66ac591-65ea-4889-b817-944bde476751
+        title: Mizar 项目文档与决策记录
+    tech_stack:
+        id: 02b65ae1-deb9-4e57-bfcc-5e47265eed76
+        title: Mizar 项目文档与决策记录

@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: apps/companion/bp_and_orchestration
+title: BP 演示播放与摄像机编排子系统
+scope:
+    - apps/companion/src/bp/
+    - apps/companion/src/orchestration/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: c396fae2-65e1-4c73-b30b-880191f21e3f
+kk_ordinal: 13
+kk_cards:
+    architecture_design:
+        id: b4e9820b-678a-492d-8efa-48272c4b55cb
+        title: BP 演示播放与摄像机编排子系统
+    coding_conventions:
+        id: bfbce486-4843-4294-831b-be9608e8255c
+        title: BP 演示播放与摄像机编排子系统
+    overview:
+        id: 208e7f76-6790-42ab-b980-172edcd1924a
+        title: BP 演示播放与摄像机编排子系统
+    tech_stack:
+        id: 273f3b73-fb1a-4e35-b832-e879bc17194a
+        title: BP 演示播放与摄像机编排子系统
+    unique_setup_and_commands:
+        id: 8e8f2e7b-87e5-4bd5-a839-d460a3886445
+        title: BP 演示播放与摄像机编排子系统

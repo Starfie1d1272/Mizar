@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: packages_telemetry_csvt
+title: CS:GO CSTV Telemetry 规范化子系统
+scope:
+    - packages/telemetry-cstv/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_telemetry_gsi
+      reason: CSVT 与 GSI 都是遥测适配层，分别将 CS:GO CSTV 帧和 CS2 GSI JSON 归一化为 @mIZAR/core 观测模型，但面向不同游戏版本与数据源。
+kk_module_id: 0bc1265f-bc0f-47ba-9cd1-2b156ae57d0c
+kk_ordinal: 13
+kk_cards:
+    architecture_design:
+        id: 5ed1ebac-0d89-4c5b-993d-4a0e4b9b80f3
+        title: CS:GO CSTV Telemetry 规范化子系统
+    coding_conventions:
+        id: e409dfd8-9078-4297-8667-4c1b61c68250
+        title: CS:GO CSTV Telemetry 规范化子系统
+    overview:
+        id: ddf056ac-bd53-4b24-b843-2a050cc34ef9
+        title: CS:GO CSTV Telemetry 规范化子系统
+    tech_stack:
+        id: 2c50f06f-9f2f-4206-b6fe-bc0f958c7ea2
+        title: CS:GO CSTV Telemetry 规范化子系统
+    unique_setup_and_commands:
+        id: cfdaa71e-bde9-4a4f-92db-b9691ab0a217
+        title: CS:GO CSTV Telemetry 规范化子系统
