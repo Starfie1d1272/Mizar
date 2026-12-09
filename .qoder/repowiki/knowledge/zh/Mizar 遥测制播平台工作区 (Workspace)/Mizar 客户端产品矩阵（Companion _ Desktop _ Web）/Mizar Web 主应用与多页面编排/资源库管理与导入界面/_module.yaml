@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: apps/web/resource_library
+title: 资源库管理与导入界面
+scope:
+    - apps/web/src/resource-library/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 24453cea-478e-42c6-8573-c3abea1df7f9
+kk_ordinal: 7
+kk_cards:
+    architecture_design:
+        id: 02c1b188-77a0-4a0d-b7f2-2b85493e515a
+        title: 资源库管理与导入界面
+    coding_conventions:
+        id: d1c0090e-eabd-477f-8e21-536a24383ef5
+        title: 资源库管理与导入界面
+    overview:
+        id: 9198c838-cf6d-4f75-b829-88ea3d6d33fc
+        title: 资源库管理与导入界面
+    tech_stack:
+        id: 12644c62-ca2d-42ce-ba11-6b9a5ddaa76a
+        title: 资源库管理与导入界面

@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: packages_core/identity
+title: 玩家身份解析与阵容推导
+scope:
+    - packages/core/src/identity/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_core/telemetry
+      reason: Identity 模块依赖 @mIZAR/core/telemetry 的玩家、武器、回合观测类型来推导当前/保留阵容。
+kk_module_id: c98aedba-de85-4952-af57-ce5c869e27b2
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: dbf9d68f-1720-46bb-afb3-4accd6694410
+        title: 玩家身份解析与阵容推导
+    coding_conventions:
+        id: e9ad9cd8-a014-4b1a-b5c0-19b795d351f4
+        title: 玩家身份解析与阵容推导
+    overview:
+        id: b9c448f5-50ff-42b5-9284-fa35022325aa
+        title: 玩家身份解析与阵容推导
+    tech_stack:
+        id: 6e0ca535-7506-4f56-87d0-f5cc61a08cfd
+        title: 玩家身份解析与阵容推导

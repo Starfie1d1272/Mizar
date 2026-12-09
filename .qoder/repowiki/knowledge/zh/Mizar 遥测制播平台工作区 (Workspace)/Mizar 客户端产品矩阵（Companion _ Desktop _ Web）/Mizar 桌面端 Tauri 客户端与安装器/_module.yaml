@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: apps/desktop
+title: Mizar 桌面端 Tauri 客户端与安装器
+scope:
+    - apps/desktop/
+source_files: []
+depends_on: []
+related_to:
+    - path: apps/companion
+      reason: Desktop 桌面进程通过 IPC/Fastify 托管 CS2 游戏与 Node.js 制播服务，启动 Companion 并暴露工作区管理端点。
+    - path: apps/web/workspace_surface
+      reason: 桌面端 Tauri IPC 与 Companion Fastify API 共同实现工作区/制播场景切换，桌面进程通过 IPC 调用 Companion 的管理端点。
+kk_module_id: 1bd9e2e0-7a3a-4167-b4cc-5a811357e0e7
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: f0b6dd0d-e789-4c14-8338-7cbabcdc1498
+        title: Mizar 桌面端 Tauri 客户端与安装器
+    overview:
+        id: f30f05e2-b475-445c-8c7c-3bf642f92fee
+        title: Mizar 桌面端 Tauri 客户端与安装器
+    tech_stack:
+        id: 95cab982-989c-43f0-aae5-6b5aef45ff56
+        title: Mizar 桌面端 Tauri 客户端与安装器
+    unique_setup_and_commands:
+        id: bda4700e-8e5f-4247-ab02-b5019b312298
+        title: Mizar 桌面端 Tauri 客户端与安装器

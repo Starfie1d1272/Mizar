@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: packages_hud_view/hud_widgets/player_rails
+title: 玩家栏与团队摘要 HUD 组件
+scope:
+    - packages/hud-view/src/widgets/player-rails/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 7ff09fd6-9188-4bb8-a18c-ce11f390d86c
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: faaae736-612c-4ec8-b017-63ec44c53d67
+        title: 玩家栏与团队摘要 HUD 组件
+    coding_conventions:
+        id: 6560f155-16ca-4ef7-9541-2df3e23ad531
+        title: 玩家栏与团队摘要 HUD 组件
+    overview:
+        id: a1d17456-9d2f-49b3-a16e-4e145f4749fd
+        title: 玩家栏与团队摘要 HUD 组件
+    tech_stack:
+        id: 9043273b-f119-49ad-bb41-51b547872bf4
+        title: 玩家栏与团队摘要 HUD 组件

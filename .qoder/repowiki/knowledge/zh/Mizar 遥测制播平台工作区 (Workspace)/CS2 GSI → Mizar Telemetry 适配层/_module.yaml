@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: packages_telemetry_gsi
+title: CS2 GSI → Mizar Telemetry 适配层
+scope:
+    - packages/telemetry-gsi/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: bef62b1b-bbb5-4e9f-af87-a8f95b912483
+kk_ordinal: 14
+kk_cards:
+    architecture_design:
+        id: 07b8f1c2-8ed8-4446-b2bd-1c0249d9d8c4
+        title: CS2 GSI → Mizar Telemetry 适配层
+    coding_conventions:
+        id: 78f14609-144e-4a7b-b98a-ce6566234cb3
+        title: CS2 GSI → Mizar Telemetry 适配层
+    overview:
+        id: 838774dc-3149-4d3b-8836-3aa0a3d06646
+        title: CS2 GSI → Mizar Telemetry 适配层
+    tech_stack:
+        id: 524b2f91-e695-4c7d-902d-76d691c3eb5e
+        title: CS2 GSI → Mizar Telemetry 适配层
+    unique_setup_and_commands:
+        id: 2b6930ba-758a-4418-b581-af2d26531172
+        title: CS2 GSI → Mizar Telemetry 适配层

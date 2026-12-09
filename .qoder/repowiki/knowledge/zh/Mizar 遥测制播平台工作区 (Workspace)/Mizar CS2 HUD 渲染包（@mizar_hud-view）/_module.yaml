@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: packages_hud_view
+title: Mizar CS2 HUD 渲染包（@mizar/hud-view）
+scope:
+    - packages/hud-view/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_protocol
+      reason: ProgramSceneView / GameplayHud 等渲染组件消费 @mIZAR/protocol 的 ProgramSnapshot、BroadcastPresentation 等类型来绘制对战画面。
+kk_module_id: 35143d02-5cb1-4cac-9200-5b727210e7be
+kk_ordinal: 7
+kk_cards:
+    architecture_design:
+        id: 96db103b-9037-4f92-8ed6-ded1fff9f12e
+        title: Mizar CS2 HUD 渲染包（@mizar/hud-view）
+    coding_conventions:
+        id: 34363d1d-f167-40ab-8379-710177fd953d
+        title: Mizar CS2 HUD 渲染包（@mizar/hud-view）
+    overview:
+        id: 190efef9-1033-44bf-b11d-1a9e04edcc80
+        title: Mizar CS2 HUD 渲染包（@mizar/hud-view）
+    tech_stack:
+        id: a62931b1-ee3d-4b91-bdd5-3c04f974a75c
+        title: Mizar CS2 HUD 渲染包（@mizar/hud-view）
+    unique_setup_and_commands:
+        id: 5a7c5f43-5b2c-47eb-8dad-410635208215
+        title: Mizar CS2 HUD 渲染包（@mizar/hud-view）

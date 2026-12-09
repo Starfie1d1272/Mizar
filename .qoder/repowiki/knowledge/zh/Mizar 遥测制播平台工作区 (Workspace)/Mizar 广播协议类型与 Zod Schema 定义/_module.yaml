@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: packages_protocol
+title: Mizar 广播协议类型与 Zod Schema 定义
+scope:
+    - packages/protocol/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: e16047b4-a99e-4bdf-a554-a9808e81c427
+kk_ordinal: 8
+kk_cards:
+    architecture_design:
+        id: d0d7bcee-af77-4d72-88ef-c449c5e075e3
+        title: Mizar 广播协议类型与 Zod Schema 定义
+    coding_conventions:
+        id: 5390db7a-4420-420c-b4f2-94df97708d52
+        title: Mizar 广播协议类型与 Zod Schema 定义
+    overview:
+        id: 876b90b9-1b89-4a0c-a536-8e4a41ff58f3
+        title: Mizar 广播协议类型与 Zod Schema 定义
+    tech_stack:
+        id: a3d1e94e-86bd-483a-9f17-b3bf0e188a22
+        title: Mizar 广播协议类型与 Zod Schema 定义
+    unique_setup_and_commands:
+        id: e81eb9a6-2934-4e82-8fa6-254ab58f2280
+        title: Mizar 广播协议类型与 Zod Schema 定义

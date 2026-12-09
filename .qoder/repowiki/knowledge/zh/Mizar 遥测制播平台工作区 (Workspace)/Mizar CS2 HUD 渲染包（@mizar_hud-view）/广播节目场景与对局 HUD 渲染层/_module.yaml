@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: packages_hud_view/program_broadcast_gameplay_presentation
+title: 广播节目场景与对局 HUD 渲染层
+scope:
+    - packages/hud-view/src/BroadcastArc.tsx
+    - packages/hud-view/src/GameplayHud.tsx
+    - packages/hud-view/src/ProgramSceneView.tsx
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: e5d84635-f17f-454c-857b-80f4b2338660
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 1097ab6c-45d0-4d53-9854-d52a4dbb1679
+        title: 广播节目场景与对局 HUD 渲染层
+    coding_conventions:
+        id: bae6c13b-6f91-4cac-9b86-0e85aa313a9d
+        title: 广播节目场景与对局 HUD 渲染层
+    overview:
+        id: 4560ff6d-f2a5-4162-9e66-7b61b97b4f1e
+        title: 广播节目场景与对局 HUD 渲染层
+    tech_stack:
+        id: b36355a2-a6de-4e15-80e4-09dca76cfd7f
+        title: 广播节目场景与对局 HUD 渲染层

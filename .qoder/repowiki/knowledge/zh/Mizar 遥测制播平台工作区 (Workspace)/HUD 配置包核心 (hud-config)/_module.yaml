@@ -1,0 +1,30 @@
+schema_version: 1
+module_path: packages_hud_config
+title: HUD 配置包核心 (hud-config)
+scope:
+    - packages/hud-config/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_hud_view
+      reason: HudLayout/HudPreset 协议类型由 @mizar/hud-view 渲染组件消费，将解析后的布局数据绘制到 Canvas/WebGL HUD 画布。
+    - path: apps/web/operator_surface
+      reason: HudConsolePage 通过本地频道协议读取/写入 @mIZAR/hud-config 持久化的布局快照，实现 HUD 控制台对组件变体与尺寸的在线调整。
+kk_module_id: 06cdb85d-d2be-48ce-aa1c-89351b9f41d9
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: d3af7d90-7f23-4be0-a7b4-de6fd2cf9f74
+        title: HUD 配置包核心 (hud-config)
+    coding_conventions:
+        id: 96e0a524-8852-4fed-8f3b-67af0c15175c
+        title: HUD 配置包核心 (hud-config)
+    overview:
+        id: 9bd0a31e-dd95-49ba-aca2-188c03432d90
+        title: HUD 配置包核心 (hud-config)
+    tech_stack:
+        id: a351983b-3bb1-4f12-af54-fc37b5bf231a
+        title: HUD 配置包核心 (hud-config)
+    unique_setup_and_commands:
+        id: 705112f1-0037-4654-a61a-931844a78c2a
+        title: HUD 配置包核心 (hud-config)

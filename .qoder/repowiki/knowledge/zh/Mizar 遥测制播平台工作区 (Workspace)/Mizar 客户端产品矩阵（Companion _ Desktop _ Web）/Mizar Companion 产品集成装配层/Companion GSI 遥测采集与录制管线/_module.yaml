@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: apps/companion/telemetry
+title: Companion GSI 遥测采集与录制管线
+scope:
+    - apps/companion/src/telemetry/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 535e11bb-b652-4427-8284-9782be5b76ba
+kk_ordinal: 7
+kk_cards:
+    architecture_design:
+        id: af1df3b8-8edd-460f-a944-58862a481950
+        title: Companion GSI 遥测采集与录制管线
+    coding_conventions:
+        id: 26a9bf35-3a73-4a26-b524-7428c8ae8ce0
+        title: Companion GSI 遥测采集与录制管线
+    overview:
+        id: d3a7106d-f8b6-42ff-8349-f18496944b22
+        title: Companion GSI 遥测采集与录制管线
+    tech_stack:
+        id: cd927726-ad31-4052-8de6-c2e58f98ce8c
+        title: Companion GSI 遥测采集与录制管线
+    unique_setup_and_commands:
+        id: 7f6f60e0-f28b-451b-9c30-aafcf40d6e0b
+        title: Companion GSI 遥测采集与录制管线

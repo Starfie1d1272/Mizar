@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: packages_core/game_events
+title: CS2 游戏事件观察与 Program 提示符投影
+scope:
+    - packages/core/src/game-events/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_hud_view/hud_widgets/broadcast_pause
+      reason: BroadcastPause 依赖 core/game_events 的比赛事件投影与 series_progress 的 BOX 系列赛状态，在暂停画面显示对局信息与赛程轮次。
+    - path: packages_core/series_progress
+      reason: SeriesProgress 聚合每图观测（来自 GameEvents）以维护不可变 BOX 进度状态机，并向 HUD 广播暂停/战术暂停等过渡状态。
+kk_module_id: 4627bde9-45ab-48b1-9728-9da63c5f5fa0
+kk_cards:
+    architecture_design:
+        id: e6a15240-1281-4c9a-ae78-b560a28abeeb
+        title: CS2 游戏事件观察与 Program 提示符投影
+    coding_conventions:
+        id: 9ec72b27-dd03-4d4f-81fd-68f22c99b39e
+        title: CS2 游戏事件观察与 Program 提示符投影
+    overview:
+        id: 83415546-9eac-42df-91b7-a1de9f1ec8e5
+        title: CS2 游戏事件观察与 Program 提示符投影
+    tech_stack:
+        id: 02c79074-8a03-4ae4-a70d-3a9599aaa5e0
+        title: CS2 游戏事件观察与 Program 提示符投影

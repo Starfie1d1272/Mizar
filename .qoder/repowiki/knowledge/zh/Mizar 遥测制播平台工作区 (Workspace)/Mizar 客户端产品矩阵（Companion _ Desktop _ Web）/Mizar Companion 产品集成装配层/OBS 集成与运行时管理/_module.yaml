@@ -1,0 +1,22 @@
+schema_version: 1
+module_path: apps/companion/obs_integration
+title: OBS 集成与运行时管理
+scope:
+    - apps/companion/src/obs/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: b06d5259-305f-4f21-8728-4b6741472a8b
+kk_cards:
+    architecture_design:
+        id: 22b7967b-0501-4866-b24f-cdb3621cb2f8
+        title: OBS 集成与运行时管理
+    coding_conventions:
+        id: 50946ef2-0a9c-49ca-a458-0da7353f9b56
+        title: OBS 集成与运行时管理
+    overview:
+        id: b32d49c7-767f-4a53-a610-3f602c7e5da6
+        title: OBS 集成与运行时管理
+    tech_stack:
+        id: 3dd9d846-0f6c-4ef8-b226-a8cf35628f1f
+        title: OBS 集成与运行时管理

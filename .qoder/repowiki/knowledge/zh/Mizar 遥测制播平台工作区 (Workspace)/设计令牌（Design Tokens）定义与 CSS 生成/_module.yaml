@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: packages_design_tokens
+title: 设计令牌（Design Tokens）定义与 CSS 生成
+scope:
+    - packages/design-tokens/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: f5b3dde0-60d0-45d6-8426-a6c48de5aef5
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: a2e06c18-50a4-49c9-b069-01afd711ca13
+        title: 设计令牌（Design Tokens）定义与 CSS 生成
+    coding_conventions:
+        id: e107fe7b-630b-4b64-8ec8-3f170c601977
+        title: 设计令牌（Design Tokens）定义与 CSS 生成
+    overview:
+        id: 9cee0639-3f62-4bd5-a7de-dead4762e46d
+        title: 设计令牌（Design Tokens）定义与 CSS 生成
+    tech_stack:
+        id: df41bdb3-64f5-44bc-b61a-4b199a994f24
+        title: 设计令牌（Design Tokens）定义与 CSS 生成
+    unique_setup_and_commands:
+        id: 5205dcd6-329a-4fe7-86e7-ce03afa9545c
+        title: 设计令牌（Design Tokens）定义与 CSS 生成

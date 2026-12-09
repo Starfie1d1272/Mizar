@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: packages_testkit
+title: Mizar 回放测试套件 (@mizar/testkit)
+scope:
+    - packages/testkit/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: c9b34205-cf56-45e3-b337-c0e3f6b1b12a
+kk_ordinal: 15
+kk_cards:
+    architecture_design:
+        id: 8583dbbc-4d4c-4cd2-b2f0-f78cb0a450ae
+        title: Mizar 回放测试套件 (@mizar/testkit)
+    coding_conventions:
+        id: 1368b248-c596-434c-a4d7-267b3eb0feeb
+        title: Mizar 回放测试套件 (@mizar/testkit)
+    overview:
+        id: 967d57a9-f001-4e5e-9018-a2434b6e3ba2
+        title: Mizar 回放测试套件 (@mizar/testkit)
+    tech_stack:
+        id: e8fb69b6-864e-4c62-99ed-d69f60e87e66
+        title: Mizar 回放测试套件 (@mizar/testkit)
+    unique_setup_and_commands:
+        id: 18dfdb28-08e9-44c1-b490-3409da362840
+        title: Mizar 回放测试套件 (@mizar/testkit)

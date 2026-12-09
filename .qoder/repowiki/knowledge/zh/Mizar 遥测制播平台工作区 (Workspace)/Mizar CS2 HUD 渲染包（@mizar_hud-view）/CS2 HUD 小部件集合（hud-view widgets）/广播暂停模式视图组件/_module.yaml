@@ -1,0 +1,22 @@
+schema_version: 1
+module_path: packages_hud_view/hud_widgets/broadcast_pause
+title: 广播暂停模式视图组件
+scope:
+    - packages/hud-view/src/widgets/broadcast-pause/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: bad1602d-d44a-42e1-8646-9e75c27274a6
+kk_cards:
+    architecture_design:
+        id: f82b2a2f-11dd-479b-af9c-ae0bfeb50407
+        title: 广播暂停模式视图组件
+    coding_conventions:
+        id: 7ee66b07-a859-4d99-ba08-f88328b3ee85
+        title: 广播暂停模式视图组件
+    overview:
+        id: d589d7d4-880a-4424-94b9-7d5698c33cc3
+        title: 广播暂停模式视图组件
+    tech_stack:
+        id: 7071da45-4fb3-4980-b66d-0dcbb88633e9
+        title: 广播暂停模式视图组件

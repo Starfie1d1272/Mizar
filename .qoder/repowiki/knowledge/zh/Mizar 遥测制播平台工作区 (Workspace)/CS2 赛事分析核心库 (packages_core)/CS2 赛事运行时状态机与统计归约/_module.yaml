@@ -1,0 +1,31 @@
+schema_version: 1
+module_path: packages_core/runtime
+title: CS2 赛事运行时状态机与统计归约
+scope:
+    - packages/core/src/runtime/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_telemetry_csvt
+      reason: CSTV 规范化子系统把 CS:GO CSTV 原始帧归一化为 GameEventObservation，同样喂给 @mizar/core runtime 做运行时状态机与统计聚合。
+    - path: apps/companion/projections
+      reason: Companion 投影管线消费 core runtime 产生的 RuntimeState / TransitionEvent，将其转换为 ProgramSnapshot、RadarSnapshot、Operator 等协议快照并通过本地通道发布。
+    - path: packages_telemetry_gsi
+      reason: Companion 的 GSI 采集管线将 CS2 GSI JSON 解析为 TelemetryObservation 后提交给 runtime 做序列连续性判断、状态规约与玩家统计归约。
+    - path: packages_core/series_progress
+      reason: SeriesProgress 聚合每图观测（来自 game_events）维护 BOX 进度状态机，其检查点被 output 投影管线与调试工具消费。
+kk_module_id: 020e73f9-4841-4762-9876-b44cf5a6678a
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: 3a33e58f-b39e-423d-a685-b97d9f40ab75
+        title: CS2 赛事运行时状态机与统计归约
+    coding_conventions:
+        id: 8f82eaa7-fc56-41ff-906a-b8d1c5307b62
+        title: CS2 赛事运行时状态机与统计归约
+    overview:
+        id: b59d418a-8332-48c8-8730-eba43abc5b0f
+        title: CS2 赛事运行时状态机与统计归约
+    tech_stack:
+        id: 803060c8-0f2f-41d1-be47-60ae4a0129ff
+        title: CS2 赛事运行时状态机与统计归约

@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: packages_hud_config/core_runtime
+title: HUD 配置核心运行时与内置资源
+scope:
+    - packages/hud-config/src/builtins.ts
+    - packages/hud-config/src/constants.ts
+    - packages/hud-config/src/index.ts
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: f6e10463-0d23-41df-a450-1f64fec8e86a
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: 100b469e-3636-4a70-b6ad-0c108799faf6
+        title: HUD 配置核心运行时与内置资源
+    coding_conventions:
+        id: 3d054578-e26a-4115-aa43-dcc864446bdb
+        title: HUD 配置核心运行时与内置资源
+    overview:
+        id: 3e52bac6-0d30-4b33-a5ba-ae66d93ca0ea
+        title: HUD 配置核心运行时与内置资源
+    tech_stack:
+        id: 45a88f49-d704-4cd1-8e0f-0571aecc57e1
+        title: HUD 配置核心运行时与内置资源

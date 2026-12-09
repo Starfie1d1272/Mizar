@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: apps/web/program_surface
+title: 节目面（Program Surface）渲染与测试夹具
+scope:
+    - apps/web/src/program/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: c53f64e3-0425-4f52-9799-ca23cd5a76fd
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 7dc43a82-3eae-4188-aa85-24d177edae57
+        title: 节目面（Program Surface）渲染与测试夹具
+    coding_conventions:
+        id: 3a8e3c01-48c2-4c85-81cb-4f51ac2ead4c
+        title: 节目面（Program Surface）渲染与测试夹具
+    overview:
+        id: 12635c74-df81-4df7-90d5-30658e9419ec
+        title: 节目面（Program Surface）渲染与测试夹具
+    tech_stack:
+        id: 8a9f1597-aa2f-4ac1-82de-5078dd68e9ba
+        title: 节目面（Program Surface）渲染与测试夹具
+    unique_setup_and_commands:
+        id: 2e497f39-aff1-42e7-a0c0-fdbd9f4dc619
+        title: 节目面（Program Surface）渲染与测试夹具

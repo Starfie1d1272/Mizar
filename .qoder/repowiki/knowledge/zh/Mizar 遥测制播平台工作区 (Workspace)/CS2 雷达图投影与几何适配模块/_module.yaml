@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: packages_radar
+title: CS2 雷达图投影与几何适配模块
+scope:
+    - packages/radar/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 54531c75-cd07-45fb-9209-2651bb4b5e10
+kk_ordinal: 9
+kk_cards:
+    architecture_design:
+        id: e89a774e-179c-49ee-b409-888d6a345203
+        title: CS2 雷达图投影与几何适配模块
+    coding_conventions:
+        id: 6a98416d-eda2-440b-93b3-4f68df74fefa
+        title: CS2 雷达图投影与几何适配模块
+    overview:
+        id: cd2ef93f-4437-4386-a7c9-cc46b4d36659
+        title: CS2 雷达图投影与几何适配模块
+    tech_stack:
+        id: 3893bf90-f336-422c-82f1-9b3d997ca7c1
+        title: CS2 雷达图投影与几何适配模块
+    unique_setup_and_commands:
+        id: d3f76702-954a-48bc-8dbe-2aee3440778e
+        title: CS2 雷达图投影与几何适配模块

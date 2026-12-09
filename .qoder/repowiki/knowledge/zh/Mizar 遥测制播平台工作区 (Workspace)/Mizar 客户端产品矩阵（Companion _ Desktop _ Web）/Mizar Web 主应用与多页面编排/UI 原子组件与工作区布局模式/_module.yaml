@@ -1,0 +1,24 @@
+schema_version: 1
+module_path: apps/web/shared_ui_patterns
+title: UI 原子组件与工作区布局模式
+scope:
+    - apps/web/src/ui/
+    - apps/web/src/patterns/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 8d593bf7-7f80-41ff-9716-63b2815900f9
+kk_ordinal: 8
+kk_cards:
+    architecture_design:
+        id: 024c0bd9-1462-483f-9e0e-8f4a554f0d0c
+        title: UI 原子组件与工作区布局模式
+    coding_conventions:
+        id: 6eafffae-260a-4049-8b4c-e1f896353ab4
+        title: UI 原子组件与工作区布局模式
+    overview:
+        id: ea5b1756-0b75-4ede-a595-64e190440bed
+        title: UI 原子组件与工作区布局模式
+    tech_stack:
+        id: 49b17218-ddbb-44b0-b92e-e3edd393e6da
+        title: UI 原子组件与工作区布局模式

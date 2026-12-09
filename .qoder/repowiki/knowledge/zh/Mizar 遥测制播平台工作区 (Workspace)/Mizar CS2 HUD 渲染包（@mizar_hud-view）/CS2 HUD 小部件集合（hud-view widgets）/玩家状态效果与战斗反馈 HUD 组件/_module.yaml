@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: packages_hud_view/hud_widgets/player_status_effects
+title: 玩家状态效果与战斗反馈 HUD 组件
+scope:
+    - packages/hud-view/src/widgets/player-status-effects/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_hud_view/hud_widgets/focused_player
+      reason: PlayerStatusEffects 组件复用 CombatFeedback / HurtFlash 等视觉反馈逻辑，与 FocusedPlayer 共用同一套状态叠加渲染管线。
+kk_module_id: 82b38d1c-7146-4545-a015-f184a38077d8
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: c378b3be-17fd-4681-b0c2-556774c09d52
+        title: 玩家状态效果与战斗反馈 HUD 组件
+    coding_conventions:
+        id: 17a8f8c3-b58f-41ca-b25b-5ab28201236b
+        title: 玩家状态效果与战斗反馈 HUD 组件
+    overview:
+        id: 7f21412c-be10-4136-8180-669597e1d5da
+        title: 玩家状态效果与战斗反馈 HUD 组件
+    tech_stack:
+        id: fb3f2eac-edb1-4629-970a-9223e0164d06
+        title: 玩家状态效果与战斗反馈 HUD 组件

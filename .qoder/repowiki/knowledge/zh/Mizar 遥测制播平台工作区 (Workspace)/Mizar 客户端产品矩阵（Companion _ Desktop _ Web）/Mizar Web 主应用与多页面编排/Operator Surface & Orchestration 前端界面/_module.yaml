@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: apps/web/operator_surface
+title: Operator Surface & Orchestration 前端界面
+scope:
+    - apps/web/src/operator/
+    - apps/web/src/orchestration/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 77345c2f-cd06-47c5-9ca3-3026d61dab83
+kk_cards:
+    architecture_design:
+        id: 7c04665f-6a9e-4a7b-83c3-3a66a6ab2865
+        title: Operator Surface & Orchestration 前端界面
+    coding_conventions:
+        id: e853b21c-d036-49f8-9fe7-c0e6d2d0e5ed
+        title: Operator Surface & Orchestration 前端界面
+    overview:
+        id: 02d87957-df01-4379-9b37-5ec217ba63f2
+        title: Operator Surface & Orchestration 前端界面
+    tech_stack:
+        id: d775e017-2cb3-4e6d-8913-4b06f07d7165
+        title: Operator Surface & Orchestration 前端界面
+    unique_setup_and_commands:
+        id: f5af9f7c-a33b-460d-afbc-6be1232c37d3
+        title: Operator Surface & Orchestration 前端界面

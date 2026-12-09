@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: packages_hud_config/document_model
+title: HUD 配置文档模型与校验
+scope:
+    - packages/hud-config/src/document.ts
+    - packages/hud-config/src/schemas.ts
+    - packages/hud-config/src/validation.ts
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_hud_config/widget_system
+      reason: HUD widget 描述符与尺寸注册表是 document_model/schemas 生成 Zod schema 的来源，document 校验引用该 schema。
+kk_module_id: 8c1912ee-bc5f-4eab-b806-eefea885594e
+kk_cards:
+    architecture_design:
+        id: eb28aa67-59a2-4f53-bb43-26aa24de1c94
+        title: HUD 配置文档模型与校验
+    coding_conventions:
+        id: 1f7de8f5-1ae5-4629-9e52-cf3a2b0e1494
+        title: HUD 配置文档模型与校验
+    overview:
+        id: 9c8354cf-43fc-4f37-8b73-ae7914b90a20
+        title: HUD 配置文档模型与校验
+    tech_stack:
+        id: c3b5ae5c-e6ab-4157-ba9b-d337104b9c7b
+        title: HUD 配置文档模型与校验

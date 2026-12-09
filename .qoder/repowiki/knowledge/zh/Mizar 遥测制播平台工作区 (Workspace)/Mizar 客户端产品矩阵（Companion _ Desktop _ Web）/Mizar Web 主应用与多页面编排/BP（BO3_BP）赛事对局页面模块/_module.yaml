@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: apps/web/broadcast_page
+title: BP（BO3/BP）赛事对局页面模块
+scope:
+    - apps/web/src/bp/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 6df00903-ee39-4ca2-a24e-ad25b7213aa5
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: 873f3746-8f4b-44fd-9269-8da3703d2427
+        title: BP（BO3/BP）赛事对局页面模块
+    coding_conventions:
+        id: 3c1520a8-5872-49ac-a5f9-050b7ad30761
+        title: BP（BO3/BP）赛事对局页面模块
+    overview:
+        id: 99ea3dae-b67e-4d71-9924-73cdd12475dd
+        title: BP（BO3/BP）赛事对局页面模块
+    tech_stack:
+        id: a345873c-d5b3-414c-89c5-caaa61415bd9
+        title: BP（BO3/BP）赛事对局页面模块
+    unique_setup_and_commands:
+        id: a2286292-a3f3-4bc5-b71c-d630f8443197
+        title: BP（BO3/BP）赛事对局页面模块

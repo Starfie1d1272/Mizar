@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: apps/web
+title: Mizar Web 主应用与多页面编排
+scope:
+    - apps/web/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 91312db8-540b-4e64-a23d-291e7808365e
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 5fc7af6c-8c85-40a0-9802-631b590150f0
+        title: Mizar Web 主应用与多页面编排
+    coding_conventions:
+        id: 78de278a-2b12-4452-aef2-0a66205fbedd
+        title: Mizar Web 主应用与多页面编排
+    overview:
+        id: 91f02cb3-cbdb-4658-bfa5-5ade1080f237
+        title: Mizar Web 主应用与多页面编排
+    tech_stack:
+        id: f11bc8eb-bbcc-4a73-8d01-467ca00b5a79
+        title: Mizar Web 主应用与多页面编排
+    unique_setup_and_commands:
+        id: 815c33b3-abcb-4a0b-86f2-8c29bddc808f
+        title: Mizar Web 主应用与多页面编排

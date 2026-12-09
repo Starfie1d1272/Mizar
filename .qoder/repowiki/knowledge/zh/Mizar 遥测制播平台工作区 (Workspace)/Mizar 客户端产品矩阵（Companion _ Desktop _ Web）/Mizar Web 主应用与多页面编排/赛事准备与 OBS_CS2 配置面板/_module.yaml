@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: apps/web/preparation_surface
+title: 赛事准备与 OBS/CS2 配置面板
+scope:
+    - apps/web/src/preparation/
+source_files: []
+depends_on: []
+related_to:
+    - path: apps/companion/match_context_and_local_networking
+      reason: Preparation Surface 展示选手资料、队伍名单与 HUD 预置预览，依赖本地 tournament store（LocalTournamentStore）拉取比赛数据。
+kk_module_id: 2ef4745f-250d-4aab-aff5-e7005e628063
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 9e7f9f3a-079c-4d70-a4a4-c66b11e61bd1
+        title: 赛事准备与 OBS/CS2 配置面板
+    coding_conventions:
+        id: 135dab3f-9169-4092-9d09-b266ae79b582
+        title: 赛事准备与 OBS/CS2 配置面板
+    overview:
+        id: 9c02ac8d-ef47-42bd-a911-c8fc478eac52
+        title: 赛事准备与 OBS/CS2 配置面板
+    tech_stack:
+        id: 07c156b4-1c70-40c6-8dcf-0147d570c1d8
+        title: 赛事准备与 OBS/CS2 配置面板

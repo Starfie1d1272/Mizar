@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: apps/companion/output
+title: 比赛输出与可靠投递管线
+scope:
+    - apps/companion/src/output/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_core/series_progress
+      reason: SeriesProgress 对每图观测进行不可变聚合，其检查点由 output 投影管线或回放重放持久化消费。
+kk_module_id: d71003d4-6fd6-4c37-b2d9-f0fbd73969e3
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: fb6ffa61-6ffa-421f-bcbe-04a9b5854007
+        title: 比赛输出与可靠投递管线
+    coding_conventions:
+        id: 941087d4-75a3-4984-99e9-51a1b61cf990
+        title: 比赛输出与可靠投递管线
+    overview:
+        id: b3c7dd7b-93ba-48f0-8722-53b653c7cb22
+        title: 比赛输出与可靠投递管线
+    tech_stack:
+        id: 3151bd93-6b96-462b-811f-d20782ac063d
+        title: 比赛输出与可靠投递管线
+    unique_setup_and_commands:
+        id: 2eaba87a-db86-4eb9-bcbc-f3f58085c619
+        title: 比赛输出与可靠投递管线

@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: packages_hud_view/hud_widgets/focused_player
+title: 聚焦玩家面板（Focused Player Widget）
+scope:
+    - packages/hud-view/src/widgets/focused-player/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_hud_view/hud_widgets/player_equipment
+      reason: FocusedPlayer 面板同时消费 player_equipment 的装备状态与 status_effects 的生命值/护甲/弹药数据。
+kk_module_id: 88f605b0-d36d-42b5-9bc0-8369c5dd6fe6
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 8020f494-84f3-40ca-95cf-cf8b6fa4abc0
+        title: 聚焦玩家面板（Focused Player Widget）
+    coding_conventions:
+        id: 2c6ccbee-82e7-42df-a70f-7a02d2d41ef7
+        title: 聚焦玩家面板（Focused Player Widget）
+    overview:
+        id: f6e21c8f-5384-4d84-b458-9da4ebaa92b4
+        title: 聚焦玩家面板（Focused Player Widget）
+    tech_stack:
+        id: 1f842b0b-3a52-4047-85ff-c5b4bbaea04a
+        title: 聚焦玩家面板（Focused Player Widget）

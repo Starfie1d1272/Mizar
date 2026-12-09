@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: apps/companion/match_context_and_local_networking
+title: 对局上下文数据源与本地协议广播
+scope:
+    - apps/companion/src/match-context/
+    - apps/companion/src/local-protocol/
+    - apps/companion/src/local-web/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_rivalhub
+      reason: RivalHub 广播 Manifest/ScheduleWindow 契约由 Companion 的 rivalhub-read-client 和 rivalhub-library 调用，拉取公开赛事赛程数据。
+kk_module_id: 91e2decd-aef9-4b6e-ade4-005623948a59
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: cf1665ea-86a3-4b1e-a5e2-1066ff53e58b
+        title: 对局上下文数据源与本地协议广播
+    coding_conventions:
+        id: 6d690950-17f3-466d-b198-a5c34a5dd23d
+        title: 对局上下文数据源与本地协议广播
+    overview:
+        id: c87a21e7-3074-4ead-a748-481192a0f8f4
+        title: 对局上下文数据源与本地协议广播
+    tech_stack:
+        id: 0c406da7-aac4-4223-95b5-f349acf927d7
+        title: 对局上下文数据源与本地协议广播

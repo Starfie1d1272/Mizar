@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: packages_broadcast_config
+title: 直播广播配置协议与校验
+scope:
+    - packages/broadcast-config/
+source_files: []
+depends_on: []
+related_to:
+    - path: apps/companion/broadcast_config
+      reason: Companion 广播配置模块把 @mIZAR/broadcast-config 的 Zod schema 与引用模型落地到持久化存储，并对外暴露 HTTP REST API。
+    - path: packages_broadcast_pack
+      reason: BroadcastPack v1 清单包含 Program/Music/HUD/Camera 等模块的描述字段，依赖 packages_broadcast_config 定义的模块类型与校验规则。
+kk_module_id: 42a68164-e834-4df1-8eaa-5a5ee6482d60
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 07468d6b-37fe-44f5-ad63-a107aeb9a606
+        title: 直播广播配置协议与校验
+    coding_conventions:
+        id: 28ca9900-aea0-4f10-ba57-2e9a24ee9e3b
+        title: 直播广播配置协议与校验
+    overview:
+        id: efeb25c6-0ed8-42cb-a61d-7fcecf6c9b43
+        title: 直播广播配置协议与校验
+    tech_stack:
+        id: 8a62fb76-9b20-45b5-99f1-556a3b40d75f
+        title: 直播广播配置协议与校验

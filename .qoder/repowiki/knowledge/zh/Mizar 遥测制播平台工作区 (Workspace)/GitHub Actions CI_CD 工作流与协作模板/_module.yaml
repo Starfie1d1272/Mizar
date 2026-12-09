@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: ci_workflow
+title: GitHub Actions CI/CD 工作流与协作模板
+scope:
+    - .github/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 5638020d-452a-433b-af8b-df808848350b
+kk_ordinal: 19
+kk_cards:
+    architecture_design:
+        id: 675edc8b-3445-4aef-adf5-7118b71b6d27
+        title: GitHub Actions CI/CD 工作流与协作模板
+    coding_conventions:
+        id: d84b2392-622f-4848-85f9-ce2a14601218
+        title: GitHub Actions CI/CD 工作流与协作模板
+    overview:
+        id: 288b1689-3ed2-4f22-bd7c-2e12b05608cd
+        title: GitHub Actions CI/CD 工作流与协作模板
+    tech_stack:
+        id: f326c2e7-ae19-4014-9774-ba936856c424
+        title: GitHub Actions CI/CD 工作流与协作模板
+    unique_setup_and_commands:
+        id: 3dccfec3-5af7-4c7c-b508-419944a916bc
+        title: GitHub Actions CI/CD 工作流与协作模板

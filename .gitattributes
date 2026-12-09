@@ -19,3 +19,6 @@ pnpm-lock.yaml text eol=lf
 # Keep the actual signed subject/provenance bytes on every platform.
 apps/companion/test/fixtures/updates/distribution-manifest.json -text
 apps/companion/test/fixtures/updates/distribution.attestation.json -text
+
+# Generated Repo Wiki: collapse in PR diffs and exclude from language stats.
+.qoder/repowiki/** linguist-generated=true

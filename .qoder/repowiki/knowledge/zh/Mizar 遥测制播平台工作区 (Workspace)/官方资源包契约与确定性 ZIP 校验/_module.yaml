@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: packages_resource_pack_contract
+title: 官方资源包契约与确定性 ZIP 校验
+scope:
+    - packages/resource-pack-contract/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_broadcast_pack
+      reason: 官方 EPL 示例资源包的清单结构与路径安全契约由 resource-pack-contract 定义，被 broadcast-pack ZIP32 校验消费。
+kk_module_id: 4c9d47bf-6078-443f-bf97-48b1fc4a9f19
+kk_ordinal: 11
+kk_cards:
+    architecture_design:
+        id: 71c8d441-fd08-44d9-88ab-654b82eca864
+        title: 官方资源包契约与确定性 ZIP 校验
+    coding_conventions:
+        id: 2a77e7ec-04c5-45dd-b995-ada6abd2d2b1
+        title: 官方资源包契约与确定性 ZIP 校验
+    overview:
+        id: ed450d9b-87db-48de-8bff-dc975c684567
+        title: 官方资源包契约与确定性 ZIP 校验
+    tech_stack:
+        id: 51794c72-6ad0-4978-a1f1-ea9931f5a776
+        title: 官方资源包契约与确定性 ZIP 校验
+    unique_setup_and_commands:
+        id: 49ace741-7745-43a6-8cab-a879575b52f9
+        title: 官方资源包契约与确定性 ZIP 校验

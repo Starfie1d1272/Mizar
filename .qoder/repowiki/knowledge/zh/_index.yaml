@@ -1,0 +1,845 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: zh-CN
+commit: 67917bd5ed4319e179f2c0d0a9e9ae8d666f5362
+branch: main
+exported_at: "2026-12-09T10:04:21Z"
+modules:
+    apps:
+        dir_name: Mizar 客户端产品矩阵（Companion _ Desktop _ Web）
+        title: Mizar 客户端产品矩阵（Companion / Desktop / Web）
+        scope:
+            - apps/
+        source_files: []
+        children:
+            - apps/companion
+            - apps/desktop
+            - apps/web
+        depends_on: []
+        related_to: []
+    apps/companion:
+        dir_name: Mizar Companion 产品集成装配层
+        title: Mizar Companion 产品集成装配层
+        scope:
+            - apps/companion/src/
+        source_files: []
+        children:
+            - apps/companion/bp_and_orchestration
+            - apps/companion/broadcast_config
+            - apps/companion/distribution_and_operator
+            - apps/companion/match_context_and_local_networking
+            - apps/companion/misc_subsystems
+            - apps/companion/music
+            - apps/companion/obs_integration
+            - apps/companion/output
+            - apps/companion/program_scenes
+            - apps/companion/projections
+            - apps/companion/runtime_and_platform
+            - apps/companion/support
+            - apps/companion/telemetry
+            - apps/companion/updates
+        depends_on: []
+        related_to: []
+    apps/companion/bp_and_orchestration:
+        dir_name: BP 演示播放与摄像机编排子系统
+        title: BP 演示播放与摄像机编排子系统
+        scope:
+            - apps/companion/src/bp/
+            - apps/companion/src/orchestration/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    apps/companion/broadcast_config:
+        dir_name: Companion Broadcast Config 管理模块
+        title: Companion Broadcast Config 管理模块
+        scope:
+            - apps/companion/src/broadcast-config/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: apps/web/operator_surface
+              reason: Operator Surface 与 Orchestration 前端调用 Companion 的 operator/fastify routes.ts 与 /broadcast-config API 控制 HUD/资源/OBS。
+    apps/companion/distribution_and_operator:
+        dir_name: 资源分发与 Operator 命令控制器
+        title: 资源分发与 Operator 命令控制器
+        scope:
+            - apps/companion/src/distribution/
+            - apps/companion/src/operator/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: apps/web/operator_surface
+              reason: Operator Surface 中的 HudConsolePage/HudCanvasPreview 与 Operator 命令控制器通过 Fastify REST 控制 HUD 布局与播放。
+            - path: apps/companion/updates
+              reason: Companion 更新分发（Sigstore/TUF）通过 distribution_and_operator 的安全 HTTPS 下载管线获取 stable channel 包，并执行安装调度。
+    apps/companion/match_context_and_local_networking:
+        dir_name: 对局上下文数据源与本地协议广播
+        title: 对局上下文数据源与本地协议广播
+        scope:
+            - apps/companion/src/match-context/
+            - apps/companion/src/local-protocol/
+            - apps/companion/src/local-web/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_rivalhub
+              reason: RivalHub 广播 Manifest/ScheduleWindow 契约由 Companion 的 rivalhub-read-client 和 rivalhub-library 调用，拉取公开赛事赛程数据。
+    apps/companion/misc_subsystems:
+        dir_name: HUD 配置、LHM 导出与生产回放编排
+        title: HUD 配置、LHM 导出与生产回放编排
+        scope:
+            - apps/companion/src/hud-config/
+            - apps/companion/src/hud-export/
+            - apps/companion/src/replay/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_broadcast_pack
+              reason: LHM/打包导出走 Broadcast Pack v1 清单（ZIP32）规范，调用其资源引用验证与转换接口生成合规包。
+            - path: packages_replay
+              reason: Companion 基于 Replay 的生产回放接受器调用 @mIZAR/replay 提供的帧索引/seek 能力，将 captured frame 按时间线重放给节目管线。
+    apps/companion/music:
+        dir_name: Companion 音乐播放子系统
+        title: Companion 音乐播放子系统
+        scope:
+            - apps/companion/src/music/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    apps/companion/obs_integration:
+        dir_name: OBS 集成与运行时管理
+        title: OBS 集成与运行时管理
+        scope:
+            - apps/companion/src/obs/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    apps/companion/output:
+        dir_name: 比赛输出与可靠投递管线
+        title: 比赛输出与可靠投递管线
+        scope:
+            - apps/companion/src/output/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_core/series_progress
+              reason: SeriesProgress 对每图观测进行不可变聚合，其检查点由 output 投影管线或回放重放持久化消费。
+    apps/companion/program_scenes:
+        dir_name: Program Scenes 节目场景编排
+        title: Program Scenes 节目场景编排
+        scope:
+            - apps/companion/src/program-scenes/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    apps/companion/projections:
+        dir_name: Companion Projections Pipeline（投影输出管线）
+        title: Companion Projections Pipeline（投影输出管线）
+        scope:
+            - apps/companion/src/projections/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: apps/companion/program_scenes
+              reason: Companion 节目场景编排依赖输出管线推送的比赛快照与可靠事件，并订阅 OBS/OBP 状态以自动推进预播、热身、比赛画面阶段。
+            - path: packages_core/game_events
+              reason: Companion 的节目提示符 coordinator 基于 @mIZAR/core/game_events 的游戏事件投影生成 ProgramCue，驱动节目场景切换。
+    apps/companion/runtime_and_platform:
+        dir_name: Companion Runtime、Scope 与 Platform 适配层
+        title: Companion Runtime、Scope 与 Platform 适配层
+        scope:
+            - apps/companion/src/runtime/
+            - apps/companion/src/scope/
+            - apps/companion/src/platform/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: apps/web/music_and_audio
+              reason: MusicControls 通过实时通道协议订阅 Companion MusicDirector 的播放/音量状态，驱动 OBS bgm/stinger 音轨播放与卷面。
+            - path: packages_protocol
+              reason: Companion 的调试状态输出与回放重放使用 @mIZAR/protocol 的类型定义来构造 ProgramCue/ProgramSnapshot。
+    apps/companion/support:
+        dir_name: Companion 支持与诊断子系统
+        title: Companion 支持与诊断子系统
+        scope:
+            - apps/companion/src/support/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    apps/companion/telemetry:
+        dir_name: Companion GSI 遥测采集与录制管线
+        title: Companion GSI 遥测采集与录制管线
+        scope:
+            - apps/companion/src/telemetry/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    apps/companion/updates:
+        dir_name: Companion 更新分发与升级管理
+        title: Companion 更新分发与升级管理
+        scope:
+            - apps/companion/src/updates/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    apps/desktop:
+        dir_name: Mizar 桌面端 Tauri 客户端与安装器
+        title: Mizar 桌面端 Tauri 客户端与安装器
+        scope:
+            - apps/desktop/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: apps/companion
+              reason: Desktop 桌面进程通过 IPC/Fastify 托管 CS2 游戏与 Node.js 制播服务，启动 Companion 并暴露工作区管理端点。
+            - path: apps/web/workspace_surface
+              reason: 桌面端 Tauri IPC 与 Companion Fastify API 共同实现工作区/制播场景切换，桌面进程通过 IPC 调用 Companion 的管理端点。
+    apps/web:
+        dir_name: Mizar Web 主应用与多页面编排
+        title: Mizar Web 主应用与多页面编排
+        scope:
+            - apps/web/
+        source_files: []
+        children:
+            - apps/web/broadcast_page
+            - apps/web/debug_reference
+            - apps/web/music_and_audio
+            - apps/web/operator_surface
+            - apps/web/preparation_surface
+            - apps/web/program_surface
+            - apps/web/realtime_transport
+            - apps/web/resource_library
+            - apps/web/shared_ui_patterns
+            - apps/web/workspace_surface
+        depends_on: []
+        related_to: []
+    apps/web/broadcast_page:
+        dir_name: BP（BO3_BP）赛事对局页面模块
+        title: BP（BO3/BP）赛事对局页面模块
+        scope:
+            - apps/web/src/bp/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    apps/web/debug_reference:
+        dir_name: 调试面板与参考页面
+        title: 调试面板与参考页面
+        scope:
+            - apps/web/src/debug/
+            - apps/web/src/reference/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    apps/web/music_and_audio:
+        dir_name: 现场音乐播放与音频混音控制
+        title: 现场音乐播放与音频混音控制
+        scope:
+            - apps/web/src/music/
+            - apps/web/src/audio/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: apps/companion/music
+              reason: Web MusicControls 与 Companion MusicDirector 共享同一组节目 cue/bgm/stinger 控制约定，前端通过实时通道驱动 OBS 音轨播放与卷面。
+    apps/web/operator_surface:
+        dir_name: Operator Surface & Orchestration 前端界面
+        title: Operator Surface & Orchestration 前端界面
+        scope:
+            - apps/web/src/operator/
+            - apps/web/src/orchestration/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    apps/web/preparation_surface:
+        dir_name: 赛事准备与 OBS_CS2 配置面板
+        title: 赛事准备与 OBS/CS2 配置面板
+        scope:
+            - apps/web/src/preparation/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: apps/companion/match_context_and_local_networking
+              reason: Preparation Surface 展示选手资料、队伍名单与 HUD 预置预览，依赖本地 tournament store（LocalTournamentStore）拉取比赛数据。
+    apps/web/program_surface:
+        dir_name: 节目面（Program Surface）渲染与测试夹具
+        title: 节目面（Program Surface）渲染与测试夹具
+        scope:
+            - apps/web/src/program/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    apps/web/realtime_transport:
+        dir_name: Web 端实时通道协议客户端
+        title: Web 端实时通道协议客户端
+        scope:
+            - apps/web/src/realtime/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: apps/companion/runtime_and_platform
+              reason: ProgramCue/WireProtocol 通过本地 WebSocket 通道发布给 Web 端 useLocalChannelClient，由 ProgramScenePage 与 StatsInsertPage 订阅。
+            - path: packages_hud_view/program_broadcast_gameplay_presentation
+              reason: ProgramSceneView / BroadcastArc 渲染层消费 program-cue wire 通道数据，将 cue 效果桥接进 GameplayHud 画面。
+    apps/web/resource_library:
+        dir_name: 资源库管理与导入界面
+        title: 资源库管理与导入界面
+        scope:
+            - apps/web/src/resource-library/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    apps/web/shared_ui_patterns:
+        dir_name: UI 原子组件与工作区布局模式
+        title: UI 原子组件与工作区布局模式
+        scope:
+            - apps/web/src/ui/
+            - apps/web/src/patterns/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    apps/web/workspace_surface:
+        dir_name: 工作台页面与制播编排 UI
+        title: 工作台页面与制播编排 UI
+        scope:
+            - apps/web/src/workspace/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: apps/companion/obs_integration
+              reason: Workspace Surface 中的 OBS PreflightReview/ObsCaptureGuidance 通过本地 WebSocket 调用 Companion 的 obs/routes.ts 探测、连接并编排路由。
+    ci_workflow:
+        dir_name: GitHub Actions CI_CD 工作流与协作模板
+        title: GitHub Actions CI/CD 工作流与协作模板
+        scope:
+            - .github/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    docs:
+        dir_name: Mizar 项目文档与决策记录
+        title: Mizar 项目文档与决策记录
+        scope:
+            - docs/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    fixtures:
+        dir_name: 测试fixtures与示例数据
+        title: 测试fixtures与示例数据
+        scope:
+            - fixtures/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_replay
+              reason: Replay 测试用例与生产回放编排共享 fixtures 中的脱敏 GSI 抓取片段，用于生成可复现的 replay 输入并做校验比对。
+    packages_broadcast_config:
+        dir_name: 直播广播配置协议与校验
+        title: 直播广播配置协议与校验
+        scope:
+            - packages/broadcast-config/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: apps/companion/broadcast_config
+              reason: Companion 广播配置模块把 @mIZAR/broadcast-config 的 Zod schema 与引用模型落地到持久化存储，并对外暴露 HTTP REST API。
+            - path: packages_broadcast_pack
+              reason: BroadcastPack v1 清单包含 Program/Music/HUD/Camera 等模块的描述字段，依赖 packages_broadcast_config 定义的模块类型与校验规则。
+    packages_broadcast_pack:
+        dir_name: Broadcast Pack 打包与校验契约
+        title: Broadcast Pack 打包与校验契约
+        scope:
+            - packages/broadcast-pack/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_rivalhub
+              reason: Broadcast Pack 清单校验依赖 packages_broadcast_config 的模块类型/引用 schema；RivalHub Manifest 也基于其 BroadcastManifest 结构定义与 Zod 校验。
+    packages_core:
+        dir_name: CS2 赛事分析核心库 (packages_core)
+        title: CS2 赛事分析核心库 (packages/core)
+        scope:
+            - packages/core/
+        source_files: []
+        children:
+            - packages_core/game_events
+            - packages_core/identity
+            - packages_core/match_context
+            - packages_core/projection
+            - packages_core/runtime
+            - packages_core/series_progress
+            - packages_core/telemetry
+        depends_on: []
+        related_to: []
+    packages_core/game_events:
+        dir_name: CS2 游戏事件观察与 Program 提示符投影
+        title: CS2 游戏事件观察与 Program 提示符投影
+        scope:
+            - packages/core/src/game-events/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_hud_view/hud_widgets/broadcast_pause
+              reason: BroadcastPause 依赖 core/game_events 的比赛事件投影与 series_progress 的 BOX 系列赛状态，在暂停画面显示对局信息与赛程轮次。
+            - path: packages_core/series_progress
+              reason: SeriesProgress 聚合每图观测（来自 GameEvents）以维护不可变 BOX 进度状态机，并向 HUD 广播暂停/战术暂停等过渡状态。
+    packages_core/identity:
+        dir_name: 玩家身份解析与阵容推导
+        title: 玩家身份解析与阵容推导
+        scope:
+            - packages/core/src/identity/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_core/telemetry
+              reason: Identity 模块依赖 @mIZAR/core/telemetry 的玩家、武器、回合观测类型来推导当前/保留阵容。
+    packages_core/match_context:
+        dir_name: 比赛上下文与赛程邻域数据模型
+        title: 比赛上下文与赛程邻域数据模型
+        scope:
+            - packages/core/src/match-context/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_core/identity
+              reason: Identity 将遥测观测、canonical roster 与 MatchContext 组合推导活跃阵容，依赖 @mIZAR/core/telemetry 的观测类型与 @mIZAR/core/match-context 的比赛上下文。
+            - path: packages_rivalhub
+              reason: "@mizar/core MatchContext 领域模型（单场比赛、ScheduleWindow）由 @mizar/rivalhub 转换层解析广播 Manifest 后统一消费。"
+    packages_core/projection:
+        dir_name: 比赛数据投影层 (Projection)
+        title: 比赛数据投影层 (Projection)
+        scope:
+            - packages/core/src/projection/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_core/runtime:
+        dir_name: CS2 赛事运行时状态机与统计归约
+        title: CS2 赛事运行时状态机与统计归约
+        scope:
+            - packages/core/src/runtime/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_telemetry_csvt
+              reason: CSTV 规范化子系统把 CS:GO CSTV 原始帧归一化为 GameEventObservation，同样喂给 @mizar/core runtime 做运行时状态机与统计聚合。
+            - path: apps/companion/projections
+              reason: Companion 投影管线消费 core runtime 产生的 RuntimeState / TransitionEvent，将其转换为 ProgramSnapshot、RadarSnapshot、Operator 等协议快照并通过本地通道发布。
+            - path: packages_telemetry_gsi
+              reason: Companion 的 GSI 采集管线将 CS2 GSI JSON 解析为 TelemetryObservation 后提交给 runtime 做序列连续性判断、状态规约与玩家统计归约。
+            - path: packages_core/series_progress
+              reason: SeriesProgress 聚合每图观测（来自 game_events）维护 BOX 进度状态机，其检查点被 output 投影管线与调试工具消费。
+    packages_core/series_progress:
+        dir_name: 比赛系列（BOX）进度状态机与检查点持久化
+        title: 比赛系列（BOX）进度状态机与检查点持久化
+        scope:
+            - packages/core/src/series-progress/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_core/telemetry:
+        dir_name: Telemetry 观测类型定义
+        title: Telemetry 观测类型定义
+        scope:
+            - packages/core/src/telemetry/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_cs2_assets:
+        dir_name: CS2 游戏资源包 (CS2 Assets Catalog & Manifest)
+        title: CS2 游戏资源包 (CS2 Assets Catalog & Manifest)
+        scope:
+            - packages/cs2-assets/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_hud_view/hud_widgets/player_equipment
+              reason: CS2 游戏内图标/武器等 asset manifest 解析由 cs2-assets 提供，供 player_equipment、hud_designs_themes 等加载战队皮肤与道具资源。
+    packages_design_tokens:
+        dir_name: 设计令牌（Design Tokens）定义与 CSS 生成
+        title: 设计令牌（Design Tokens）定义与 CSS 生成
+        scope:
+            - packages/design-tokens/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_hud_config:
+        dir_name: HUD 配置包核心 (hud-config)
+        title: HUD 配置包核心 (hud-config)
+        scope:
+            - packages/hud-config/
+        source_files: []
+        children:
+            - packages_hud_config/core_runtime
+            - packages_hud_config/document_model
+            - packages_hud_config/geometry_layout_resolvers
+            - packages_hud_config/preset_theme_recipe
+            - packages_hud_config/widget_system
+        depends_on: []
+        related_to:
+            - path: packages_hud_view
+              reason: HudLayout/HudPreset 协议类型由 @mizar/hud-view 渲染组件消费，将解析后的布局数据绘制到 Canvas/WebGL HUD 画布。
+            - path: apps/web/operator_surface
+              reason: HudConsolePage 通过本地频道协议读取/写入 @mIZAR/hud-config 持久化的布局快照，实现 HUD 控制台对组件变体与尺寸的在线调整。
+    packages_hud_config/core_runtime:
+        dir_name: HUD 配置核心运行时与内置资源
+        title: HUD 配置核心运行时与内置资源
+        scope:
+            - packages/hud-config/src/builtins.ts
+            - packages/hud-config/src/constants.ts
+            - packages/hud-config/src/index.ts
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_hud_config/document_model:
+        dir_name: HUD 配置文档模型与校验
+        title: HUD 配置文档模型与校验
+        scope:
+            - packages/hud-config/src/document.ts
+            - packages/hud-config/src/schemas.ts
+            - packages/hud-config/src/validation.ts
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_hud_config/widget_system
+              reason: HUD widget 描述符与尺寸注册表是 document_model/schemas 生成 Zod schema 的来源，document 校验引用该 schema。
+    packages_hud_config/geometry_layout_resolvers:
+        dir_name: HUD 几何布局与变体解析器
+        title: HUD 几何布局与变体解析器
+        scope:
+            - packages/hud-config/src/geometry.ts
+            - packages/hud-config/src/resolver.ts
+            - packages/hud-config/src/variant-layout.ts
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_hud_config/preset_theme_recipe:
+        dir_name: HUD 预设主题配方与广播风格注册
+        title: HUD 预设主题配方与广播风格注册
+        scope:
+            - packages/hud-config/src/presets/
+            - packages/hud-config/src/theme-recipe.ts
+            - packages/hud-config/src/preset-pack.ts
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_hud_config/core_runtime
+              reason: PresetThemeRecipe 结合 core_runtime 的内置布局/主题工厂生成最终 HudPreset/Pack，供广播阶段加载。
+    packages_hud_config/widget_system:
+        dir_name: HUD Widget 描述符、尺寸与注册中心
+        title: HUD Widget 描述符、尺寸与注册中心
+        scope:
+            - packages/hud-config/src/widget-descriptor.ts
+            - packages/hud-config/src/widget-dimensions.ts
+            - packages/hud-config/src/widget-registry.ts
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_hud_view:
+        dir_name: Mizar CS2 HUD 渲染包（@mizar_hud-view）
+        title: Mizar CS2 HUD 渲染包（@mizar/hud-view）
+        scope:
+            - packages/hud-view/
+        source_files: []
+        children:
+            - packages_hud_view/hud_designs_themes
+            - packages_hud_view/hud_widgets
+            - packages_hud_view/program_broadcast_gameplay_presentation
+        depends_on: []
+        related_to:
+            - path: packages_protocol
+              reason: ProgramSceneView / GameplayHud 等渲染组件消费 @mIZAR/protocol 的 ProgramSnapshot、BroadcastPresentation 等类型来绘制对战画面。
+    packages_hud_view/hud_designs_themes:
+        dir_name: HUD 战队皮肤与主题样式库
+        title: HUD 战队皮肤与主题样式库
+        scope:
+            - packages/hud-view/src/designs/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_design_tokens
+              reason: HUD 主题样式（ESL/IEM/EWC/PW）在设计令牌基础上生成，被 hud_view 按变体动态注入 CSS 变量。
+    packages_hud_view/hud_widgets:
+        dir_name: CS2 HUD 小部件集合（hud-view widgets）
+        title: CS2 HUD 小部件集合（hud-view widgets）
+        scope:
+            - packages/hud-view/src/widgets/
+        source_files: []
+        children:
+            - packages_hud_view/hud_widgets/broadcast_pause
+            - packages_hud_view/hud_widgets/focused_player
+            - packages_hud_view/hud_widgets/match_header
+            - packages_hud_view/hud_widgets/player_equipment
+            - packages_hud_view/hud_widgets/player_rails
+            - packages_hud_view/hud_widgets/player_status_effects
+            - packages_hud_view/hud_widgets/radar
+        depends_on: []
+        related_to: []
+    packages_hud_view/hud_widgets/broadcast_pause:
+        dir_name: 广播暂停模式视图组件
+        title: 广播暂停模式视图组件
+        scope:
+            - packages/hud-view/src/widgets/broadcast-pause/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_hud_view/hud_widgets/focused_player:
+        dir_name: 聚焦玩家面板（Focused Player Widget）
+        title: 聚焦玩家面板（Focused Player Widget）
+        scope:
+            - packages/hud-view/src/widgets/focused-player/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_hud_view/hud_widgets/player_equipment
+              reason: FocusedPlayer 面板同时消费 player_equipment 的装备状态与 status_effects 的生命值/护甲/弹药数据。
+    packages_hud_view/hud_widgets/match_header:
+        dir_name: 比赛头部 HUD 组件（Match Header）
+        title: 比赛头部 HUD 组件（Match Header）
+        scope:
+            - packages/hud-view/src/widgets/match-header/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_hud_view/hud_widgets/player_rails
+              reason: MatchHeader 引用 PlayerRails 中的队伍经济/道具备份数据来展示半场比分、冻结回合历史与目标点状态。
+            - path: packages_hud_view/hud_widgets/broadcast_pause
+              reason: BroadcastPause 场景消费 MatchHeader、PlayerRails 与 PlayerEquipment 数据来渲染暂停界面的比分条、两支队伍与装备展示。
+    packages_hud_view/hud_widgets/player_equipment:
+        dir_name: 玩家装备图标展示组件
+        title: 玩家装备图标展示组件
+        scope:
+            - packages/hud-view/src/widgets/player-equipment/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_hud_view/hud_widgets/player_rails:
+        dir_name: 玩家栏与团队摘要 HUD 组件
+        title: 玩家栏与团队摘要 HUD 组件
+        scope:
+            - packages/hud-view/src/widgets/player-rails/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_hud_view/hud_widgets/player_status_effects:
+        dir_name: 玩家状态效果与战斗反馈 HUD 组件
+        title: 玩家状态效果与战斗反馈 HUD 组件
+        scope:
+            - packages/hud-view/src/widgets/player-status-effects/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_hud_view/hud_widgets/focused_player
+              reason: PlayerStatusEffects 组件复用 CombatFeedback / HurtFlash 等视觉反馈逻辑，与 FocusedPlayer 共用同一套状态叠加渲染管线。
+    packages_hud_view/hud_widgets/radar:
+        dir_name: CS2 雷达 HUD 组件
+        title: CS2 雷达 HUD 组件
+        scope:
+            - packages/hud-view/src/widgets/radar/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_cs2_assets
+              reason: Radar 组件在绘制时将协议快照映射到地图专属几何参数，依赖 cs2-assets 提供的 asset manifest 与 item catalog。
+            - path: packages_radar
+              reason: CS2 雷达渲染依赖 @cs2-toolkit/radar 的投影与几何适配，将协议快照绘制为地图内雷达视图。
+    packages_hud_view/program_broadcast_gameplay_presentation:
+        dir_name: 广播节目场景与对局 HUD 渲染层
+        title: 广播节目场景与对局 HUD 渲染层
+        scope:
+            - packages/hud-view/src/BroadcastArc.tsx
+            - packages/hud-view/src/GameplayHud.tsx
+            - packages/hud-view/src/ProgramSceneView.tsx
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_protocol:
+        dir_name: Mizar 广播协议类型与 Zod Schema 定义
+        title: Mizar 广播协议类型与 Zod Schema 定义
+        scope:
+            - packages/protocol/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_radar:
+        dir_name: CS2 雷达图投影与几何适配模块
+        title: CS2 雷达图投影与几何适配模块
+        scope:
+            - packages/radar/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_replay:
+        dir_name: Replay Playback 会话与回放帧驱动
+        title: Replay Playback 会话与回放帧驱动
+        scope:
+            - packages/replay/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_testkit
+              reason: "@mIZAR/testkit 提供捕获帧读取、金样快照清洗与故障注入驱动，供 @mIZAR/replay 与 Companion 回放做确定性回归验证。"
+    packages_resource_pack_contract:
+        dir_name: 官方资源包契约与确定性 ZIP 校验
+        title: 官方资源包契约与确定性 ZIP 校验
+        scope:
+            - packages/resource-pack-contract/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_broadcast_pack
+              reason: 官方 EPL 示例资源包的清单结构与路径安全契约由 resource-pack-contract 定义，被 broadcast-pack ZIP32 校验消费。
+    packages_rivalhub:
+        dir_name: RivalHub 广播 Manifest 与 ScheduleWindow 契约
+        title: RivalHub 广播 Manifest 与 ScheduleWindow 契约
+        scope:
+            - packages/rivalhub/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_telemetry_csvt:
+        dir_name: CSGO CSTV Telemetry 规范化子系统
+        title: CS:GO CSTV Telemetry 规范化子系统
+        scope:
+            - packages/telemetry-cstv/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: packages_telemetry_gsi
+              reason: CSVT 与 GSI 都是遥测适配层，分别将 CS:GO CSTV 帧和 CS2 GSI JSON 归一化为 @mIZAR/core 观测模型，但面向不同游戏版本与数据源。
+    packages_telemetry_gsi:
+        dir_name: CS2 GSI → Mizar Telemetry 适配层
+        title: CS2 GSI → Mizar Telemetry 适配层
+        scope:
+            - packages/telemetry-gsi/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    packages_testkit:
+        dir_name: Mizar 回放测试套件 (@mizar_testkit)
+        title: Mizar 回放测试套件 (@mizar/testkit)
+        scope:
+            - packages/testkit/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    root:
+        dir_name: Mizar 遥测制播平台工作区 (Workspace)
+        title: Mizar 遥测制播平台工作区 (Workspace)
+        scope:
+            - README.md
+            - CONTRIBUTING.md
+            - SECURITY.md
+            - PRODUCT.md
+            - DESIGN.md
+            - AGENTS.md
+            - THIRD-PARTY-NOTICES.md
+            - .gitignore
+            - .editorconfig
+            - .prettierrc.json
+            - .prettierignore
+            - eslint.config.js
+            - package.json
+            - pnpm-workspace.yaml
+            - pnpm-lock.yaml
+            - renovate.json
+            - tsconfig.base.json
+            - tsconfig.json
+            - tsconfig.library.json
+            - tsconfig.node.json
+            - tsconfig.web.json
+            - rust-toolchain.toml
+        source_files: []
+        children:
+            - apps
+            - ci_workflow
+            - docs
+            - fixtures
+            - packages_broadcast_config
+            - packages_broadcast_pack
+            - packages_core
+            - packages_cs2_assets
+            - packages_design_tokens
+            - packages_hud_config
+            - packages_hud_view
+            - packages_protocol
+            - packages_radar
+            - packages_replay
+            - packages_resource_pack_contract
+            - packages_rivalhub
+            - packages_telemetry_csvt
+            - packages_telemetry_gsi
+            - packages_testkit
+            - scripts
+        depends_on: []
+        related_to: []
+    scripts:
+        dir_name: 构建、发布与质量保障脚本集
+        title: 构建、发布与质量保障脚本集
+        scope:
+            - scripts/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []

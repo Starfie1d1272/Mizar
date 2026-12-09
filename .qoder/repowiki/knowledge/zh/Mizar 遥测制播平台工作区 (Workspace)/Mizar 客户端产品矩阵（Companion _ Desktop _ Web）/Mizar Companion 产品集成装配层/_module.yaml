@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: apps/companion
+title: Mizar Companion 产品集成装配层
+scope:
+    - apps/companion/src/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 56920f5d-a361-4219-8cfd-f68e6833b8d9
+kk_cards:
+    architecture_design:
+        id: c3dc8113-83c9-47e3-a5b8-a2b36e8a4b87
+        title: Mizar Companion 产品集成装配层
+    coding_conventions:
+        id: b02b71c4-d784-40e9-aec9-de8ad6b29f69
+        title: Mizar Companion 产品集成装配层
+    overview:
+        id: 96cce123-7195-4d7b-acfc-d7a09aa5635f
+        title: Mizar Companion 产品集成装配层
+    tech_stack:
+        id: f3e24dbb-0fc8-41df-ac89-937c3451c199
+        title: Mizar Companion 产品集成装配层
+    unique_setup_and_commands:
+        id: 70bd51d4-0445-4332-9056-a347eddcaa93
+        title: Mizar Companion 产品集成装配层

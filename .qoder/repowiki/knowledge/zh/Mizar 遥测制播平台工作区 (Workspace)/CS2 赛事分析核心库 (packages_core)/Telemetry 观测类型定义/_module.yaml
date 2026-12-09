@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: packages_core/telemetry
+title: Telemetry 观测类型定义
+scope:
+    - packages/core/src/telemetry/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: ded4eb95-0246-4641-96d0-225c8502ad8a
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: 118385fc-d4b1-4310-b7cc-3a748c82ab62
+        title: Telemetry 观测类型定义
+    coding_conventions:
+        id: 640e4663-411e-4e62-912e-a1c508c5fd1a
+        title: Telemetry 观测类型定义
+    overview:
+        id: bfe877d3-8c47-4eaa-af8e-7dc7d716e262
+        title: Telemetry 观测类型定义
+    tech_stack:
+        id: c56307bb-c55e-406e-9afe-dd913fa9a39d
+        title: Telemetry 观测类型定义

@@ -1,0 +1,71 @@
+schema_version: 1
+module_path: root
+title: Mizar 遥测制播平台工作区 (Workspace)
+scope:
+    - README.md
+    - CONTRIBUTING.md
+    - SECURITY.md
+    - PRODUCT.md
+    - DESIGN.md
+    - AGENTS.md
+    - THIRD-PARTY-NOTICES.md
+    - .gitignore
+    - .editorconfig
+    - .prettierrc.json
+    - .prettierignore
+    - eslint.config.js
+    - package.json
+    - pnpm-workspace.yaml
+    - pnpm-lock.yaml
+    - renovate.json
+    - tsconfig.base.json
+    - tsconfig.json
+    - tsconfig.library.json
+    - tsconfig.node.json
+    - tsconfig.web.json
+    - rust-toolchain.toml
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 9ed4465e-8387-4c31-addd-8b26789bed06
+kk_cards:
+    architecture_design:
+        id: da4895d4-3f45-4839-a535-cb19f3424b27
+        title: Mizar 遥测制播平台工作区 (Workspace)
+    coding_conventions:
+        id: 1c9722e9-fa72-4d13-8dc5-edd112769aa9
+        title: Mizar 遥测制播平台工作区 (Workspace)
+    overview:
+        id: c1ab70af-81b4-451c-b43f-91db6106c8ca
+        title: Mizar 遥测制播平台工作区 (Workspace)
+    tech_stack:
+        id: f5341a23-f2e2-4a4c-a720-64196beb46b5
+        title: Mizar 遥测制播平台工作区 (Workspace)
+    unique_setup_and_commands:
+        id: b65e57d7-5e8f-4919-98c7-992b4590f076
+        title: Mizar 遥测制播平台工作区 (Workspace)
+    build_system:
+        id: 44d780e6-752a-44c5-9520-4d2d3e22a485
+        title: pnpm monorepo 构建体系：Tauri/Rust + Web 产物与 CI/发布流水线
+    configuration_system:
+        id: aaaa96a6-fcab-45d6-85f5-7264b9e9c418
+        title: Mizar 仓库级配置体系：构建期 JSON、游戏端 cfg 与运行时分发配置
+    dependency_management:
+        id: 64d8100d-72c3-4507-a6de-26d41bff8fb1
+        title: pnpm Workspace + Catalog 依赖管理（含 Renovate 与 Rust Cargo）
+    error_handling:
+        id: 604bff6a-f593-41a5-8131-3394e91407c6
+        title: Mizar 错误处理体系：领域专用 Error 子类、Zod 校验与证据脱敏
+    frontend_style:
+        id: c23cb78e-ce4d-4d43-a993-caa44dea99cb
+        title: 基于设计令牌（Design Tokens）的 CSS Custom Properties 主题体系
+    logging_system:
+        id: 006d0c6e-02c5-43cc-8527-4291365ebb00
+        title: Mizar 结构化日志体系：Fastify 管道 + SessionJournal 与 product-logs 落盘
+kk_repo_cards:
+    - build_system
+    - configuration_system
+    - dependency_management
+    - error_handling
+    - frontend_style
+    - logging_system

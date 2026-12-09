@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: fixtures
+title: 测试fixtures与示例数据
+scope:
+    - fixtures/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_replay
+      reason: Replay 测试用例与生产回放编排共享 fixtures 中的脱敏 GSI 抓取片段，用于生成可复现的 replay 输入并做校验比对。
+kk_module_id: 015f6e0f-cc80-41f5-bc36-3fdf0dcf3694
+kk_ordinal: 17
+kk_cards:
+    architecture_design:
+        id: 5d241d98-110d-4203-8df0-b530e75edaf0
+        title: 测试fixtures与示例数据
+    coding_conventions:
+        id: 280ccc06-8557-41fb-b46a-ba466212c75a
+        title: 测试fixtures与示例数据
+    overview:
+        id: ce3c88a9-e3cf-4a75-a3a4-d408cb128f0f
+        title: 测试fixtures与示例数据
+    tech_stack:
+        id: 3ba51658-4c48-4b58-a245-26686d3e10ae
+        title: 测试fixtures与示例数据
+    unique_setup_and_commands:
+        id: 2ff72596-55ed-488f-be10-a1e85acde70e
+        title: 测试fixtures与示例数据

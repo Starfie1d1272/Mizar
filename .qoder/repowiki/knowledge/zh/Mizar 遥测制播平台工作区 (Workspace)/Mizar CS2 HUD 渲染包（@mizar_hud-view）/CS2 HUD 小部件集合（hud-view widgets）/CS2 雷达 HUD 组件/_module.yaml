@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: packages_hud_view/hud_widgets/radar
+title: CS2 雷达 HUD 组件
+scope:
+    - packages/hud-view/src/widgets/radar/
+source_files: []
+depends_on: []
+related_to:
+    - path: packages_cs2_assets
+      reason: Radar 组件在绘制时将协议快照映射到地图专属几何参数，依赖 cs2-assets 提供的 asset manifest 与 item catalog。
+    - path: packages_radar
+      reason: CS2 雷达渲染依赖 @cs2-toolkit/radar 的投影与几何适配，将协议快照绘制为地图内雷达视图。
+kk_module_id: 0826f654-6d33-4f81-bd83-3cf190b62f7e
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: 5956046b-86b7-4530-93d6-c6a851d99261
+        title: CS2 雷达 HUD 组件
+    coding_conventions:
+        id: 9ec1d2a9-f9f0-4aef-8c90-6275a3923325
+        title: CS2 雷达 HUD 组件
+    overview:
+        id: 08b9b040-e327-4f60-9b49-bd751362d186
+        title: CS2 雷达 HUD 组件
+    tech_stack:
+        id: 40c2888d-6903-46ca-a7b3-6ccd90105ae7
+        title: CS2 雷达 HUD 组件

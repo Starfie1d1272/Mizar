@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: apps/companion/distribution_and_operator
+title: 资源分发与 Operator 命令控制器
+scope:
+    - apps/companion/src/distribution/
+    - apps/companion/src/operator/
+source_files: []
+depends_on: []
+related_to:
+    - path: apps/web/operator_surface
+      reason: Operator Surface 中的 HudConsolePage/HudCanvasPreview 与 Operator 命令控制器通过 Fastify REST 控制 HUD 布局与播放。
+    - path: apps/companion/updates
+      reason: Companion 更新分发（Sigstore/TUF）通过 distribution_and_operator 的安全 HTTPS 下载管线获取 stable channel 包，并执行安装调度。
+kk_module_id: 1fc29a95-9171-448e-a65a-4ea20fab2486
+kk_ordinal: 10
+kk_cards:
+    architecture_design:
+        id: 4f119ad6-fd99-4f58-baf9-1b779d80069d
+        title: 资源分发与 Operator 命令控制器
+    coding_conventions:
+        id: 535c4ec1-86ae-4838-9c63-0268c10121fb
+        title: 资源分发与 Operator 命令控制器
+    overview:
+        id: 0b25bd8e-fce1-4791-958d-29a0fc683aa5
+        title: 资源分发与 Operator 命令控制器
+    tech_stack:
+        id: 387eb117-b987-4f2e-ab77-1a8362d1c6cc
+        title: 资源分发与 Operator 命令控制器
