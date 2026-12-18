@@ -20,7 +20,7 @@ import { installerUrl, StableSource } from './source.js';
 const CHECK_INTERVAL = 2 * 60 * 60 * 1000;
 const STARTUP_CHECK_DELAY = 30_000;
 const AUTOMATIC_OPT_OUT = 'automatic-opt-out';
-const configSchema = z.strictObject({
+const configSchema = z.looseObject({
   automatic: z.boolean().default(true),
   lastAttempt: z.number().nonnegative(),
   highestVersion: z.string().nullable(),
@@ -64,6 +64,7 @@ export class UpdateManager {
     highestVersion: null as string | null,
     highestIdentity: null as string | null,
   };
+  private unknownConfig: Record<string, unknown> = {};
   private activity: UpdateActivity = 'idle';
   private lastError: UpdateLastError | null = null;
   private candidate: UpdateManifest | null = null;
@@ -78,6 +79,10 @@ export class UpdateManager {
   private abortReason: 'user' | 'yield' | null = null;
   private currentDownloadKind: 'manual' | 'auto' | null = null;
   private suppressedAutoVersion: string | null = null;
+  private suppressedAutoApplyVersion: string | null = null;
+  private failedAutoApplyVersions = new Set<string>();
+  private pausedForSession = false;
+  private deferredStartupCheck = false;
   private yieldEpoch = 0;
   private pendingAutoResume = false;
   private task: Promise<void> | undefined;
@@ -162,9 +167,13 @@ export class UpdateManager {
   private saveConfig() {
     const save = this.settingsSave.then(async () => {
       try {
-        await writeFile(join(this.root, 'settings.tmp'), JSON.stringify(this.config), {
-          mode: 0o600,
-        });
+        await writeFile(
+          join(this.root, 'settings.tmp'),
+          JSON.stringify({ ...this.unknownConfig, ...this.config }),
+          {
+            mode: 0o600,
+          },
+        );
         await rename(join(this.root, 'settings.tmp'), join(this.root, 'settings.json'));
       } catch (cause) {
         throw new Error('update_settings_invalid', { cause });
@@ -204,9 +213,12 @@ export class UpdateManager {
       return;
     }
     try {
-      this.config = configSchema.parse(
+      const parsed = configSchema.parse(
         JSON.parse(await readFile(join(this.root, 'settings.json'), 'utf8')),
       );
+      const { automatic, lastAttempt, highestVersion, highestIdentity, ...unknown } = parsed;
+      this.unknownConfig = unknown;
+      this.config = { automatic, lastAttempt, highestVersion, highestIdentity };
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
         this.failure('settings_load', e);
@@ -231,12 +243,13 @@ export class UpdateManager {
       this.disableInitialization('directory_scan', cause);
       return;
     }
-    if (this.options.installed && !this.config.automatic && !names.includes(AUTOMATIC_OPT_OUT)) {
+    if (this.options.installed && !this.config.automatic) {
+      // Preserve legacy opt-out markers and unknown keys while migrating installed builds
+      // to default automatic updates (session pause/cancel replaces permanent opt-out).
       this.config.automatic = true;
       try {
         await this.saveConfig();
       } catch (error) {
-        this.config.automatic = false;
         this.failure('settings_migrate', error);
       }
     }
@@ -272,6 +285,14 @@ export class UpdateManager {
       if (result.operation === 'apply-update') {
         this.lastResult = result.status === 'rolled_back' ? 'restored' : result.status;
         this.lastResultVersion = result.version ?? null;
+        if (
+          (result.status === 'rolled_back' ||
+            result.status === 'failed' ||
+            result.status === 'cancelled') &&
+          result.version
+        ) {
+          this.failedAutoApplyVersions.add(result.version);
+        }
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.failure('result_load', error);
@@ -323,12 +344,70 @@ export class UpdateManager {
     this.companionStartupPending = true;
     clearTimeout(this.startupTimer);
     const delay = this.options.startupDelayMs ?? STARTUP_CHECK_DELAY;
+    if (this.autoApplyState().eligible) {
+      this.deferredStartupCheck = true;
+      this.event('check', 'update_staged_priority');
+      this.startupTimer = setTimeout(() => {
+        if (this.closed) return;
+        void this.checkCompanion();
+      }, delay);
+      this.startupTimer.unref();
+      return;
+    }
+    this.deferredStartupCheck = false;
     this.startupTimer = setTimeout(() => {
       if (this.closed) return;
       void this.checkCompanion();
       void this.automaticCheck('startup');
     }, delay);
     this.startupTimer.unref();
+  }
+  private scheduleDeferredStartupCheck() {
+    if (!this.deferredStartupCheck || this.closed) return;
+    this.deferredStartupCheck = false;
+    if (!this.config.automatic || this.pausedForSession) return;
+    if (this.task || this.prepared || this.planning) return;
+    void this.automaticCheck('startup');
+  }
+  autoApplyState(): {
+    eligible: boolean;
+    version: string | null;
+    reason:
+      | 'portable'
+      | 'initialization_error'
+      | 'no_staged'
+      | 'busy'
+      | 'session_paused'
+      | 'cancelled_this_session'
+      | 'failed_this_startup'
+      | 'not_newer'
+      | 'incompatible'
+      | null;
+  } {
+    if (!this.options.installed) return { eligible: false, version: null, reason: 'portable' };
+    if (this.initializationError)
+      return { eligible: false, version: null, reason: 'initialization_error' };
+    if (!this.ready) return { eligible: false, version: null, reason: 'no_staged' };
+    const version = this.ready.manifest.version;
+    if (this.closed || this.prepared || this.planning)
+      return { eligible: false, version, reason: 'busy' };
+    if (this.pausedForSession || !this.config.automatic)
+      return { eligible: false, version, reason: 'session_paused' };
+    if (this.suppressedAutoApplyVersion === version)
+      return { eligible: false, version, reason: 'cancelled_this_session' };
+    if (this.failedAutoApplyVersions.has(version))
+      return { eligible: false, version, reason: 'failed_this_startup' };
+    if (this.isVersionAtOrBelowCurrent(version))
+      return { eligible: false, version, reason: 'not_newer' };
+    if (!isCompatible(this.options.version, this.ready.manifest))
+      return { eligible: false, version, reason: 'incompatible' };
+    return { eligible: true, version, reason: null };
+  }
+  recordAutoApplyFailure(version: string) {
+    if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) return;
+    this.failedAutoApplyVersions.add(version);
+    this.event('install_plan', 'update_auto_apply_suppressed');
+    this.scheduleDeferredStartupCheck();
   }
   registerCompanionCheck(check: (force: boolean) => Promise<boolean>) {
     this.companionCheck = check;
@@ -338,6 +417,7 @@ export class UpdateManager {
       !this.companionCheck ||
       this.companionRunning ||
       !this.config.automatic ||
+      this.pausedForSession ||
       this.initializationError ||
       this.closed
     )
@@ -359,7 +439,12 @@ export class UpdateManager {
     }
   }
   private async automaticCheck(reason: 'startup' | 'periodic') {
-    if (!this.config.automatic || this.initializationError || this.closed) {
+    if (
+      !this.config.automatic ||
+      this.pausedForSession ||
+      this.initializationError ||
+      this.closed
+    ) {
       if (reason === 'startup') this.event('check', 'update_check_startup_disabled');
       return;
     }
@@ -380,6 +465,13 @@ export class UpdateManager {
     const manual =
       this.candidate !== null &&
       (!isCompatible(this.options.version, this.candidate) || !this.options.installed);
+    const autoState = this.autoApplyState();
+    const autoApplySuppressedReason =
+      autoState.reason === 'session_paused' ||
+      autoState.reason === 'cancelled_this_session' ||
+      autoState.reason === 'failed_this_startup'
+        ? autoState.reason
+        : null;
     return {
       activity: this.activity,
       staged: this.ready?.manifest ?? null,
@@ -392,6 +484,8 @@ export class UpdateManager {
       currentVersion: this.options.version,
       distribution: this.options.installed ? 'installed' : 'portable',
       automatic: this.config.automatic,
+      sessionPaused: this.pausedForSession,
+      autoApplySuppressedReason,
       lastCheckedAt: this.config.lastAttempt || null,
       downloadedBytes: this.downloaded,
       downloadSource: this.downloadSource,
@@ -408,8 +502,26 @@ export class UpdateManager {
       if (this.prepared || this.planning) throw new Error('update_busy');
       if (this.task && (this.activity !== 'downloading' || this.currentDownloadKind !== 'auto'))
         throw new Error('update_busy');
+      if (this.options.installed) {
+        // Installed builds no longer support permanent opt-out; toggling off pauses
+        // automatic download/apply for the current session only.
+        this.pausedForSession = !automatic;
+        if (!this.config.automatic) {
+          this.config.automatic = true;
+          await this.saveConfig();
+        }
+        if (!automatic) {
+          this.yieldAutoDownload();
+        } else {
+          this.suppressedAutoApplyVersion = null;
+          if (!this.task && !this.prepared && !this.planning && !this.closed) {
+            void this.automaticCheck('periodic');
+          }
+        }
+        return;
+      }
       if (!automatic) {
-        // Keep the existing settings schema readable by an older version after rollback.
+        // Keep the existing settings schema readable by an older version on portable builds.
         await writeFile(join(this.root, AUTOMATIC_OPT_OUT), '', { flag: 'wx', mode: 0o600 }).catch(
           (error: NodeJS.ErrnoException) => {
             if (error.code !== 'EEXIST') throw error;
@@ -418,16 +530,16 @@ export class UpdateManager {
       }
       const previous = this.config.automatic;
       this.config.automatic = automatic;
+      this.pausedForSession = !automatic;
       try {
         await this.saveConfig();
       } catch (error) {
         this.config.automatic = previous;
+        this.pausedForSession = !previous;
         throw error;
       }
       if (!automatic) {
         this.yieldAutoDownload();
-      } else if (!this.task && !this.prepared && !this.planning && !this.closed) {
-        void this.automaticCheck('periodic');
       }
     });
     this.preferenceChange = change.catch(() => {});
@@ -461,7 +573,13 @@ export class UpdateManager {
       this.task = undefined;
       if (!this.prepared && this.activity === 'checking') this.activity = 'idle';
     }
-    if (this.config.automatic && !this.closed && !this.planning && !this.prepared) {
+    if (
+      this.config.automatic &&
+      !this.pausedForSession &&
+      !this.closed &&
+      !this.planning &&
+      !this.prepared
+    ) {
       await this.maybeAutoDownload();
     }
   }
@@ -551,6 +669,7 @@ export class UpdateManager {
   private async maybeAutoDownload(): Promise<void> {
     if (
       !this.config.automatic ||
+      this.pausedForSession ||
       this.closed ||
       this.initializationError ||
       this.task ||
@@ -573,6 +692,7 @@ export class UpdateManager {
       this.prepared ||
       this.planning ||
       !this.config.automatic ||
+      this.pausedForSession ||
       !this.candidate ||
       !this.candidateMetadataBytes ||
       !this.canStartDownloadFor(this.candidate)
@@ -617,7 +737,13 @@ export class UpdateManager {
       if (!this.prepared && this.activity === 'downloading') this.activity = 'idle';
       if (this.pendingAutoResume) {
         this.pendingAutoResume = false;
-        if (this.config.automatic && !this.closed && !this.planning && !this.prepared) {
+        if (
+          this.config.automatic &&
+          !this.pausedForSession &&
+          !this.closed &&
+          !this.planning &&
+          !this.prepared
+        ) {
           void this.maybeAutoDownload();
         }
       }
@@ -714,6 +840,11 @@ export class UpdateManager {
       this.abortReason = 'user';
       this.abort?.abort();
       await this.task;
+      return;
+    }
+    if (this.ready) {
+      this.suppressedAutoApplyVersion = this.ready.manifest.version;
+      this.event('install_plan', 'update_auto_apply_cancelled');
     }
   }
   yieldAutoDownload() {
@@ -724,7 +855,8 @@ export class UpdateManager {
     }
   }
   async resumeAutoDownload() {
-    if (!this.config.automatic || this.closed || this.initializationError) return;
+    if (!this.config.automatic || this.pausedForSession || this.closed || this.initializationError)
+      return;
     if (
       this.task &&
       this.activity === 'downloading' &&
@@ -744,10 +876,18 @@ export class UpdateManager {
     await rm(join(this.root, 'ready.json'), { force: true });
     this.completedReadyCleanup = false;
   }
-  async prepare() {
+  async prepare(options?: { auto?: boolean; expectedVersion?: string }) {
     this.requireInitialized();
+    const isAuto = options?.auto === true;
+    if (isAuto) {
+      const state = this.autoApplyState();
+      if (!state.eligible) throw new Error('update_unavailable');
+      if (options?.expectedVersion && state.version !== options.expectedVersion)
+        throw new Error('update_unavailable');
+    }
     if (this.prepared || this.planning || this.closed || !this.ready)
       throw new Error('update_unavailable');
+    const targetVersion = this.ready.manifest.version;
     this.planning = true;
     try {
       if (this.task) {
@@ -826,7 +966,10 @@ export class UpdateManager {
         stateRoot: this.options.stateRoot,
       };
     } catch (error) {
-      this.setLastError('install_plan', error, true);
+      if (isAuto) {
+        this.recordAutoApplyFailure(targetVersion);
+      }
+      this.setLastError('install_plan', error, !isAuto);
       throw error;
     } finally {
       this.planning = false;

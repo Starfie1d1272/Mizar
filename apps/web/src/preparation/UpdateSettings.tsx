@@ -177,6 +177,12 @@ export function UpdateSettings({ children }: { children?: ReactNode }) {
       {downloading && status?.sourceMessage ? <p>{status.sourceMessage}</p> : null}
       {blocked && status?.staged ? (
         <StatusBanner tone="warning">{status.installBlockedReason}</StatusBanner>
+      ) : status?.staged &&
+        status.distribution === 'installed' &&
+        !status.sessionPaused &&
+        !status.autoApplySuppressedReason &&
+        status.autoApplyBlockedReason ? (
+        <StatusBanner tone="warning">{status.autoApplyBlockedReason}</StatusBanner>
       ) : null}
       {failure ? (
         <StatusBanner tone="danger">
@@ -238,13 +244,21 @@ export function UpdateSettings({ children }: { children?: ReactNode }) {
         {status ? (
           <details className="settings-update-options">
             <summary>更新设置</summary>
-            <Checkbox
-              label="自动准备更新"
-              checked={status.automatic}
-              disabled={waiting}
-              onChange={(event) => void action('automatic', event.target.checked)}
-            />
-            <p>启动 30 秒后及每 2 小时自动检查，并在非制播空闲时自动下载；重启安装始终由你决定。</p>
+            {status.distribution === 'installed' ? (
+              <>
+                <Checkbox
+                  label="本场暂停自动更新"
+                  checked={Boolean(status.sessionPaused)}
+                  disabled={waiting}
+                  onChange={(event) => void action('automatic', !event.target.checked)}
+                />
+                <p>
+                  正式安装版在安全空闲窗口（下次启动或结束制作后）默认自动验证并应用更新；勾选仅暂停本场更新，下次启动恢复。
+                </p>
+              </>
+            ) : (
+              <p>便携版维持手动更新，请从正式发布页下载新版覆盖。</p>
+            )}
           </details>
         ) : null}
       </div>

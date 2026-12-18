@@ -492,16 +492,20 @@ test('update staging survives unavailable OBS and rejects removed notification a
   }
 });
 
-test('installed updates enable legacy automatic preferences and preserve a later opt-out', async (t) => {
+test('installed updates migrate legacy opt-out without deleting markers or unknown settings, and pause only for the current session', async (t) => {
   const stateRoot = await mkdtemp(join(tmpdir(), 'mizar-update-preference-'));
-  const settingsPath = join(stateRoot, 'updates', 'settings.json');
+  const updatesDir = join(stateRoot, 'updates');
+  const settingsPath = join(updatesDir, 'settings.json');
+  const optOutPath = join(updatesDir, 'automatic-opt-out');
   t.after(() => rm(stateRoot, { recursive: true, force: true }));
-  await mkdir(join(stateRoot, 'updates'));
+  await mkdir(updatesDir);
+  await writeFile(optOutPath, '');
   const legacy = {
     automatic: false,
     lastAttempt: 123,
     highestVersion: '1.13.4',
     highestIdentity: 'a'.repeat(64),
+    futureFlag: 'preserve-me',
   };
   await writeFile(settingsPath, JSON.stringify(legacy));
   const load = async (installed: boolean) => {
@@ -517,17 +521,360 @@ test('installed updates enable legacy automatic preferences and preserve a later
     return manager;
   };
 
-  assert.equal((await load(false)).status().automatic, false);
+  const portable = await load(false);
+  assert.equal(portable.status().automatic, false);
+  assert.equal(portable.autoApplyState().eligible, false);
+  assert.equal(portable.autoApplyState().reason, 'portable');
+  assert.deepEqual(JSON.parse(await readFile(settingsPath, 'utf8')), legacy);
+
   const upgraded = await load(true);
   assert.equal(upgraded.status().automatic, true);
+  assert.equal(upgraded.status().sessionPaused, false);
   assert.deepEqual(JSON.parse(await readFile(settingsPath, 'utf8')), {
     ...legacy,
     automatic: true,
   });
+  assert.equal(await readFile(optOutPath, 'utf8'), '');
 
   await upgraded.setAutomatic(false);
-  assert.equal((await load(true)).status().automatic, false);
-  assert.deepEqual(JSON.parse(await readFile(settingsPath, 'utf8')), legacy);
+  assert.equal(upgraded.status().automatic, true);
+  assert.equal(upgraded.status().sessionPaused, true);
+  assert.equal((await load(true)).status().sessionPaused, false);
+  assert.equal((await load(true)).status().automatic, true);
+  assert.deepEqual(JSON.parse(await readFile(settingsPath, 'utf8')), {
+    ...legacy,
+    automatic: true,
+  });
+});
+
+test('auto-apply enforces strict safe window, staged priority, pre-install re-auth, and no loop retry', async (t) => {
+  const stateRoot = await mkdtemp(join(tmpdir(), 'mizar-update-auto-apply-'));
+  const updatesDir = join(stateRoot, 'updates');
+  const logsDir = join(stateRoot, 'logs');
+  const directory = 'download-auto-staged';
+  const bytes = Buffer.from('auto staged bytes');
+  t.after(() => rm(stateRoot, { recursive: true, force: true }));
+  await mkdir(join(updatesDir, directory), { recursive: true });
+  await mkdir(logsDir, { recursive: true });
+
+  const makeManifest = (version: string, payload: Buffer = bytes) =>
+    updateManifestSchema.parse({
+      schemaVersion: 'mizar.update.v1',
+      repository: 'Starfie1d1272/Mizar',
+      channel: 'stable',
+      version,
+      gitSha: 'a'.repeat(40),
+      notes: '更新说明',
+      compatibility: { minimumVersion: '1.11.0', maximumVersionExclusive: '2.0.0' },
+      installer: {
+        platform: 'win32-x64',
+        format: 'nsis-setup',
+        name: `Mizar-v${version}-Windows-x64-Setup.exe`,
+        bytes: payload.length,
+        sha256: createHash('sha256').update(payload).digest('hex'),
+        contentDigest: 'b'.repeat(64),
+      },
+    });
+
+  const stage = async (manifest: ReturnType<typeof makeManifest>, payload: Buffer = bytes) => {
+    await mkdir(join(updatesDir, directory), { recursive: true });
+    await writeFile(join(updatesDir, directory, manifest.installer.name), payload);
+    await writeFile(
+      join(updatesDir, directory, 'update-metadata.json'),
+      Buffer.from(JSON.stringify(manifest)),
+    );
+    await writeFile(join(updatesDir, 'ready.json'), JSON.stringify({ directory, manifest }));
+  };
+
+  const staged = makeManifest('1.11.21');
+  await stage(staged);
+  let authCalls = 0;
+  let authBehavior: 'ok' | 'provenance' = 'ok';
+  const events: string[] = [];
+  let sourceChecks = 0;
+  const manager = new UpdateManager({
+    stateRoot,
+    bundleRoot: stateRoot,
+    currentContentDigest: 'c'.repeat(64),
+    installed: true,
+    version: '1.11.20',
+    startupDelayMs: 5,
+    log: (_stage, code) => events.push(code),
+    source: {
+      latest: async () => {
+        sourceChecks++;
+        throw new Error('update_network_failed');
+      },
+      authenticateMetadata: async () => {
+        authCalls++;
+        if (authBehavior === 'provenance') throw new Error('update_provenance_failed');
+        return staged;
+      },
+    },
+  });
+  t.after(() => manager.close());
+  await manager.load();
+  manager.desktopStartup('11111111-1111-4111-8111-111111111111');
+  assert.ok(events.includes('update_staged_priority'));
+  assert.equal(sourceChecks, 0);
+
+  type Options = Parameters<typeof registerUpdateRoutes>[1];
+  const idleObs = {
+    stream: { active: false, phase: 'idle', pending: null, revision: 's' },
+    record: { active: false, phase: 'idle', pending: null, revision: 'r' },
+  } as const;
+  let currentObs: Awaited<ReturnType<Options['obs']>> = undefined;
+  let obsExtraBlock: string | null = null;
+  let mode: 'preparation' | 'live' | 'hidden' = 'preparation';
+  let canEnter = true;
+  let canControl = true;
+  let trialPending = false;
+  let demoActive = false;
+  let scenePreparing: string | undefined = undefined;
+  let clock = 1_000;
+  let reserved = false;
+  const app = fastify();
+  t.after(() => app.close());
+  const routes = registerUpdateRoutes(app, {
+    manager,
+    controlToken: 'auto-test-token',
+    originPolicy: { mode: 'loopback' } as Options['originPolicy'],
+    production: {
+      get: () => ({ mode, canEnter }),
+      canControl: () => canControl,
+      isTrialPending: () => trialPending,
+      reserveUpdate: () => {
+        reserved = true;
+        return true;
+      },
+      releaseUpdate: () => {
+        reserved = false;
+      },
+    } as unknown as Options['production'],
+    scenes: {
+      get: () => ({ preparing: scenePreparing }),
+      setUpdatePending: () => {},
+    } as unknown as Options['scenes'],
+    obs: async () => currentObs,
+    obsExtraBlock: () => obsExtraBlock,
+    demoActive: () => demoActive,
+    autoApplySettleMs: 10_000,
+    now: () => clock,
+  });
+  const callHost = (payload: Record<string, unknown>) =>
+    app.inject({
+      method: 'POST',
+      url: '/operator/updates/install-plan',
+      headers: { 'x-runtime-token': 'auto-test-token' },
+      payload,
+    });
+
+  // Safe window rejection matrix: OBS unknown, active, transitioning, extra outputs, and busy session.
+  const rejectedObsCases: Awaited<ReturnType<Options['obs']>>[] = [
+    undefined,
+    {
+      stream: { active: null, phase: 'unknown', pending: null, revision: 's' },
+      record: idleObs.record,
+    },
+    {
+      stream: { active: true, phase: 'active', pending: null, revision: 's' },
+      record: idleObs.record,
+    },
+    {
+      stream: idleObs.stream,
+      record: { active: true, phase: 'active', pending: null, revision: 'r' },
+    },
+    {
+      stream: { active: false, phase: 'starting', pending: 'start', revision: 's' },
+      record: idleObs.record,
+    },
+    {
+      stream: { active: false, phase: 'stopping', pending: 'stop', revision: 's' },
+      record: idleObs.record,
+    },
+    {
+      stream: { active: false, phase: 'reconnecting', pending: null, revision: 's' },
+      record: idleObs.record,
+    },
+    {
+      stream: idleObs.stream,
+      record: { active: false, phase: 'paused', pending: null, revision: 'r' },
+    },
+  ];
+  for (const obsCase of rejectedObsCases) {
+    currentObs = obsCase;
+    const status = (await callHost({ action: 'auto-status' })).json<{
+      shouldAutoApply: boolean;
+    }>();
+    assert.equal(status.shouldAutoApply, false);
+    assert.equal((await callHost({ trigger: 'auto', expectedVersion: '1.11.21' })).statusCode, 409);
+  }
+  currentObs = idleObs;
+  obsExtraBlock = 'OBS 场景集合正在切换';
+  assert.equal((await callHost({ action: 'auto-status' })).json().shouldAutoApply, false);
+  obsExtraBlock = null;
+
+  mode = 'live';
+  routes.onModeChange(mode);
+  assert.equal((await callHost({ action: 'auto-status' })).json().shouldAutoApply, false);
+  mode = 'hidden';
+  assert.equal((await callHost({ action: 'auto-status' })).json().shouldAutoApply, false);
+  mode = 'preparation';
+  routes.onModeChange(mode);
+  assert.equal((await callHost({ action: 'auto-status' })).json().reason, 'settling');
+  clock += 10_000;
+
+  canEnter = false;
+  assert.equal((await callHost({ action: 'auto-status' })).json().shouldAutoApply, false);
+  canEnter = true;
+  canControl = false;
+  assert.equal((await callHost({ action: 'auto-status' })).json().shouldAutoApply, false);
+  canControl = true;
+  trialPending = true;
+  assert.equal((await callHost({ action: 'auto-status' })).json().shouldAutoApply, false);
+  trialPending = false;
+  demoActive = true;
+  assert.equal((await callHost({ action: 'auto-status' })).json().shouldAutoApply, false);
+  demoActive = false;
+  scenePreparing = 'scene-1';
+  assert.equal((await callHost({ action: 'auto-status' })).json().shouldAutoApply, false);
+  scenePreparing = undefined;
+
+  // Explicit idle allows auto-apply, re-authenticates metadata, and beforeStop re-checks strict OBS gate.
+  assert.equal((await callHost({ action: 'auto-status' })).json().shouldAutoApply, true);
+  assert.equal((await callHost({ trigger: 'auto', expectedVersion: '1.11.21' })).statusCode, 200);
+  assert.equal(authCalls, 1);
+  assert.equal(reserved, true);
+  currentObs = {
+    stream: { active: null, phase: 'unknown', pending: null, revision: 's' },
+    record: idleObs.record,
+  };
+  assert.match((await routes.beforeStop()) ?? '', /尚未确认/);
+  assert.equal(reserved, false);
+
+  // Cancel on staged version suppresses auto-apply this session without deleting ready.json.
+  currentObs = idleObs;
+  await manager.cancel();
+  assert.equal(manager.status().staged?.version, '1.11.21');
+  assert.equal(manager.autoApplyState().reason, 'cancelled_this_session');
+  await manager.setAutomatic(true);
+  assert.equal(manager.autoApplyState().eligible, true);
+
+  // Invalid signature during auto-apply fails, discards staged, and suppresses retry for the bad version.
+  authBehavior = 'provenance';
+  assert.equal((await callHost({ trigger: 'auto', expectedVersion: '1.11.21' })).statusCode, 409);
+  assert.equal(authCalls, 2);
+  assert.equal(manager.status().staged, null);
+  await stage(staged);
+  await manager.load();
+  assert.equal(manager.autoApplyState().reason, 'failed_this_startup');
+  assert.equal((await callHost({ action: 'auto-status' })).json().shouldAutoApply, false);
+
+  // Tampered package is rejected on auto-apply and never bypasses pre-install integrity verification.
+  const tamperedManifest = makeManifest('1.11.21', bytes);
+  await stage(tamperedManifest, Buffer.from('tampered!! bytes!'));
+  const tamperedManager = new UpdateManager({
+    stateRoot,
+    bundleRoot: stateRoot,
+    currentContentDigest: 'c'.repeat(64),
+    installed: true,
+    version: '1.11.20',
+    source: {
+      latest: async () => null,
+      authenticateMetadata: async () => tamperedManifest,
+    },
+  });
+  t.after(() => tamperedManager.close());
+  await tamperedManager.load();
+  assert.equal(tamperedManager.status().staged?.version, '1.11.21');
+  await assert.rejects(
+    tamperedManager.prepare({ auto: true, expectedVersion: '1.11.21' }),
+    /update_download_corrupt/,
+  );
+  assert.equal(tamperedManager.status().staged, null);
+  assert.equal(tamperedManager.autoApplyState().reason, 'no_staged');
+
+  // last-applier-result rolled_back suppresses the bad version on startup without blocking a higher patch.
+  await stage(staged);
+  await writeFile(
+    join(logsDir, 'last-applier-result.json'),
+    JSON.stringify({ operation: 'apply-update', status: 'rolled_back', version: '1.11.21' }),
+  );
+  const rolledBack = new UpdateManager({
+    stateRoot,
+    bundleRoot: stateRoot,
+    currentContentDigest: 'c'.repeat(64),
+    installed: true,
+    version: '1.11.20',
+    startupDelayMs: 5,
+    source: {
+      latest: async () => {
+        sourceChecks++;
+        throw new Error('update_network_failed');
+      },
+      authenticateMetadata: async () => staged,
+    },
+  });
+  t.after(() => rolledBack.close());
+  await rolledBack.load();
+  assert.equal(rolledBack.autoApplyState().eligible, false);
+  assert.equal(rolledBack.autoApplyState().reason, 'failed_this_startup');
+  assert.equal(rolledBack.status().autoApplySuppressedReason, 'failed_this_startup');
+
+  // Corrupt ready.json is rejected on load; higher patch version is eligible.
+  await writeFile(join(updatesDir, 'ready.json'), '{bad json');
+  const corrupt = new UpdateManager({
+    stateRoot,
+    bundleRoot: stateRoot,
+    currentContentDigest: 'c'.repeat(64),
+    installed: true,
+    version: '1.11.20',
+  });
+  t.after(() => corrupt.close());
+  await corrupt.load();
+  assert.equal(corrupt.status().staged, null);
+
+  const patch = makeManifest('1.11.22');
+  await stage(patch);
+  const patched = new UpdateManager({
+    stateRoot,
+    bundleRoot: stateRoot,
+    currentContentDigest: 'c'.repeat(64),
+    installed: true,
+    version: '1.11.20',
+  });
+  t.after(() => patched.close());
+  await patched.load();
+  assert.equal(patched.autoApplyState().eligible, true);
+  assert.equal(patched.autoApplyState().version, '1.11.22');
+
+  // Host-reported extract failure suppresses that version for the current startup.
+  patched.recordAutoApplyFailure('1.11.22');
+  assert.equal(patched.autoApplyState().eligible, false);
+  assert.equal(patched.autoApplyState().reason, 'failed_this_startup');
+
+  // Offline / source failure on non-staged startup never falsely reports current.
+  await rm(join(updatesDir, 'ready.json'), { force: true });
+  const offline = new UpdateManager({
+    stateRoot,
+    bundleRoot: stateRoot,
+    currentContentDigest: 'c'.repeat(64),
+    installed: true,
+    version: '1.11.20',
+    source: {
+      latest: async () => {
+        throw new Error('update_network_failed');
+      },
+      authenticateMetadata: async () => {
+        throw new Error('unused');
+      },
+    },
+  });
+  t.after(() => offline.close());
+  await offline.load();
+  await offline.check('auto', 'startup');
+  assert.equal(offline.status().checkedCurrent, false);
+  assert.equal(offline.status().error, 'update_network_failed');
 });
 
 test('UpdateManager consumes only apply-update results from last-applier-result.json', async (t) => {

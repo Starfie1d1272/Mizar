@@ -33,6 +33,9 @@ export interface UpdateStatus {
   manual: boolean;
   checkedCurrent?: boolean;
   automatic: boolean;
+  sessionPaused?: boolean;
+  autoApplySuppressedReason?:
+    'session_paused' | 'cancelled_this_session' | 'failed_this_startup' | null;
   mulnx?: {
     installed: string | null;
     latest: string | null;
@@ -58,6 +61,7 @@ export interface UpdateStatus {
   sourceMessage?: string;
   transferStage?: 'downloading' | 'verifying';
   installBlockedReason?: string | null;
+  autoApplyBlockedReason?: string | null;
   lastResult?: 'installed' | 'restored' | 'cancelled' | 'failed' | null;
   lastResultVersion?: string | null;
 }

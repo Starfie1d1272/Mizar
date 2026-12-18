@@ -18,7 +18,7 @@ export function SidebarUpdateEntry() {
   const mode = status?.staged
     ? 'staged'
     : status &&
-        !status.automatic &&
+        (!status.automatic || status.sessionPaused) &&
         status.candidate &&
         !status.manual &&
         status.activity !== 'downloading'
@@ -98,8 +98,15 @@ export function SidebarUpdateEntry() {
       >
         {actionLabel}
       </Button>
-      {mode === 'staged' && status.installBlockedReason ? (
-        <p className="product-sidebar-update__reason">{status.installBlockedReason}</p>
+      {mode === 'staged' &&
+      (status.installBlockedReason ||
+        (status.distribution === 'installed' &&
+          !status.sessionPaused &&
+          !status.autoApplySuppressedReason &&
+          status.autoApplyBlockedReason)) ? (
+        <p className="product-sidebar-update__reason">
+          {status.installBlockedReason ?? status.autoApplyBlockedReason}
+        </p>
       ) : null}
       {error ? (
         <>
