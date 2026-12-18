@@ -2,7 +2,17 @@ import { UPDATE_METADATA_CACHE_NAME } from './contract.js';
 import { diagnosticValue } from '../support/session-journal.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
@@ -19,6 +29,7 @@ import { installerUrl, StableSource } from './source.js';
 
 const CHECK_INTERVAL = 2 * 60 * 60 * 1000;
 const STARTUP_CHECK_DELAY = 30_000;
+const TRANSIENT_AUTO_APPLY_BACKOFF_MS = 5 * 60_000;
 const AUTOMATIC_OPT_OUT = 'automatic-opt-out';
 const configSchema = z.looseObject({
   automatic: z.boolean().default(true),
@@ -81,6 +92,8 @@ export class UpdateManager {
   private suppressedAutoVersion: string | null = null;
   private suppressedAutoApplyVersion: string | null = null;
   private failedAutoApplyVersions = new Set<string>();
+  private autoApplyRetryVersion: string | null = null;
+  private autoApplyRetryAfter = 0;
   private pausedForSession = false;
   private deferredStartupCheck = false;
   private yieldEpoch = 0;
@@ -268,30 +281,35 @@ export class UpdateManager {
     }
     await this.cleanupDownloads(names);
     try {
+      const resultPath = join(this.options.stateRoot, 'logs', 'last-applier-result.json');
       const result = z
         .object({
           operation: z.enum(['install', 'apply-update', 'uninstall']).optional(),
           status: z.enum(['installed', 'rolled_back', 'cancelled', 'failed']),
           version: z.string().nullable().optional(),
         })
-        .parse(
-          JSON.parse(
-            await readFile(
-              join(this.options.stateRoot, 'logs', 'last-applier-result.json'),
-              'utf8',
-            ),
-          ),
-        );
+        .parse(JSON.parse(await readFile(resultPath, 'utf8')));
       if (result.operation === 'apply-update') {
         this.lastResult = result.status === 'rolled_back' ? 'restored' : result.status;
         this.lastResultVersion = result.version ?? null;
         if (
-          (result.status === 'rolled_back' ||
-            result.status === 'failed' ||
-            result.status === 'cancelled') &&
-          result.version
+          result.status === 'rolled_back' ||
+          result.status === 'failed' ||
+          result.status === 'cancelled'
         ) {
-          this.failedAutoApplyVersions.add(result.version);
+          if (result.version) {
+            this.failedAutoApplyVersions.add(result.version);
+          } else if (this.ready) {
+            // Early Applier cancel/failure occurs before payload verification sets version.
+            // Only tie an unversioned result to staged ready.json when it is not older.
+            const [resultInfo, readyInfo] = await Promise.all([
+              stat(resultPath).catch(() => null),
+              stat(join(this.root, 'ready.json')).catch(() => null),
+            ]);
+            if (resultInfo && readyInfo && resultInfo.mtimeMs >= readyInfo.mtimeMs) {
+              this.failedAutoApplyVersions.add(this.ready.manifest.version);
+            }
+          }
         }
       }
     } catch (error) {
@@ -374,17 +392,21 @@ export class UpdateManager {
     version: string | null;
     reason:
       | 'portable'
+      | 'prerelease'
       | 'initialization_error'
       | 'no_staged'
       | 'busy'
       | 'session_paused'
       | 'cancelled_this_session'
       | 'failed_this_startup'
+      | 'retry_backoff'
       | 'not_newer'
       | 'incompatible'
       | null;
   } {
     if (!this.options.installed) return { eligible: false, version: null, reason: 'portable' };
+    if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(this.options.version))
+      return { eligible: false, version: null, reason: 'prerelease' };
     if (this.initializationError)
       return { eligible: false, version: null, reason: 'initialization_error' };
     if (!this.ready) return { eligible: false, version: null, reason: 'no_staged' };
@@ -397,6 +419,8 @@ export class UpdateManager {
       return { eligible: false, version, reason: 'cancelled_this_session' };
     if (this.failedAutoApplyVersions.has(version))
       return { eligible: false, version, reason: 'failed_this_startup' };
+    if (this.autoApplyRetryVersion === version && this.now() < this.autoApplyRetryAfter)
+      return { eligible: false, version, reason: 'retry_backoff' };
     if (this.isVersionAtOrBelowCurrent(version))
       return { eligible: false, version, reason: 'not_newer' };
     if (!isCompatible(this.options.version, this.ready.manifest))
@@ -405,6 +429,10 @@ export class UpdateManager {
   }
   recordAutoApplyFailure(version: string) {
     if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) return;
+    if (this.autoApplyRetryVersion === version) {
+      this.autoApplyRetryVersion = null;
+      this.autoApplyRetryAfter = 0;
+    }
     this.failedAutoApplyVersions.add(version);
     this.event('install_plan', 'update_auto_apply_suppressed');
     this.scheduleDeferredStartupCheck();
@@ -514,6 +542,8 @@ export class UpdateManager {
           this.yieldAutoDownload();
         } else {
           this.suppressedAutoApplyVersion = null;
+          this.autoApplyRetryVersion = null;
+          this.autoApplyRetryAfter = 0;
           if (!this.task && !this.prepared && !this.planning && !this.closed) {
             void this.automaticCheck('periodic');
           }
@@ -888,6 +918,7 @@ export class UpdateManager {
     if (this.prepared || this.planning || this.closed || !this.ready)
       throw new Error('update_unavailable');
     const targetVersion = this.ready.manifest.version;
+    let needsDeferredCheck = false;
     this.planning = true;
     try {
       if (this.task) {
@@ -967,12 +998,30 @@ export class UpdateManager {
       };
     } catch (error) {
       if (isAuto) {
-        this.recordAutoApplyFailure(targetVersion);
+        const code = safeCode(error);
+        if (
+          code === 'update_trust_metadata_failed' ||
+          code === 'update_network_failed' ||
+          code === 'update_download_timeout'
+        ) {
+          this.autoApplyRetryVersion = targetVersion;
+          this.autoApplyRetryAfter = this.now() + TRANSIENT_AUTO_APPLY_BACKOFF_MS;
+          this.event('install_plan', 'update_auto_apply_retry_backoff');
+        } else {
+          if (this.autoApplyRetryVersion === targetVersion) {
+            this.autoApplyRetryVersion = null;
+            this.autoApplyRetryAfter = 0;
+          }
+          this.failedAutoApplyVersions.add(targetVersion);
+          this.event('install_plan', 'update_auto_apply_suppressed');
+        }
+        needsDeferredCheck = true;
       }
       this.setLastError('install_plan', error, !isAuto);
       throw error;
     } finally {
       this.planning = false;
+      if (needsDeferredCheck) this.scheduleDeferredStartupCheck();
     }
   }
   release() {

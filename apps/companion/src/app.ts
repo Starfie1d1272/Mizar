@@ -27,6 +27,7 @@ import {
 import { registerSteamAvatarRuntime } from './media/steam-avatars.js';
 import { createObsExitStatus } from './obs/exit-status.js';
 import { createObsRuntime } from './obs/runtime.js';
+import { isObsProcessRunning } from './obs/config.js';
 import { registerOperatorCommandRoutes } from './operator/controller.js';
 import {
   closeWebsiteOutput,
@@ -395,6 +396,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
           scenes: sceneController,
           obs: async () => obsAdapter?.outputStatus(false),
           obsExtraBlock: () => obsAdapter?.outputIdleBlockReason() ?? null,
+          obsProcessRunning: isObsProcessRunning,
           demoActive: () => demoTest.get().active,
           mulnx: () => media?.getCatalogTool(),
         })

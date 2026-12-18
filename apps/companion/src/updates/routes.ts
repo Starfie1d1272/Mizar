@@ -8,6 +8,8 @@ import { UpdateManager, safeCode, updateFailure } from './manager.js';
 import type { MulnxTool } from '../orchestration/tool.js';
 
 const AUTO_APPLY_SETTLE_MS = 15_000;
+const DRAFT_LEASE_MS = 45_000;
+const OBS_PROCESS_CACHE_MS = 10_000;
 
 function outputBlockReason(obs: ObsOutputsStatus | undefined): string | null {
   const outputs = obs ? [obs.stream, obs.record] : [];
@@ -49,6 +51,7 @@ export function registerUpdateRoutes(
     scenes: ProgramSceneController;
     obs: () => Promise<ObsOutputsStatus | undefined>;
     obsExtraBlock?: () => string | null;
+    obsProcessRunning?: () => Promise<boolean>;
     demoActive?: () => boolean;
     mulnx?: () => MulnxTool | undefined;
     autoApplySettleMs?: number;
@@ -62,6 +65,8 @@ export function registerUpdateRoutes(
   let reservedAuto = false;
   let sawNonPreparation = false;
   let returnSettleUntil = 0;
+  let draftLeaseUntil = 0;
+  let lastProcessProbe: { at: number; running: boolean | null } | undefined;
   const onModeChange = (mode: 'preparation' | 'live' | 'hidden') => {
     if (mode !== 'preparation') {
       sawNonPreparation = true;
@@ -81,7 +86,33 @@ export function registerUpdateRoutes(
       scenes.setUpdatePending(false);
     }
   };
+  const probeObsProcess = async (fresh: boolean): Promise<boolean | null> => {
+    if (!options.obsProcessRunning) return null;
+    if (!fresh && lastProcessProbe && now() - lastProcessProbe.at < OBS_PROCESS_CACHE_MS) {
+      return lastProcessProbe.running;
+    }
+    const running = await options.obsProcessRunning().catch(() => null);
+    lastProcessProbe = { at: now(), running };
+    return running;
+  };
   const assess = async () => outputBlockReason(await options.obs().catch(() => undefined));
+  const assessAutoObs = async (
+    cachedObs?: ObsOutputsStatus | undefined,
+    hasCachedObs = false,
+    freshProcessProbe = true,
+  ): Promise<string | null> => {
+    const obs = hasCachedObs ? cachedObs : await options.obs().catch(() => undefined);
+    const active = outputBlockReason(obs);
+    if (active) return active;
+    const extraBlock = options.obsExtraBlock?.() ?? null;
+    if (extraBlock && !/未确认/.test(extraBlock)) return extraBlock;
+    const wsUnknown = autoOutputBlockReason(obs) !== null;
+    if (!wsUnknown && extraBlock === null) return null;
+    const running = await probeObsProcess(freshProcessProbe);
+    if (running === false) return null;
+    if (running === true) return extraBlock ?? 'OBS 正在运行但输出状态未确认，暂不自动更新。';
+    return extraBlock ?? 'OBS 状态尚未确认，暂不自动更新。';
+  };
   const assessAutoApplySession = (): string | null => {
     const prod = production.get();
     if (prod.mode !== 'preparation') return '正在制播工作台，暂不自动更新。';
@@ -93,15 +124,8 @@ export function registerUpdateRoutes(
     if (options.demoActive?.()) return '当前有进行中的 Demo 试播，暂不自动更新。';
     if (typeof scenes.get === 'function' && scenes.get().preparing !== undefined)
       return '正在切换播出场景，暂不自动更新。';
+    if (now() < draftLeaseUntil) return '当前有未保存的赛事或 BP 草稿，暂不自动更新。';
     return null;
-  };
-  const assessAutoApplyFromObs = (obs: ObsOutputsStatus | undefined): string | null =>
-    assessAutoApplySession() ?? autoOutputBlockReason(obs) ?? options.obsExtraBlock?.() ?? null;
-  const assessAutoApply = async (): Promise<string | null> => {
-    const sessionBlock = assessAutoApplySession();
-    if (sessionBlock) return sessionBlock;
-    const obs = await options.obs().catch(() => undefined);
-    return autoOutputBlockReason(obs) ?? options.obsExtraBlock?.() ?? null;
   };
   manager.setCanAutoDownload(async () => {
     if (production.get().mode !== 'preparation') return false;
@@ -115,7 +139,7 @@ export function registerUpdateRoutes(
     if (status.staged !== null) {
       const obs = await options.obs().catch(() => undefined);
       installBlockedReason = outputBlockReason(obs);
-      autoApplyBlockedReason = assessAutoApplyFromObs(obs);
+      autoApplyBlockedReason = assessAutoApplySession() ?? (await assessAutoObs(obs, true, false));
     }
     return {
       ...status,
@@ -136,6 +160,7 @@ export function registerUpdateRoutes(
     const body = request.body as {
       action?: unknown;
       enabled?: unknown;
+      dirty?: unknown;
     } | null;
     try {
       if (body?.action === 'check') {
@@ -147,6 +172,8 @@ export function registerUpdateRoutes(
       else if (body?.action === 'cancel') await manager.cancel();
       else if (body?.action === 'automatic' && typeof body.enabled === 'boolean')
         await manager.setAutomatic(body.enabled);
+      else if (body?.action === 'draft' && typeof body.dirty === 'boolean')
+        draftLeaseUntil = body.dirty ? now() + DRAFT_LEASE_MS : 0;
       else return reply.code(400).send({ error: 'update_action_invalid' });
       return await publicView();
     } catch (e) {
@@ -219,13 +246,22 @@ export function registerUpdateRoutes(
           blockedReason: sessionBlock,
         };
       }
-      const obsBlock = await assessAutoApply();
+      const obsBlock = await assessAutoObs();
       if (obsBlock) {
         return {
           shouldAutoApply: false,
           version: state.version,
           reason: 'obs_not_idle',
           blockedReason: obsBlock,
+        };
+      }
+      const finalSessionBlock = assessAutoApplySession();
+      if (finalSessionBlock) {
+        return {
+          shouldAutoApply: false,
+          version: state.version,
+          reason: 'unsafe_session',
+          blockedReason: finalSessionBlock,
         };
       }
       return {
@@ -246,6 +282,15 @@ export function registerUpdateRoutes(
       return { released: true };
     }
     const isAuto = body?.trigger === 'auto';
+    let clientDisconnected = false;
+    let planCommitted = false;
+    const onClose = () => {
+      if (!reply.raw.writableEnded) {
+        clientDisconnected = true;
+        if (planCommitted) releaseUpdate();
+      }
+    };
+    reply.raw.once('close', onClose);
     let blockedReason: string | null = null;
     try {
       if (isAuto) {
@@ -259,11 +304,17 @@ export function registerUpdateRoutes(
           blockedReason = '刚返回准备中心，稍后确认空闲后自动更新。';
           throw new Error(blockedReason);
         }
-        blockedReason = await assessAutoApply();
+        blockedReason = assessAutoApplySession();
+        if (blockedReason) throw new Error(blockedReason);
+        blockedReason = await assessAutoObs();
         if (blockedReason) throw new Error(blockedReason);
       } else {
         blockedReason = await assess();
         if (blockedReason) throw new Error(blockedReason);
+      }
+      if (clientDisconnected || reply.raw.destroyed) {
+        blockedReason = '宿主连接已断开，升级计划已取消。';
+        throw new Error(blockedReason);
       }
       const plan = await manager.prepare(
         isAuto
@@ -276,25 +327,47 @@ export function registerUpdateRoutes(
           : undefined,
       );
       if (isAuto) {
-        // Re-check strict safety window after up to 60s of pre-install re-auth and file verification.
-        blockedReason = await assessAutoApply();
+        // Re-check external OBS state after up to 60s of re-auth and file verification.
+        blockedReason = await assessAutoObs();
+        if (blockedReason) throw new Error(blockedReason);
+        // Synchronously re-check mode/settle/session and atomically reserve in one tick.
+        syncMode();
+        if (now() < returnSettleUntil) {
+          blockedReason = '刚返回准备中心，稍后确认空闲后自动更新。';
+          throw new Error(blockedReason);
+        }
+        blockedReason = assessAutoApplySession();
         if (blockedReason) throw new Error(blockedReason);
       }
-      if (!production.reserveUpdate()) {
-        blockedReason = '应用正在退出，请等当前操作结束。';
+      if (clientDisconnected || reply.raw.destroyed) {
+        blockedReason = '宿主连接已断开，升级计划已取消。';
+        throw new Error(blockedReason);
+      }
+      if (!production.reserveUpdate(isAuto)) {
+        blockedReason = isAuto
+          ? '当前正在进入工作台或有进行中的操作，暂不自动更新。'
+          : '应用正在退出，请等当前操作结束。';
         throw new Error(blockedReason);
       }
       updateReserved = true;
       reservedAuto = isAuto;
+      planCommitted = true;
       scenes.setUpdatePending(true);
+      if (clientDisconnected || reply.raw.destroyed) {
+        blockedReason = '宿主连接已断开，升级计划已取消。';
+        throw new Error(blockedReason);
+      }
       return plan;
     } catch (e) {
       manager.failure('install_plan', e);
       const failure = updateFailure('install_plan', e, '');
       releaseUpdate();
+      if (clientDisconnected || reply.raw.destroyed) return reply;
       return reply.code(409).send({
         message: blockedReason ?? `${failure.summary} ${failure.nextStep}`,
       });
+    } finally {
+      reply.raw.removeListener('close', onClose);
     }
   });
   app.addHook('onListen', () => {
@@ -306,7 +379,9 @@ export function registerUpdateRoutes(
     onModeChange,
     beforeStop: async () => {
       if (!updateReserved) return null;
-      const reason = reservedAuto ? await assessAutoApply() : await assess();
+      // shutdown() has already set shuttingDown=true and our own reserveUpdate() set updatePending=true.
+      // Only re-check external OBS safety here to avoid blocking our own handoff.
+      const reason = reservedAuto ? await assessAutoObs() : await assess();
       if (reason) releaseUpdate();
       return reason;
     },

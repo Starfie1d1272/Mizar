@@ -5,6 +5,7 @@ import { useBpWorkspace } from '../bp/client';
 import { Button, Dialog, Panel, Select, StatusBanner, useConfirmation } from '../ui';
 import { command } from './client';
 import { MatchDocumentView } from './MatchDocumentView';
+import { useUpdateDraftGuard } from './updates-client';
 import '@mizar/hud-view/bp.css';
 
 export function MatchBpSection({
@@ -23,7 +24,9 @@ export function MatchBpSection({
   const [mode, setMode] = useState<'maps' | 'bp' | null>(null);
   const [message, setMessage] = useState('');
   const [savedRevision, setSavedRevision] = useState<string>();
+  const [editorBusy, setEditorBusy] = useState(false);
   const editor = useRef({ dirty: false, saving: false });
+  useUpdateDraftGuard(mode !== null && editorBusy);
   const canClose = async () => {
     if (editor.current.saving) return false;
     if (editor.current.dirty && !(await confirmation.confirm('放弃尚未保存的修改？'))) return false;
@@ -56,6 +59,7 @@ export function MatchBpSection({
                 disabled={!editable}
                 onClick={() => {
                   editor.current = { dirty: false, saving: false };
+                  setEditorBusy(false);
                   setMode('maps');
                 }}
               >
@@ -66,6 +70,7 @@ export function MatchBpSection({
               disabled={!editable}
               onClick={() => {
                 editor.current = { dirty: false, saving: false };
+                setEditorBusy(false);
                 setMode('bp');
               }}
             >
@@ -90,7 +95,10 @@ export function MatchBpSection({
         className={mode === 'maps' ? 'map-results-dialog' : 'bp-editor-dialog'}
         showCloseButton={false}
         canClose={canClose}
-        onClose={() => setMode(null)}
+        onClose={() => {
+          setEditorBusy(false);
+          setMode(null);
+        }}
       >
         {mode === 'bp' && workspace ? (
           <BpLocalEditor
@@ -98,12 +106,17 @@ export function MatchBpSection({
             connected={editable}
             onStateChange={(state) => {
               editor.current = state;
+              setEditorBusy(state.dirty || state.saving);
             }}
             onCancel={async () => {
-              if (await canClose()) setMode(null);
+              if (await canClose()) {
+                setEditorBusy(false);
+                setMode(null);
+              }
             }}
             onSaved={(text) => {
               setSavedRevision(contextRevision);
+              setEditorBusy(false);
               setMode(null);
               setMessage(text);
             }}
@@ -116,12 +129,17 @@ export function MatchBpSection({
             connected={editable}
             onStateChange={(state) => {
               editor.current = state;
+              setEditorBusy(state.dirty || state.saving);
             }}
             onCancel={async () => {
-              if (await canClose()) setMode(null);
+              if (await canClose()) {
+                setEditorBusy(false);
+                setMode(null);
+              }
             }}
             onSaved={() => {
               setSavedRevision(contextRevision);
+              setEditorBusy(false);
               setMode(null);
               setMessage('地图结果已保存；未生成禁选记录。');
             }}

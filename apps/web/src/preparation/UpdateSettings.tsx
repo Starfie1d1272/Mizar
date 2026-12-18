@@ -234,6 +234,16 @@ export function UpdateSettings({ children }: { children?: ReactNode }) {
               取消
             </Button>
           ) : null}
+          {status?.staged &&
+          status.distribution === 'installed' &&
+          !downloading &&
+          !installing &&
+          !status.sessionPaused &&
+          !status.autoApplySuppressedReason ? (
+            <Button disabled={busy} onClick={() => void action('cancel')}>
+              取消本次更新
+            </Button>
+          ) : null}
           {status?.manual ? (
             <Button variant="primary" onClick={() => void openPage()}>
               前往下载

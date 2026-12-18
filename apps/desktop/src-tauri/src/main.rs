@@ -1354,6 +1354,7 @@ fn main() {
     match start_gui(&root, &log, &pending_update) {
         Ok(Some(ready)) => {
             if let Err(error) = updates::launch_applier(&ready, &_mutex, &log) {
+                updates::record_handoff_failure(&ready, &log, &error);
                 log.event("update_handoff_failed", "failure", Some(&error));
                 drop(_mutex);
                 let _ = Command::new(

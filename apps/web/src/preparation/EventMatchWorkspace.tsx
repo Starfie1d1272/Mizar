@@ -8,6 +8,7 @@ import { LibraryWorkspace } from '../patterns/LibraryWorkspace';
 import { LibraryMatchDetails, libraryMatchTime } from './LibraryMatchDetails';
 import { LocalMatchControls } from './LocalMatchControls';
 import { command } from './client';
+import { useUpdateDraftGuard } from './updates-client';
 
 /** One explicit event / schedule / candidate context, separate from the active production. */
 export function EventMatchWorkspace({
@@ -37,10 +38,13 @@ export function EventMatchWorkspace({
   const [editingMatch, setEditingMatch] = useState(false);
   const [editingMatchScope, setEditingMatchScope] = useState<'match' | 'candidate'>('candidate');
   const dirty = useRef(false);
+  const [hasDraft, setHasDraft] = useState(false);
+  useUpdateDraftGuard(hasDraft);
   const canChange = async () =>
     !dirty.current || (await confirmation.confirm('赛事资料有未保存修改，放弃后切换资源？'));
   const markDirty = useCallback((value: boolean) => {
     dirty.current = value;
+    setHasDraft(value);
   }, []);
   const event = view?.events.find((item) => item.eventId === eventId);
   const matches =

@@ -24,6 +24,7 @@ pub struct ReadyUpdate {
     pub extract_dir: PathBuf,
     pub install_dir: PathBuf,
     pub content_digest: String,
+    pub version: String,
 }
 
 #[derive(Clone)]
@@ -271,7 +272,8 @@ fn prepare_claimed(
         Some(version) => json!({ "trigger": "auto", "expectedVersion": version }),
         None => json!({}),
     };
-    let plan = post_install_plan(log, request_body, 75)?;
+    // Companion allows up to 60s for metadata re-auth and 60s for package verification.
+    let plan = post_install_plan(log, request_body, 135)?;
     let installer = PathBuf::from(
         plan["installer"]
             .as_str()
@@ -280,6 +282,12 @@ fn prepare_claimed(
     let content_digest = plan["contentDigest"]
         .as_str()
         .ok_or("安装包摘要无效，升级未启动。")?
+        .to_owned();
+    let version = plan["version"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .or(auto_version.as_deref())
+        .unwrap_or("")
         .to_owned();
 
     let nonce = SystemTime::now()
@@ -326,6 +334,7 @@ fn prepare_claimed(
             extract_dir: extract_dir.clone(),
             install_dir,
             content_digest,
+            version,
         });
         log.event(
             "update_install",
@@ -393,6 +402,25 @@ pub fn cancel(app: &tauri::AppHandle) {
         .complete();
     app.state::<PendingUpdate>()
         .cancel(&app.state::<DesktopLog>(), notify);
+}
+
+pub fn record_handoff_failure(ready: &ReadyUpdate, log: &DesktopLog, error: &str) {
+    if ready.version.is_empty() {
+        return;
+    }
+    let logs_dir = log.state_root.join("logs");
+    let _ = fs::create_dir_all(&logs_dir);
+    let tmp = logs_dir.join("last-applier-result.tmp");
+    let target = logs_dir.join("last-applier-result.json");
+    let payload = json!({
+        "operation": "apply-update",
+        "status": "failed",
+        "version": ready.version,
+        "message": error,
+    });
+    if fs::write(&tmp, payload.to_string()).is_ok() {
+        let _ = fs::rename(&tmp, &target);
+    }
 }
 
 pub fn launch_applier(
