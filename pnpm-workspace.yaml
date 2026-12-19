@@ -54,4 +54,4 @@ overrides:
   'ws@>=8.0.0 <8.23.0': 8.23.1
   # Miniflare 4 pins vulnerable versions (GHSA-2m5v-pch6-74hx, GHSA-wq5f-xc86-pv6w).
   miniflare@4.20260730.0>undici: 7.30.3
-  miniflare@4.20260730.0>sharp: 0.35.5
+  miniflare@4.20260730.0>sharp: 0.35.6
