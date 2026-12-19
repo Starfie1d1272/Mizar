@@ -1233,13 +1233,50 @@ test('auto-apply completes real production stop handoff, enforces OBS 4-state, b
   assert.equal(manager.status().activity, 'idle');
   assert.equal(production.get().canEnter, true);
 
-  // P0: Auto plan returns 200 and real /operator/runtime/stop returns 202 (no self-blocking!).
+  // P2: A rejected second install-plan request must NOT release the first request's reservation.
   onAuthStart = undefined;
   authGate = undefined;
+  currentObs = idleObs;
+  const firstPlanRes = await callHost({ trigger: 'auto', expectedVersion: '1.17.3' });
+  assert.equal(firstPlanRes.statusCode, 200);
+  assert.equal(production.get().canEnter, false);
+  const secondPlanRes = await callHost({ trigger: 'auto', expectedVersion: '1.17.3' });
+  assert.equal(secondPlanRes.statusCode, 409);
+  assert.equal(production.get().canEnter, false);
+  currentObs = activeObs;
+  assert.match((await routesRef.beforeStop()) ?? '', /推流或录制/);
+  assert.equal(production.get().canEnter, true);
+
+  // P1: confirm-exit rejects new draft or active OBS while GUI is still alive and releases reservation.
+  currentObs = idleObs;
+  assert.equal((await callHost({ trigger: 'auto', expectedVersion: '1.17.3' })).statusCode, 200);
+  await app.inject({
+    method: 'POST',
+    url: '/operator/updates',
+    headers: { origin },
+    payload: { action: 'draft', dirty: true },
+  });
+  const confirmDraftRes = await callHost({ action: 'confirm-exit', trigger: 'auto' });
+  assert.equal(confirmDraftRes.statusCode, 409);
+  assert.equal(production.get().canEnter, true);
+  await app.inject({
+    method: 'POST',
+    url: '/operator/updates',
+    headers: { origin },
+    payload: { action: 'draft', dirty: false },
+  });
+  assert.equal((await callHost({ trigger: 'auto', expectedVersion: '1.17.3' })).statusCode, 200);
+  currentObs = activeObs;
+  const confirmObsRes = await callHost({ action: 'confirm-exit', trigger: 'auto' });
+  assert.equal(confirmObsRes.statusCode, 409);
+  assert.equal(production.get().canEnter, true);
+
+  // P0: Auto plan returns 200, confirm-exit returns 200, and real /operator/runtime/stop returns 202.
   currentObs = unknownObs;
   obsProcessState = 'stopped';
   const planRes = await callHost({ trigger: 'auto', expectedVersion: '1.17.3' });
   assert.equal(planRes.statusCode, 200);
+  assert.equal((await callHost({ action: 'confirm-exit', trigger: 'auto' })).statusCode, 200);
   assert.equal(production.get().canEnter, false);
   const stopRes = await app.inject({
     method: 'POST',

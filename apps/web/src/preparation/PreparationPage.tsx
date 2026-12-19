@@ -38,6 +38,7 @@ import { useRivalHubAuth } from '../operator/useRivalHubAuth';
 import { Settings } from './Settings';
 import { Cs2Recovery } from './Cs2Recovery';
 import { useWorkspaceExitStatus } from './cs2-status';
+import { useUpdateDraftGuard } from './updates-client';
 import './preparation.css';
 
 const tabs = {
@@ -77,6 +78,8 @@ const HudPresetDirectory = lazy(() =>
 );
 
 export function PreparationPage() {
+  const [localMatchDirty, setLocalMatchDirty] = useState(false);
+  useUpdateDraftGuard(localMatchDirty);
   const path = window.location.pathname === '/operator' ? '/' : window.location.pathname;
   const options = tabs[path as keyof typeof tabs];
   const query = new URLSearchParams(window.location.search);
@@ -709,6 +712,7 @@ export function PreparationPage() {
                     view={view}
                     refresh={refresh}
                     action={action}
+                    onDirtyChange={setLocalMatchDirty}
                   />
                 </details>
               </>

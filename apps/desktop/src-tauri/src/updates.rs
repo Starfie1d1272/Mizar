@@ -330,6 +330,15 @@ fn prepare_claimed(
         if has_visible_tool_window(host) {
             return Err("请先保存并关闭编辑和预览窗口。".into());
         }
+        // Final Companion-side check (drafts + OBS + session) while the GUI is still alive.
+        post_install_plan(
+            log,
+            json!({
+                "action": "confirm-exit",
+                "trigger": if auto_version.is_some() { "auto" } else { "manual" },
+            }),
+            10,
+        )?;
         *pending.ready.lock().map_err(|_| "更新状态不可用。")? = Some(ReadyUpdate {
             extract_dir: extract_dir.clone(),
             install_dir,

@@ -61,8 +61,7 @@ export function registerUpdateRoutes(
   const { manager, production, scenes } = options;
   const now = () => options.now?.() ?? Date.now();
   const settleMs = options.autoApplySettleMs ?? AUTO_APPLY_SETTLE_MS;
-  let updateReserved = false;
-  let reservedAuto = false;
+  let activeReservation: { token: symbol; auto: boolean } | null = null;
   let sawNonPreparation = false;
   let returnSettleUntil = 0;
   let draftLeaseUntil = 0;
@@ -77,11 +76,11 @@ export function registerUpdateRoutes(
     }
   };
   const syncMode = () => onModeChange(production.get().mode);
-  const releaseUpdate = () => {
+  const releaseUpdate = (ownerToken?: symbol) => {
+    if (ownerToken !== undefined && activeReservation?.token !== ownerToken) return;
     manager.release();
-    if (updateReserved) {
-      updateReserved = false;
-      reservedAuto = false;
+    if (activeReservation !== null) {
+      activeReservation = null;
       production.releaseUpdate();
       scenes.setUpdatePending(false);
     }
@@ -113,12 +112,14 @@ export function registerUpdateRoutes(
     if (running === true) return extraBlock ?? 'OBS 正在运行但输出状态未确认，暂不自动更新。';
     return extraBlock ?? 'OBS 状态尚未确认，暂不自动更新。';
   };
-  const assessAutoApplySession = (): string | null => {
+  const assessAutoApplySession = (includeSelfReservation = false): string | null => {
     const prod = production.get();
     if (prod.mode !== 'preparation') return '正在制播工作台，暂不自动更新。';
-    if (prod.canEnter === false) return '当前有进行中的会话或操作，暂不自动更新。';
-    if (typeof production.canControl === 'function' && !production.canControl())
-      return '当前有进行中的操作，暂不自动更新。';
+    if (!includeSelfReservation) {
+      if (prod.canEnter === false) return '当前有进行中的会话或操作，暂不自动更新。';
+      if (typeof production.canControl === 'function' && !production.canControl())
+        return '当前有进行中的操作，暂不自动更新。';
+    }
     if (typeof production.isTrialPending === 'function' && production.isTrialPending())
       return '当前有进行中的试播准备，暂不自动更新。';
     if (options.demoActive?.()) return '当前有进行中的 Demo 试播，暂不自动更新。';
@@ -281,13 +282,44 @@ export function registerUpdateRoutes(
       releaseUpdate();
       return { released: true };
     }
+    if (body?.action === 'confirm-exit') {
+      const reservation = activeReservation;
+      if (!reservation) {
+        return reply.code(409).send({ message: '升级预约已失效，请重试。' });
+      }
+      const isAutoConfirm = reservation.auto || body?.trigger === 'auto';
+      const reason = isAutoConfirm
+        ? (assessAutoApplySession(true) ?? (await assessAutoObs()))
+        : await assess();
+      if (reason) {
+        releaseUpdate(reservation.token);
+        return reply.code(409).send({ message: reason });
+      }
+      const finalSessionReason = isAutoConfirm ? assessAutoApplySession(true) : null;
+      if (finalSessionReason) {
+        releaseUpdate(reservation.token);
+        return reply.code(409).send({ message: finalSessionReason });
+      }
+      return { confirmed: true };
+    }
     const isAuto = body?.trigger === 'auto';
     let clientDisconnected = false;
-    let planCommitted = false;
+    let acquiredPrepare = false;
+    let ownedToken: symbol | null = null;
+    const cleanupOwned = () => {
+      if (ownedToken !== null) {
+        const token = ownedToken;
+        ownedToken = null;
+        releaseUpdate(token);
+      } else if (acquiredPrepare) {
+        acquiredPrepare = false;
+        manager.release();
+      }
+    };
     const onClose = () => {
       if (!reply.raw.writableEnded) {
         clientDisconnected = true;
-        if (planCommitted) releaseUpdate();
+        if (ownedToken !== null) cleanupOwned();
       }
     };
     reply.raw.once('close', onClose);
@@ -326,6 +358,7 @@ export function registerUpdateRoutes(
             }
           : undefined,
       );
+      acquiredPrepare = true;
       if (isAuto) {
         // Re-check external OBS state after up to 60s of re-auth and file verification.
         blockedReason = await assessAutoObs();
@@ -349,9 +382,9 @@ export function registerUpdateRoutes(
           : '应用正在退出，请等当前操作结束。';
         throw new Error(blockedReason);
       }
-      updateReserved = true;
-      reservedAuto = isAuto;
-      planCommitted = true;
+      const token = Symbol('update-reservation');
+      activeReservation = { token, auto: isAuto };
+      ownedToken = token;
       scenes.setUpdatePending(true);
       if (clientDisconnected || reply.raw.destroyed) {
         blockedReason = '宿主连接已断开，升级计划已取消。';
@@ -361,7 +394,7 @@ export function registerUpdateRoutes(
     } catch (e) {
       manager.failure('install_plan', e);
       const failure = updateFailure('install_plan', e, '');
-      releaseUpdate();
+      cleanupOwned();
       if (clientDisconnected || reply.raw.destroyed) return reply;
       return reply.code(409).send({
         message: blockedReason ?? `${failure.summary} ${failure.nextStep}`,
@@ -378,11 +411,12 @@ export function registerUpdateRoutes(
   return {
     onModeChange,
     beforeStop: async () => {
-      if (!updateReserved) return null;
+      const reservation = activeReservation;
+      if (!reservation) return null;
       // shutdown() has already set shuttingDown=true and our own reserveUpdate() set updatePending=true.
       // Only re-check external OBS safety here to avoid blocking our own handoff.
-      const reason = reservedAuto ? await assessAutoObs() : await assess();
-      if (reason) releaseUpdate();
+      const reason = reservation.auto ? await assessAutoObs() : await assess();
+      if (reason) releaseUpdate(reservation.token);
       return reason;
     },
   };
