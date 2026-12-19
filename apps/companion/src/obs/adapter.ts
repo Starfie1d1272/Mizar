@@ -347,6 +347,10 @@ export class ObsAdapter {
     );
   }
 
+  outputIdleBlockReason(): string | null {
+    return this.outputs.captureWarmupBlockReason();
+  }
+
   clearOutputOwnership(): void {
     this.outputs.clearSessionOwnership();
   }

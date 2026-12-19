@@ -27,6 +27,7 @@ import {
 import { registerSteamAvatarRuntime } from './media/steam-avatars.js';
 import { createObsExitStatus } from './obs/exit-status.js';
 import { createObsRuntime } from './obs/runtime.js';
+import { isObsProcessRunning } from './obs/config.js';
 import { registerOperatorCommandRoutes } from './operator/controller.js';
 import {
   closeWebsiteOutput,
@@ -328,6 +329,9 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
         );
     });
   };
+  const updateMode: {
+    onModeChange?: (mode: 'preparation' | 'live' | 'hidden') => void;
+  } = {};
   const production = createProduction({
     scenes: sceneController,
     obs: obsAdapter,
@@ -341,6 +345,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
       app.log.warn({ err: error }, 'OBS exit status not saved');
     }),
     onModeChange: (mode) => {
+      updateMode.onModeChange?.(mode);
       if (mode === 'live') options.updates?.yieldAutoDownload();
       else if (mode === 'preparation') {
         void options.updates?.resumeAutoDownload();
@@ -390,9 +395,13 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
           production,
           scenes: sceneController,
           obs: async () => obsAdapter?.outputStatus(false),
+          obsExtraBlock: () => obsAdapter?.outputIdleBlockReason() ?? null,
+          obsProcessRunning: isObsProcessRunning,
+          demoActive: () => demoTest.get().active,
           mulnx: () => media?.getCatalogTool(),
         })
       : undefined;
+  if (updateExit) updateMode.onModeChange = updateExit.onModeChange;
   const { presentation, unsubscribe: presentationUnsubscribe } = registerProgramPresentation(app, {
     projections: projectionCoordinator,
     readBinding: () => matchContextController?.getActiveBinding() ?? options.matchContextBinding,

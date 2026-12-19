@@ -1158,6 +1158,9 @@ fn start_gui(
         Ok(())
     };
     if let Err(error) = stop_result {
+        let update_deferred = outcome.is_ok()
+            && pending_update.is_installing()
+            && !error.starts_with("runtime_stop_timeout:");
         pending_update.cancel(log, true);
         if error.starts_with("runtime_stop_timeout:") {
             // Explicit timeout is an abnormal recovery path, never a successful flush.
@@ -1168,7 +1171,11 @@ fn start_gui(
             job.kill_on_close(false).map_err(|e| e.to_string())?;
         }
         log.event(cleanup_stage, "failure", Some(&error));
-        return Err(error);
+        return Err(if update_deferred {
+            format!("update_exit_deferred: {error}")
+        } else {
+            error
+        });
     }
     // The matching Companion has exited. Its wrapper may take a moment to
     // finish recording its result; terminate only after an explicit timeout.
@@ -1354,6 +1361,7 @@ fn main() {
     match start_gui(&root, &log, &pending_update) {
         Ok(Some(ready)) => {
             if let Err(error) = updates::launch_applier(&ready, &_mutex, &log) {
+                updates::record_handoff_failure(&ready, &log, &error);
                 log.event("update_handoff_failed", "failure", Some(&error));
                 drop(_mutex);
                 let _ = Command::new(
@@ -1367,6 +1375,19 @@ fn main() {
         }
         Ok(None) => (),
         Err(error) => {
+            if error.starts_with("update_exit_deferred:") {
+                pending_update.cancel(&log, false);
+                log.event("update_exit_deferred", "relaunch", Some(&error));
+                drop(_mutex);
+                let _ = Command::new(
+                    std::env::current_exe().unwrap_or_else(|_| root.join("Mizar.exe")),
+                )
+                .args(&args)
+                .current_dir(&root)
+                .creation_flags(0x08000000)
+                .spawn();
+                return;
+            }
             pending_update.cancel(&log, false);
             log.event("startup_failed", "failure", Some(&error));
             let retry = if error.starts_with("webview2_preflight:") {

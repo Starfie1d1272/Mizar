@@ -6,6 +6,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
+    collections::HashSet,
     fs,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
@@ -23,12 +24,14 @@ pub struct ReadyUpdate {
     pub extract_dir: PathBuf,
     pub install_dir: PathBuf,
     pub content_digest: String,
+    pub version: String,
 }
 
 #[derive(Clone)]
 pub struct PendingUpdate {
     pub ready: Arc<Mutex<Option<ReadyUpdate>>>,
     preparing: Arc<AtomicBool>,
+    failed_auto_versions: Arc<Mutex<HashSet<String>>>,
     gui: Arc<AtomicU64>,
     gui_ticket: Option<u64>,
     publication: Arc<Mutex<()>>,
@@ -39,9 +42,23 @@ impl PendingUpdate {
         Self {
             ready: Arc::new(Mutex::new(None)),
             preparing: Arc::new(AtomicBool::new(false)),
+            failed_auto_versions: Arc::new(Mutex::new(HashSet::new())),
             gui: Arc::new(AtomicU64::new(0)),
             gui_ticket: None,
             publication: Arc::new(Mutex::new(())),
+        }
+    }
+
+    fn auto_version_failed(&self, version: &str) -> bool {
+        self.failed_auto_versions
+            .lock()
+            .map(|versions| versions.contains(version))
+            .unwrap_or(false)
+    }
+
+    fn mark_auto_version_failed(&self, version: &str) {
+        if let Ok(mut versions) = self.failed_auto_versions.lock() {
+            versions.insert(version.to_owned());
         }
     }
 
@@ -138,15 +155,74 @@ fn post_install_plan(log: &DesktopLog, body: Value, timeout_secs: u64) -> Result
     Ok(value)
 }
 
+const AUTO_APPLY_POLL_SECS: u64 = 15;
+
+fn has_visible_tool_window(app: &tauri::AppHandle) -> bool {
+    app.webview_windows()
+        .iter()
+        .any(|(label, window)| label.starts_with("tool-") && window.is_visible().unwrap_or(true))
+}
+
 pub fn check_on_startup(app: tauri::AppHandle) {
     let log = app.state::<DesktopLog>().inner().clone();
-    std::thread::spawn(move || {
-        let _ = post_install_plan(
-            &log,
-            json!({ "action": "startup", "sessionId": log.session_id }),
-            5,
-        );
-    });
+    let running = app.state::<crate::host_state::HostState>().running.clone();
+    let pending = app.state::<PendingUpdate>().inner().clone();
+    let _ = std::thread::Builder::new()
+        .name("mizar-update-watcher".into())
+        .spawn(move || {
+            let startup = post_install_plan(
+                &log,
+                json!({ "action": "startup", "sessionId": log.session_id }),
+                5,
+            );
+            // Portable builds never auto-apply updates.
+            let installed = crate::host_runtime::bundle_root()
+                .is_ok_and(|root| root.join("installed.flag").is_file());
+            if !installed {
+                return;
+            }
+            let mut immediate = startup
+                .ok()
+                .is_some_and(|v| v["stagedPriority"].as_bool() == Some(true));
+            while running.load(Ordering::Acquire) {
+                if !immediate {
+                    for _ in 0..AUTO_APPLY_POLL_SECS {
+                        if !running.load(Ordering::Acquire) {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                }
+                immediate = false;
+                if !running.load(Ordering::Acquire) {
+                    return;
+                }
+                if pending.is_installing() || pending.preparing.load(Ordering::Acquire) {
+                    continue;
+                }
+                if app
+                    .state::<crate::production_exit::ExitGate>()
+                    .check()
+                    .is_err()
+                {
+                    return;
+                }
+                let Ok(status) = post_install_plan(&log, json!({ "action": "auto-status" }), 10)
+                else {
+                    continue;
+                };
+                if status["shouldAutoApply"].as_bool() != Some(true) {
+                    continue;
+                }
+                let Some(version) = status["version"].as_str() else {
+                    continue;
+                };
+                if pending.auto_version_failed(version) || has_visible_tool_window(&app) {
+                    continue;
+                }
+                let _ = prepare_sync(&app, &pending, &log, Some(version.to_owned()));
+            }
+        });
 }
 
 fn resolve_install_dir(bundle_root: &Path) -> PathBuf {
@@ -158,15 +234,152 @@ fn resolve_install_dir(bundle_root: &Path) -> PathBuf {
         .to_path_buf()
 }
 
+fn prepare_sync(
+    host: &tauri::AppHandle,
+    pending: &PendingUpdate,
+    log: &DesktopLog,
+    auto_version: Option<String>,
+) -> Result<(), String> {
+    pending.check()?;
+    host.state::<crate::production_exit::ExitGate>().check()?;
+    if has_visible_tool_window(host) {
+        return Err("请先保存并关闭编辑和预览窗口。".into());
+    }
+    if pending.preparing.swap(true, Ordering::AcqRel) {
+        return Err("正在准备升级，请稍候。".into());
+    }
+    let _operation = Preparation(pending.clone());
+    prepare_claimed(host, pending, log, auto_version)
+}
+
+fn prepare_claimed(
+    host: &tauri::AppHandle,
+    pending: &PendingUpdate,
+    log: &DesktopLog,
+    auto_version: Option<String>,
+) -> Result<(), String> {
+    pending.gui_current()?;
+    let root = crate::host_runtime::bundle_root()?;
+    if !root.join("installed.flag").is_file() {
+        return Err("便携版不支持自动更新，请前往正式发布页下载。".into());
+    }
+    let install_dir = resolve_install_dir(&root);
+    if log.state_root.starts_with(&install_dir) {
+        return Err("用户数据目录位于安装目录内，不支持自动升级。".into());
+    }
+
+    let request_body = match &auto_version {
+        Some(version) => json!({ "trigger": "auto", "expectedVersion": version }),
+        None => json!({}),
+    };
+    // Companion allows up to 60s for metadata re-auth and 60s for package verification.
+    let plan = post_install_plan(log, request_body, 135)?;
+    let installer = PathBuf::from(
+        plan["installer"]
+            .as_str()
+            .ok_or("安装包路径无效，升级未启动。")?,
+    );
+    let content_digest = plan["contentDigest"]
+        .as_str()
+        .ok_or("安装包摘要无效，升级未启动。")?
+        .to_owned();
+    let version = plan["version"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .or(auto_version.as_deref())
+        .unwrap_or("")
+        .to_owned();
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let extract_dir = log
+        .state_root
+        .join("updates")
+        .join(format!("extract-{}-{nonce:x}", std::process::id()));
+
+    let mut hard_failure = false;
+    let commit_res = (|| -> Result<(), String> {
+        fs::create_dir_all(&extract_dir).map_err(|e| {
+            hard_failure = true;
+            format!("无法创建更新解包目录：{e}")
+        })?;
+
+        let extract_status = Command::new(&installer)
+            .arg("/S")
+            .raw_arg(format!("/MIZAREXTRACT=\"{}\"", extract_dir.display()))
+            .creation_flags(0x0800_0000)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+
+        let extract_ok = matches!(
+            extract_status,
+            Ok(s) if s.success() && extract_dir.join("mizar-applier.exe").is_file()
+        );
+        if !extract_ok {
+            hard_failure = true;
+            return Err("新版安装包解包失败，旧版仍可用，请从正式发布页下载。".into());
+        }
+
+        let _publication = pending.publication.lock().map_err(|_| "更新状态不可用。")?;
+        pending.gui_current()?;
+        host.state::<crate::production_exit::ExitGate>().check()?;
+        if has_visible_tool_window(host) {
+            return Err("请先保存并关闭编辑和预览窗口。".into());
+        }
+        // Final Companion-side check (drafts + OBS + session) while the GUI is still alive.
+        post_install_plan(
+            log,
+            json!({
+                "action": "confirm-exit",
+                "trigger": if auto_version.is_some() { "auto" } else { "manual" },
+            }),
+            10,
+        )?;
+        *pending.ready.lock().map_err(|_| "更新状态不可用。")? = Some(ReadyUpdate {
+            extract_dir: extract_dir.clone(),
+            install_dir,
+            content_digest,
+            version,
+        });
+        log.event(
+            "update_install",
+            if auto_version.is_some() {
+                "auto_prepared"
+            } else {
+                "prepared"
+            },
+            None,
+        );
+        host.exit(0);
+        Ok(())
+    })();
+
+    if commit_res.is_err() {
+        let _ = fs::remove_dir_all(&extract_dir);
+        let _ = post_install_plan(log, json!({ "action": "release" }), 3);
+        if hard_failure {
+            if let Some(version) = auto_version.as_deref() {
+                pending.mark_auto_version_failed(version);
+                let _ = post_install_plan(
+                    log,
+                    json!({ "action": "auto-apply-failed", "version": version }),
+                    3,
+                );
+            }
+        }
+    }
+    commit_res
+}
+
 pub async fn prepare(app: tauri::AppHandle) -> Result<(), String> {
     let pending = app.state::<PendingUpdate>().inner().clone();
     pending.check()?;
     app.state::<crate::production_exit::ExitGate>().check()?;
-    if app
-        .webview_windows()
-        .iter()
-        .any(|(label, window)| label.starts_with("tool-") && window.is_visible().unwrap_or(true))
-    {
+    if has_visible_tool_window(&app) {
         return Err("请先保存并关闭编辑和预览窗口。".into());
     }
     if pending.preparing.swap(true, Ordering::AcqRel) {
@@ -179,80 +392,7 @@ pub async fn prepare(app: tauri::AppHandle) -> Result<(), String> {
 
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = operation;
-        let log = task_log;
-        pending.gui_current()?;
-        let root = crate::host_runtime::bundle_root()?;
-        if !root.join("installed.flag").is_file() {
-            return Err("便携版不支持自动更新，请前往正式发布页下载。".into());
-        }
-        let install_dir = resolve_install_dir(&root);
-        if log.state_root.starts_with(&install_dir) {
-            return Err("用户数据目录位于安装目录内，不支持自动升级。".into());
-        }
-
-        let plan = post_install_plan(&log, json!({}), 75)?;
-        let installer = PathBuf::from(
-            plan["installer"]
-                .as_str()
-                .ok_or("安装包路径无效，升级未启动。")?,
-        );
-        let content_digest = plan["contentDigest"]
-            .as_str()
-            .ok_or("安装包摘要无效，升级未启动。")?
-            .to_owned();
-
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let extract_dir = log
-            .state_root
-            .join("updates")
-            .join(format!("extract-{}-{nonce:x}", std::process::id()));
-
-        let commit_res = (|| -> Result<(), String> {
-            fs::create_dir_all(&extract_dir).map_err(|e| format!("无法创建更新解包目录：{e}"))?;
-
-            let extract_status = Command::new(&installer)
-                .arg("/S")
-                .raw_arg(format!("/MIZAREXTRACT=\"{}\"", extract_dir.display()))
-                .creation_flags(0x0800_0000)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-
-            let extract_ok = matches!(
-                extract_status,
-                Ok(s) if s.success() && extract_dir.join("mizar-applier.exe").is_file()
-            );
-            if !extract_ok {
-                return Err("新版安装包解包失败，旧版仍可用，请从正式发布页下载。".into());
-            }
-
-            let _publication = pending.publication.lock().map_err(|_| "更新状态不可用。")?;
-            pending.gui_current()?;
-            host.state::<crate::production_exit::ExitGate>().check()?;
-            if host.webview_windows().iter().any(|(label, window)| {
-                label.starts_with("tool-") && window.is_visible().unwrap_or(true)
-            }) {
-                return Err("请先保存并关闭编辑和预览窗口。".into());
-            }
-            *pending.ready.lock().map_err(|_| "更新状态不可用。")? = Some(ReadyUpdate {
-                extract_dir: extract_dir.clone(),
-                install_dir,
-                content_digest,
-            });
-            log.event("update_install", "prepared", None);
-            host.exit(0);
-            Ok(())
-        })();
-
-        if commit_res.is_err() {
-            let _ = fs::remove_dir_all(&extract_dir);
-            let _ = post_install_plan(&log, json!({ "action": "release" }), 3);
-        }
-        commit_res
+        prepare_claimed(&host, &pending, &task_log, None)
     })
     .await
     .unwrap_or_else(|e| {
@@ -271,6 +411,25 @@ pub fn cancel(app: &tauri::AppHandle) {
         .complete();
     app.state::<PendingUpdate>()
         .cancel(&app.state::<DesktopLog>(), notify);
+}
+
+pub fn record_handoff_failure(ready: &ReadyUpdate, log: &DesktopLog, error: &str) {
+    if ready.version.is_empty() {
+        return;
+    }
+    let logs_dir = log.state_root.join("logs");
+    let _ = fs::create_dir_all(&logs_dir);
+    let tmp = logs_dir.join("last-applier-result.tmp");
+    let target = logs_dir.join("last-applier-result.json");
+    let payload = json!({
+        "operation": "apply-update",
+        "status": "failed",
+        "version": ready.version,
+        "message": error,
+    });
+    if fs::write(&tmp, payload.to_string()).is_ok() {
+        let _ = fs::rename(&tmp, &target);
+    }
 }
 
 pub fn launch_applier(

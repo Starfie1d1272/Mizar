@@ -709,8 +709,9 @@ export function createProduction(options: ProductionDependencies) {
       const generation = sessionGeneration;
       return () => generation === sessionGeneration && !busy && !shuttingDown && !updatePending;
     },
-    reserveUpdate: () => {
+    reserveUpdate: (requirePreparationIdle = false) => {
       if (shuttingDown || updatePending) return false;
+      if (requirePreparationIdle && (mode !== 'preparation' || busy || trialPending)) return false;
       updatePending = true;
       return true;
     },

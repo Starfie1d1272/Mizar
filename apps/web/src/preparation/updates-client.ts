@@ -33,6 +33,9 @@ export interface UpdateStatus {
   manual: boolean;
   checkedCurrent?: boolean;
   automatic: boolean;
+  sessionPaused?: boolean;
+  autoApplySuppressedReason?:
+    'session_paused' | 'cancelled_this_session' | 'failed_this_startup' | null;
   mulnx?: {
     installed: string | null;
     latest: string | null;
@@ -58,6 +61,7 @@ export interface UpdateStatus {
   sourceMessage?: string;
   transferStage?: 'downloading' | 'verifying';
   installBlockedReason?: string | null;
+  autoApplyBlockedReason?: string | null;
   lastResult?: 'installed' | 'restored' | 'cancelled' | 'failed' | null;
   lastResultVersion?: string | null;
 }
@@ -174,4 +178,44 @@ export function UpdateStatusProvider({ children }: { readonly children: ReactNod
 
 export function useUpdateStatus(): UpdateStatusContextValue | null {
   return useContext(UpdateStatusContext);
+}
+
+const activeDraftGuards = new Set<symbol>();
+let draftHeartbeat: ReturnType<typeof setInterval> | undefined;
+
+function postDraftState(dirty: boolean) {
+  if (!isDesktopHost()) return;
+  void fetch('/operator/updates', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'draft', dirty }),
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
+function syncDraftHeartbeat() {
+  if (activeDraftGuards.size > 0 && !draftHeartbeat) {
+    draftHeartbeat = setInterval(() => {
+      if (activeDraftGuards.size > 0) postDraftState(true);
+    }, 20_000);
+  } else if (activeDraftGuards.size === 0 && draftHeartbeat) {
+    clearInterval(draftHeartbeat);
+    draftHeartbeat = undefined;
+  }
+}
+
+export function useUpdateDraftGuard(dirty: boolean): void {
+  useEffect(() => {
+    if (!dirty || !isDesktopHost()) return;
+    const token = Symbol('draft-guard');
+    const wasEmpty = activeDraftGuards.size === 0;
+    activeDraftGuards.add(token);
+    if (wasEmpty) postDraftState(true);
+    syncDraftHeartbeat();
+    return () => {
+      activeDraftGuards.delete(token);
+      syncDraftHeartbeat();
+      if (activeDraftGuards.size === 0) postDraftState(false);
+    };
+  }, [dirty]);
 }
