@@ -126,3 +126,14 @@ describe('pack archive', () => {
     await expect(readPackArchive(archive(members, { symlink: true }))).rejects.toThrow();
   });
 });
+
+it('rejects expansion above the compression ratio and individual media budget', async () => {
+  const expanded = Buffer.alloc(2 * 1024 * 1024);
+  await expect(
+    readPackArchive(archive([...members, ['assets/expansion.bin', expanded]], { deflate: true })),
+  ).rejects.toThrow('package_invalid');
+  const oversized = Buffer.alloc(33 * 1024 * 1024);
+  await expect(
+    readPackArchive(archive([...members, ['assets/oversized.wav', oversized]])),
+  ).rejects.toThrow('package_invalid');
+});

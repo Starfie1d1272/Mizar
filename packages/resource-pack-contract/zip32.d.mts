@@ -8,5 +8,7 @@ export interface BoundedZipPolicy {
   error: string;
   canonical?: boolean;
   allowDirectory?: boolean;
+  requiredEntry?: string;
+  validateRequiredEntry?(bytes: Buffer): void;
 }
 export function readBoundedZip(archive: Buffer, policy: BoundedZipPolicy): Map<string, Buffer>;

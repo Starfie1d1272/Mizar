@@ -259,39 +259,46 @@ export class MusicPackResources {
       ].some((ref) => ref.id.startsWith('local:mizar-pack:'))
     )
       return document;
-    const archives = new Map<string, Awaited<ReturnType<MusicPackResources['readArchive']>>>();
+    const groups = new Map<string, Map<string, AssetRef>>();
     const assets = new Map<string, AssetRef>();
-    const replace = async (value: unknown): Promise<unknown> => {
-      if (!value || typeof value !== 'object') return value;
+    const visit = (value: unknown) => {
+      if (!value || typeof value !== 'object') return;
       const ref = assetRefSchema.safeParse(value);
       if (ref.success && ref.data.resource.id.startsWith('local:mizar-pack:')) {
-        const source = ref.data.resource;
-        const key = JSON.stringify(source);
-        const assetKey = JSON.stringify(ref.data);
-        const cached = assets.get(assetKey);
-        if (cached) return cached;
-        let archive = archives.get(key);
-        if (!archive) {
-          archive = await this.readArchive(source);
-          archives.set(key, archive);
-        }
-        const item = this.readLegacyAsset(ref.data, archive);
+        const key = canonicalJson(ref.data.resource);
+        let group = groups.get(key);
+        if (!group) groups.set(key, (group = new Map()));
+        group.set(canonicalJson(ref.data), ref.data);
+        return;
+      }
+      for (const item of Object.values(value)) visit(item);
+    };
+    visit(document);
+    // Only one decoded historical archive is live at a time; retain small AssetRefs,
+    // not media buffers from every installed pack.
+    for (const group of groups.values()) {
+      const source = group.values().next().value!.resource;
+      const archive = await this.readArchive(source);
+      for (const [key, ref] of group) {
+        const item = this.readLegacyAsset(ref, archive);
         const installed = item.mediaType.startsWith('audio/')
           ? musicAssetRef((await music.installTrackAsset(item.name, item.bytes)).id)
           : await this.installAsset(item.name, item.bytes, item.mediaType);
-        assets.set(assetKey, installed);
+        assets.set(key, installed);
+      }
+    }
+    const replace = (value: unknown): unknown => {
+      if (!value || typeof value !== 'object') return value;
+      const ref = assetRefSchema.safeParse(value);
+      if (ref.success && ref.data.resource.id.startsWith('local:mizar-pack:')) {
+        const installed = assets.get(canonicalJson(ref.data));
+        if (!installed) throw new Error('resource_missing');
         return installed;
       }
-      if (Array.isArray(value)) {
-        const result: unknown[] = [];
-        for (const item of value) result.push(await replace(item));
-        return result;
-      }
-      const result: [string, unknown][] = [];
-      for (const [key, item] of Object.entries(value)) result.push([key, await replace(item)]);
-      return Object.fromEntries(result);
+      if (Array.isArray(value)) return value.map(replace);
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, replace(item)]));
     };
-    const candidate = parseBroadcastProfileDocument(await replace(document));
+    const candidate = parseBroadcastProfileDocument(replace(document));
     const refs = collectBroadcastResources(candidate.activeSnapshot.resolved);
     if (
       [...candidate.profiles.flatMap(collectBroadcastResources), ...refs].some((ref) =>

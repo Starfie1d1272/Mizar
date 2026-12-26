@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { MUSIC_GROUPS } from '@mizar/protocol/music';
 import {
   boundModules,
+  PROFILE_ZIP_MAX_BYTES,
+  LEGACY_PROFILE_PACK_MAX_BYTES,
   broadcastProfileSchema,
   type AssetRef,
   type BroadcastProfile,
@@ -19,8 +21,8 @@ import { validPackImage, type MusicPackResources } from './music-pack-resources.
 import { analyzePackDrafts } from './legacy-pack/drafts.js';
 import { PACK_LIMITS, readPackArchive } from './legacy-pack/manifest.js';
 
-const limit = 128 * 1024 * 1024;
-export const PROFILE_ARCHIVE_LIMIT = limit;
+const limit = PROFILE_ZIP_MAX_BYTES;
+export const PROFILE_ARCHIVE_LIMIT = LEGACY_PROFILE_PACK_MAX_BYTES;
 const configLimit = 4 * 1024 * 1024;
 const config = z.strictObject({
   format: z.literal('mizar.broadcast-profiles'),
@@ -199,8 +201,14 @@ export async function importProfiles(
     files = readBoundedZip(zip, {
       archiveBytes: limit,
       files: PACK_LIMITS.files,
+      requiredEntry: 'config.json',
       totalBytes: limit,
-      entryBytes: (name) => (name === 'config.json' ? configLimit : PACK_LIMITS.file),
+      entryBytes: (name) =>
+        name === 'config.json'
+          ? configLimit
+          : /\.(png|jpe?g|webp)$/i.test(name)
+            ? 10 * 1024 * 1024
+            : 32 * 1024 * 1024,
       path: (name) => {
         if (name === 'config.json') return;
         if (!/^assets\/[a-f0-9]{64}\.(png|jpe?g|webp|wav|mp3|ogg|flac|m4a)$/.test(name))

@@ -1,3 +1,5 @@
+import { LEGACY_PROFILE_PACK_MAX_BYTES } from '@mizar/broadcast-config';
+import { MUSIC_TRACK_MAX_BYTES } from '@mizar/protocol/music';
 import { readBoundedZip } from '@mizar/resource-pack-contract/zip32';
 import { createHash } from 'node:crypto';
 import { parseTree, type Node as JsonNode, type ParseError } from 'jsonc-parser';
@@ -7,7 +9,7 @@ export const PACK_LIMITS = {
   manifest: 256 * 1024,
   files: 4095,
   file: 128 * 1024 * 1024,
-  total: 512 * 1024 * 1024,
+  total: LEGACY_PROFILE_PACK_MAX_BYTES,
 } as const;
 const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/);
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
@@ -213,7 +215,16 @@ export async function readPackArchive(zip: Buffer) {
     archiveBytes: PACK_LIMITS.total,
     files: PACK_LIMITS.files + 1,
     totalBytes: PACK_LIMITS.total,
-    entryBytes: (name) => (name === 'manifest.json' ? PACK_LIMITS.manifest : PACK_LIMITS.file),
+    requiredEntry: 'manifest.json',
+    validateRequiredEntry: (bytes) => {
+      parseManifest(bytes);
+    },
+    entryBytes: (name) => {
+      if (name === 'manifest.json') return PACK_LIMITS.manifest;
+      if (/\.(wav|mp3|ogg|flac|m4a)$/i.test(name)) return MUSIC_TRACK_MAX_BYTES;
+      if (/\.(png|jpe?g|webp)$/i.test(name)) return 10 * 1024 * 1024;
+      return PACK_LIMITS.file;
+    },
     path: (name) => {
       if (
         name !== 'manifest.json' &&

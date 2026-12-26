@@ -1,3 +1,7 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { zipSync } from 'fflate';
+import { defaultMusicConfig } from '@mizar/protocol/music';
+import { portableMusicDraft } from '../../src/broadcast-config/music-assets.js';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -139,3 +143,115 @@ test('split legacy configuration backup survives unconfirmed upgrade and is remo
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('actual local import accepts legacy media over 128 MiB and rejects renamed larger ordinary ZIP', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mizar-large-legacy-'));
+  const app = buildApp({
+    obsConfigPath: join(root, 'obs.json'),
+    matchManifestPath: join(root, 'match.json'),
+  });
+  const headers = {
+    host: '127.0.0.1:3000',
+    origin: 'http://127.0.0.1:3000',
+    'content-type': 'application/x-mizar-profile-zip',
+  };
+  const post = (payload: Buffer) =>
+    app.inject({ method: 'POST', url: '/operator/broadcast-profiles/import', headers, payload });
+  try {
+    const files: Record<string, Uint8Array> = {};
+    const manifestFiles = [];
+    const music = portableMusicDraft(defaultMusicConfig(), true);
+    const tracks = [];
+    for (let index = 0; index < 5; index++) {
+      // Original generated silent samples, individually below 32 MiB.
+      const audio = Buffer.alloc(26 * 1024 * 1024);
+      audio.write('RIFF', 0);
+      audio.writeUInt32LE(audio.length - 8, 4);
+      audio.write('WAVEfmt ', 8);
+      audio.writeUInt32LE(16, 16);
+      audio.writeUInt16LE(1, 20);
+      audio.writeUInt16LE(1, 22);
+      audio.writeUInt32LE(8000, 24);
+      audio.writeUInt32LE(16000, 28);
+      audio.writeUInt16LE(2, 32);
+      audio.writeUInt16LE(16, 34);
+      audio.write('data', 36);
+      audio.writeUInt32LE(audio.length - 44, 40);
+      audio.writeInt16LE(index, 44);
+      const id = 'track-' + index;
+      const path = 'assets/' + id + '.wav';
+      files[path] = audio;
+      manifestFiles.push({
+        id,
+        path,
+        mediaType: 'audio/wav',
+        bytes: audio.length,
+        sha256: createHash('sha256').update(audio).digest('hex'),
+      });
+      tracks.push({
+        entryId: randomUUID(),
+        asset: { package: '$self', fileId: id },
+        name: id,
+        startMs: 0,
+        endMs: null,
+      });
+    }
+    const module = Buffer.from(
+      JSON.stringify({
+        module: 'music',
+        schemaVersion: 1,
+        name: 'Large legacy collection',
+        value: {
+          ...music,
+          groups: { ...music.groups, waiting: { ...music.groups.waiting, tracks } },
+        },
+      }),
+    );
+    files['music.json'] = module;
+    manifestFiles.push({
+      id: 'music',
+      path: 'music.json',
+      mediaType: 'application/json',
+      bytes: module.length,
+      sha256: createHash('sha256').update(module).digest('hex'),
+    });
+    const manifest = {
+      format: 'mizar.pack',
+      formatVersion: 1,
+      packageId: randomUUID(),
+      version: '1.0.0',
+      name: 'Large legacy',
+      author: '',
+      modules: [
+        { entryId: 'music', module: 'music', schemaVersion: 1, fileId: 'music', required: true },
+      ],
+      presets: [],
+      dependencies: [],
+      requirements: [],
+      files: manifestFiles,
+    };
+    const legacy = Buffer.from(
+      zipSync({ ...files, 'manifest.json': Buffer.from(JSON.stringify(manifest)) }, { level: 0 }),
+    );
+    expect(legacy.length).toBeGreaterThan(128 * 1024 * 1024);
+    const imported = await post(legacy);
+    expect(imported.statusCode, imported.body).toBe(200);
+    expect(imported.json<BroadcastProfile[]>()[0]?.music?.groups.waiting.tracks).toHaveLength(5);
+    const after = await app.inject({
+      url: '/local/v1/broadcast-profiles',
+      headers: { host: headers.host },
+    });
+    const count = after.json<BroadcastProfileDocument>().profiles.length;
+    const fake = Buffer.from(zipSync({ ...files, 'config.json': Buffer.from('{}') }, { level: 0 }));
+    expect(fake.length).toBeGreaterThan(128 * 1024 * 1024);
+    expect((await post(fake)).statusCode).toBe(400);
+    const final = await app.inject({
+      url: '/local/v1/broadcast-profiles',
+      headers: { host: headers.host },
+    });
+    expect(final.json<BroadcastProfileDocument>().profiles.length).toBe(count);
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30000);
