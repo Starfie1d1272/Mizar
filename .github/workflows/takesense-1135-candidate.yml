@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: db9cdda8f51373d7fe92ab123f3233da085309b8
+          ref: 5930e79ee88bf1e2d8c5b4d9e253d34eabf63655
           persist-credentials: false
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
         with:
@@ -44,6 +44,6 @@ jobs:
             .agent-tmp/candidate-1135/*.sha256
             .agent-tmp/candidate-1135/release-manifest.json
             .agent-tmp/candidate-1135/desktop-smoke.json
-            .agent-tmp/candidate-1135/Mizar-v1.17.2-Windows-x64/state/**/desktop*.jsonl
+            .agent-tmp/candidate-1135/Mizar-v1.17.2-Windows-x64/state/**/desktop*.ndjson
           retention-days: 3
           if-no-files-found: error
