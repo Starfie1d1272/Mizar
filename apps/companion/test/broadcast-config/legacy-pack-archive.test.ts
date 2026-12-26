@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { readPackArchive } from '../src/index.js';
+import { readPackArchive } from '../../src/broadcast-config/legacy-pack/manifest.js';
 
 function archive(
   files: [string, Buffer][],

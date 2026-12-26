@@ -1827,7 +1827,7 @@ test('entering workspace bounds broadcast wait and BusinessJournal failure does 
       flush: async () => {},
       getState: () => ({ persistenceError: null }),
     } as unknown as Parameters<typeof registerCompanionShutdown>[1]['hudConfigStore'],
-    flushBroadcastReceipts: () => {},
+    flushBroadcastConfiguration: () => {},
     recorder: { finalize: async () => {} } as unknown as Parameters<
       typeof registerCompanionShutdown
     >[1]['recorder'],

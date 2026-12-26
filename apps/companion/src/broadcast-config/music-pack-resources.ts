@@ -1,11 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { link, lstat, open, rename, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, open } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
-import { PACK_LIMITS, readPackArchive } from '@mizar/broadcast-pack';
+import { PACK_LIMITS, readPackArchive } from './legacy-pack/manifest.js';
 import type { AssetRef, ResourceRef } from '@mizar/broadcast-config';
 import { SerialCommitQueue } from '../match-context/serial-commit.js';
+import { replaceDurableFile } from '../match-context/durable-json.js';
 import { ensureDirectory, safePath } from '../resource-store/files.js';
 import { audioBytes } from '../music/archive.js';
 import type { MusicStore } from '../music/store.js';
@@ -100,7 +100,10 @@ export function validPackImage(bytes: Buffer, mediaType: string): boolean {
 /** Immutable local source for share-package assets; it owns no configuration. */
 export class MusicPackResources {
   private readonly queue = new SerialCommitQueue();
-  constructor(private readonly root: string) {}
+  constructor(
+    private readonly root: string,
+    private readonly assetRoot: string,
+  ) {}
   private filename(id: string, version: string) {
     return `${createHash('sha256')
       .update(JSON.stringify([id, version]))
@@ -149,59 +152,29 @@ export class MusicPackResources {
       throw new Error('resource_damaged');
     return archive;
   }
-  /** Serialize installation through the configuration commit. */
-  async installAndCommit<T>(
-    zip: Buffer,
-    commit: (ref: ResourceRef) => Promise<T>,
-    allowRepair?: (ref: ResourceRef) => boolean,
-  ): Promise<T> {
+  /** A verified asset from a user ZIP is stored once, independently of profiles. */
+  async installAsset(name: string, bytes: Buffer, mediaType: string): Promise<AssetRef> {
+    const ext = name.split('.').at(-1)?.toLowerCase();
+    if (
+      !ext ||
+      !validPackImage(bytes, mediaType) ||
+      (!((ext === 'jpg' || ext === 'jpeg') && mediaType === 'image/jpeg') &&
+        mediaType !== `image/${ext}`)
+    )
+      throw new Error('resource_unsupported');
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    const fileId = `${digest}.${ext}`;
+    const ref = { resource: { id: `local:broadcast:${fileId}`, version: '1', digest }, fileId };
     return this.queue.run(async () => {
-      const bytes = Buffer.from(zip);
-      const archive = await readPackArchive(bytes);
-      const ref = {
-        id: `local:mizar-pack:${archive.manifest.packageId}`,
-        version: archive.manifest.version,
-        digest: archive.digest,
-      };
-      await ensureDirectory(this.root);
-      const filename = this.filename(ref.id, ref.version);
-      const target = join(this.root, filename);
-      const temporary = join(this.root, `tmp-${randomUUID()}`);
-      try {
-        const handle = await open(temporary, 'wx', 0o600);
-        try {
-          await handle.writeFile(bytes);
-          await handle.sync();
-        } finally {
-          await handle.close();
-        }
-        try {
-          await link(temporary, target);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-          const existingBytes = await this.readStoredBytes(filename);
-          let existing: Awaited<ReturnType<typeof readPackArchive>> | undefined;
-          try {
-            existing = await readPackArchive(existingBytes);
-          } catch (damage) {
-            if (!allowRepair?.(ref)) throw new Error('resource_damaged', { cause: damage });
-            await rename(temporary, target);
-          }
-          if (
-            existing &&
-            (existing.manifest.packageId !== archive.manifest.packageId ||
-              existing.manifest.version !== ref.version ||
-              existing.digest !== ref.digest)
-          )
-            throw new Error('identity_conflict', { cause: error });
-        }
-      } finally {
-        await unlink(temporary).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== 'ENOENT') throw error;
-        });
-      }
-      await this.readArchive(ref);
-      return commit(ref);
+      await ensureDirectory(this.assetRoot);
+      const path = await safePath(this.assetRoot, fileId);
+      const current = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+        return undefined;
+      });
+      if (!current) await replaceDurableFile(path, () => bytes);
+      await this.readAsset(ref);
+      return ref;
     });
   }
   async read(ref: AssetRef): Promise<{ name: string; bytes: Buffer }> {
@@ -210,6 +183,41 @@ export class MusicPackResources {
     return asset;
   }
   async readAsset(ref: AssetRef): Promise<{ name: string; bytes: Buffer; mediaType: string }> {
+    if (ref.resource.id.startsWith('local:broadcast:')) {
+      const match = /^([a-f0-9]{64})\.(png|jpe?g|webp)$/.exec(ref.fileId);
+      if (
+        !match ||
+        ref.resource.id !== `local:broadcast:${ref.fileId}` ||
+        ref.resource.version !== '1' ||
+        ref.resource.digest !== match[1]
+      )
+        throw new Error('resource_damaged');
+      const path = await safePath(this.assetRoot, ref.fileId);
+      const stat = await lstat(path);
+      if (
+        !stat.isFile() ||
+        stat.isSymbolicLink() ||
+        stat.nlink !== 1 ||
+        stat.size > 10 * 1024 * 1024
+      )
+        throw new Error('resource_damaged');
+      const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      try {
+        const observed = await handle.stat();
+        if (observed.ino !== stat.ino || observed.dev !== stat.dev || observed.size !== stat.size)
+          throw new Error('resource_damaged');
+        const bytes = await handle.readFile();
+        const mediaType = `image/${match[2] === 'jpg' ? 'jpeg' : match[2]}`;
+        if (
+          createHash('sha256').update(bytes).digest('hex') !== match[1] ||
+          !validPackImage(bytes, mediaType)
+        )
+          throw new Error('resource_damaged');
+        return { name: ref.fileId, bytes, mediaType };
+      } finally {
+        await handle.close();
+      }
+    }
     const archive = await this.readArchive(ref.resource);
     const descriptor = archive.manifest.files.find((file) => file.id === ref.fileId);
     const bytes = descriptor && archive.files.get(descriptor.path);

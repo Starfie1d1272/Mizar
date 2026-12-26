@@ -1,5 +1,5 @@
 import { resolveHudPreset } from '@mizar/hud-config';
-import type { BroadcastConfigDocument } from '@mizar/broadcast-config';
+import type { BroadcastActiveSnapshot, BroadcastProfileDocument } from '@mizar/broadcast-config';
 import { exportLhmHud } from '../hud-export/lhm.js';
 import { diagnosticValue } from '../support/session-journal.js';
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -19,7 +19,8 @@ export interface HudConfigControllerOptions {
   readonly store: HudConfigStore;
   readonly originPolicy: LocalWebOriginPolicy;
   readonly webRoot?: string;
-  readonly getBroadcastDocument?: () => BroadcastConfigDocument | undefined;
+  readonly getBroadcastDocument?: () =>
+    (BroadcastProfileDocument & { live: BroadcastActiveSnapshot }) | undefined;
   readonly waitForBroadcast?: () => Promise<void>;
 }
 
@@ -105,20 +106,18 @@ export function registerHudConfigRoutes(
     if (!options.webRoot) return reply.code(503).send({ error: 'lhm_export_runtime_unavailable' });
     try {
       const document = options.getBroadcastDocument?.();
-      let value: unknown = document?.active.resolved.hud ?? state.resolved;
+      let value: unknown = document?.live.resolved.hud ?? state.resolved;
       if (typeof body.moduleId === 'string') {
-        const item = document?.modules.find(
-          (item) => item.id === body.moduleId && item.kind === 'hud',
-        );
+        const item = document?.profiles.find((item) => item.id === body.moduleId);
         if (!item || item.revision !== body.moduleRevision)
           return reply.code(409).send({ error: 'hud_config_editor_conflict' });
-        if (item.kind !== 'hud' || !('preset' in item.value))
+        if (!('preset' in item.hud))
           return reply.code(400).send({ error: 'lhm_export_unsupported_hud' });
         value = {
           renderer: 'native',
-          config: resolveHudPreset(item.value.preset, item.value.layout, item.value.theme),
-          overlays: item.value.overlays,
-          accent: item.value.accent,
+          config: resolveHudPreset(item.hud.preset, item.hud.layout, item.hud.theme),
+          overlays: item.hud.overlays,
+          accent: item.hud.accent,
         };
       }
       const archive = await exportLhmHud(options.webRoot, value);
@@ -126,7 +125,7 @@ export function registerHudConfigRoutes(
       if (typeof body.moduleId === 'string') {
         const current = options
           .getBroadcastDocument?.()
-          ?.modules.find((item) => item.id === body.moduleId && item.kind === 'hud');
+          ?.profiles.find((item) => item.id === body.moduleId);
         if (!current || current.revision !== body.moduleRevision)
           return reply.code(409).send({ error: 'hud_config_editor_conflict' });
       }

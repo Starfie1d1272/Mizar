@@ -327,3 +327,44 @@ export function parseModuleRecord(input: unknown): import('./model.js').ModuleRe
 export function parseBroadcastPreset(input: unknown): import('./model.js').BroadcastPreset {
   return preset.parse(input);
 }
+
+/** Self-contained saved values; no module identities, cross-profile bindings or receipts. */
+export const broadcastProfileSchema = z.strictObject({
+  id,
+  revision,
+  name: common.name,
+  hud,
+  program,
+  music: music.nullable(),
+  camera: camera.nullable(),
+});
+export type BroadcastProfile = z.infer<typeof broadcastProfileSchema>;
+export const broadcastActiveSnapshotSchema = snapshot
+  .pick({ revision: true, resolved: true, lock: true })
+  .extend({
+    sourceProfile: z.strictObject({ id, revision }).nullable(),
+  });
+export type BroadcastActiveSnapshot = z.infer<typeof broadcastActiveSnapshotSchema>;
+
+export const broadcastProfileDocumentSchema = z
+  .strictObject({
+    schemaVersion: z.literal(2),
+    revision,
+    profiles: z.array(broadcastProfileSchema),
+    activeSnapshot: broadcastActiveSnapshotSchema,
+  })
+  .refine(
+    (value) => new Set(value.profiles.map((profile) => profile.id)).size === value.profiles.length,
+    'duplicate_id',
+  );
+export type BroadcastProfileDocument = z.infer<typeof broadcastProfileDocumentSchema>;
+
+/** The old format parser exists only for one-time migration and legacy ZIP import. */
+export function parseBroadcastProfileDocument(input: unknown): BroadcastProfileDocument {
+  return broadcastProfileDocumentSchema.parse(input);
+}
+export function parseLegacyBroadcastSnapshot(
+  input: unknown,
+): import('./model.js').ActiveBroadcastSnapshot {
+  return snapshot.parse(input) as import('./model.js').ActiveBroadcastSnapshot;
+}

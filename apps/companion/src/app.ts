@@ -235,8 +235,6 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     httpOrigin: `http://${options.host ?? '127.0.0.1'}:${options.port ?? 3000}`,
     appVersion: options.productRuntime?.appVersion ?? 'development',
   });
-  if (options.productRuntime && confirmObsStartup)
-    registerProductStartupConfirmation(app, options.productRuntime, confirmObsStartup);
   const bpPresentationSettings = registerBpPresentationRuntime(
     app,
     options.obsConfigPath,
@@ -471,6 +469,11 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
           record: (stage, evidence) => sessionJournal?.record(stage, evidence),
         })
       : undefined;
+  if (options.productRuntime && (confirmObsStartup || media)) {
+    registerProductStartupConfirmation(app, options.productRuntime, async () => {
+      await Promise.all([confirmObsStartup?.(), media?.broadcast.confirmStartup()]);
+    });
+  }
   registerResourceLibrary(app, {
     originPolicy: () => originPolicy,
     resources: readResources,
@@ -717,7 +720,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     closeRuntime: () => programRuntime.close(),
     closeTransport: () => localWebTransport.close(),
     hudConfigStore,
-    flushBroadcastReceipts: () => media?.broadcast?.flushConsumerReceipts(),
+    flushBroadcastConfiguration: () => media?.broadcast?.waitForApply(),
     recorder,
     readBusinessJournal: () => businessJournal,
     closeSupport: support.close,

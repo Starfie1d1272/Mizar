@@ -1,3 +1,4 @@
+import { readBoundedZip } from '@mizar/resource-pack-contract/zip32';
 import { createHash } from 'node:crypto';
 import { parseTree, type Node as JsonNode, type ParseError } from 'jsonc-parser';
 import { z } from 'zod';
@@ -204,4 +205,30 @@ export function verifyFiles(
     )
       throw new Error('package_invalid');
   }
+}
+
+/** Only old imports and references to existing user media need this reader. */
+export async function readPackArchive(zip: Buffer) {
+  const entries = readBoundedZip(zip, {
+    archiveBytes: PACK_LIMITS.total,
+    files: PACK_LIMITS.files + 1,
+    totalBytes: PACK_LIMITS.total,
+    entryBytes: (name) => (name === 'manifest.json' ? PACK_LIMITS.manifest : PACK_LIMITS.file),
+    path: (name) => {
+      if (
+        name !== 'manifest.json' &&
+        (name.length > 240 ||
+          /[\\:]/.test(name) ||
+          name.split('/').some((part) => !part || part === '.' || part === '..'))
+      )
+        throw new Error('package_invalid');
+    },
+    error: 'package_invalid',
+  });
+  const manifestBytes = entries.get('manifest.json');
+  if (!manifestBytes) throw new Error('package_invalid');
+  entries.delete('manifest.json');
+  const parsed = parseManifest(manifestBytes);
+  verifyFiles(parsed.manifest, entries);
+  return { ...parsed, manifestBytes, files: entries };
 }

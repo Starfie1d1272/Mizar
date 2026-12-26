@@ -12,7 +12,7 @@
 | 制作、场景与展示   | [program-scenes.ts](../../packages/protocol/src/program-scenes.ts)、[跨语言生命周期](../../apps/companion/src/match-context/lifecycle-contract.json)                 |
 | 桌面 IPC           | [命令、窗口权限和参数与回执](../../apps/desktop/src-tauri/ipc_contract.rs)、[前端校验入口](../../packages/protocol/src/desktop-ipc.ts)                               |
 | RivalHub 输入      | [来源适配器](../../packages/rivalhub/src/)                                                                                                                           |
-| HUD 与播出模块     | [hud-config](../../packages/hud-config/src/index.ts)、[broadcast-config](../../packages/broadcast-config/README.md)                                                  |
+| HUD 与播出方案     | [hud-config](../../packages/hud-config/src/index.ts)、[broadcast-config](../../packages/broadcast-config/README.md)                                                  |
 | 音乐、混音与运镜   | [music.ts](../../packages/protocol/src/music.ts)、[mixer.ts](../../packages/protocol/src/mixer.ts)、[orchestration.ts](../../packages/protocol/src/orchestration.ts) |
 | 诊断事件           | [diagnostics.ts](../../packages/protocol/src/diagnostics.ts)                                                                                                         |
 
@@ -245,7 +245,7 @@ Host 私有 `POST /operator/runtime/managed-source` 使用 `prepare/commit/resum
 
 ### 统一播出资源
 
-`/local/v1/broadcast-modules`、`broadcast-presets` 与 `broadcast-display-config` 分别提供模块、方案和活动展示。保存/克隆只改草稿，显式 apply 才让各消费者应用；失败模块与未确认回执独立表达。完整命令、引用和逐项导入由[播出配置路由](../../apps/companion/src/broadcast-config/routes.ts)及[交换包](../../packages/broadcast-pack/README.md)维护，不在各编辑器另建活动状态。
+私有 `GET /local/v1/broadcast-profiles` 一次返回方案、当前运行态和可写状态。保存、应用、删除与导入导出命令由[播出方案路由](../../apps/companion/src/broadcast-config/profile-routes.ts)和[ZIP 入口](../../apps/companion/src/broadcast-config/profile-asset-routes.ts)维护。保存使用方案修订，应用同时检查方案与当前播出修订。失败领域直接在应用结果中说明，其他领域保留可操作性。`/local/v1/broadcast-display-config` 只提供公开 HUD 和场景配置。
 
 `GET /local/v1/resource-library` 汇总官方示例与 MulNX 已选/随包/准备状态；不可用返回 null，不猜安装结果，不回路径或顺带写入。恢复与启用接口见[资源 Store](../../apps/companion/src/resource-store/README.md#升级后的恢复)。
 
