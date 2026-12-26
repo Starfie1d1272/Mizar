@@ -25,16 +25,23 @@ jobs:
           key: ci
           save-if: false
       - run: pnpm install --frozen-lockfile
-      - name: Build isolated Core portable test package
+      - name: Build isolated Full portable test package
         env:
           GH_TOKEN: ${{ github.token }}
-        run: pnpm qualification:build --resource-mode core-only --desktop-profile ci --label TakeSenseTest --output .agent-tmp/candidate-1135
+        run: pnpm qualification:build --resource-mode full --desktop-profile ci --label TakeSenseTest --output .agent-tmp/candidate-1135
+      - name: Verify exact packaged runtime and normal desktop startup
+        shell: pwsh
+        run: |
+          $root = Resolve-Path '.agent-tmp/candidate-1135/Mizar-v1.17.2-Windows-x64'
+          node scripts/qualification/desktop-smoke.mjs "$root" .agent-tmp/candidate-1135/desktop-smoke.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: mizar-takesense-1135-core-candidate
+          name: mizar-takesense-1135-full-candidate
           path: |
             .agent-tmp/candidate-1135/*.zip
             .agent-tmp/candidate-1135/*.sha256
             .agent-tmp/candidate-1135/release-manifest.json
+            .agent-tmp/candidate-1135/desktop-smoke.json
           retention-days: 3
           if-no-files-found: error
