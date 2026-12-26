@@ -1949,10 +1949,7 @@ test('website refresh preserves the authored BP across restart until the online 
   const { directory } = await fixture(t);
   const manifest = JSON.parse(
     await readFile(
-      new URL(
-        './fixtures/rivalhub/broadcast-manifest-v1.valid.json',
-        import.meta.url,
-      ),
+      new URL('./fixtures/rivalhub/broadcast-manifest-v1.valid.json', import.meta.url),
       'utf8',
     ),
   );

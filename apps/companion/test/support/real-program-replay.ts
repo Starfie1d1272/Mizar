@@ -27,7 +27,10 @@ export const REPOSITORY_ROOT = fileURLToPath(new URL('../../../../', import.meta
 export async function readReplayManifest(): Promise<BroadcastManifest> {
   return JSON.parse(
     await readFile(
-      resolve(REPOSITORY_ROOT, 'apps/companion/test/fixtures/rivalhub/broadcast-manifest-v1.valid.json'),
+      resolve(
+        REPOSITORY_ROOT,
+        'apps/companion/test/fixtures/rivalhub/broadcast-manifest-v1.valid.json',
+      ),
       'utf8',
     ),
   ) as BroadcastManifest;

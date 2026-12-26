@@ -109,7 +109,7 @@ for (const [filePath, source, ruleId] of [
     'no-restricted-imports',
   ],
   ['apps/companion/src/boundary-probe.ts', "import 'cs2parser/parser';", 'no-restricted-imports'],
-  ['packages/telemetry-cstv/src/boundary-probe.ts', "import 'cs2parser';", null],
+  ['apps/companion/src/telemetry/cstv/boundary-probe.ts', "import 'cs2parser';", null],
   ['apps/web/src/boundary-probe.ts', "void import('node:fs/promises');", 'no-restricted-syntax'],
   [
     'apps/web/src/boundary-probe.ts',

@@ -11,7 +11,7 @@
 | 本地通道版本与消息 | [version.ts](../../packages/protocol/src/version.ts)、[协议包](../../packages/protocol/src/)                                                                         |
 | 制作、场景与展示   | [program-scenes.ts](../../packages/protocol/src/program-scenes.ts)、[跨语言生命周期](../../apps/companion/src/match-context/lifecycle-contract.json)                 |
 | 桌面 IPC           | [命令、窗口权限和参数与回执](../../apps/desktop/src-tauri/ipc_contract.rs)、[前端校验入口](../../packages/protocol/src/desktop-ipc.ts)                               |
-| RivalHub 输入      | [来源适配器](../../packages/rivalhub/src/)                                                                                                                           |
+| RivalHub 输入      | [来源适配器](../../apps/companion/src/rivalhub/contract/)                                                                                                                           |
 | HUD 与播出方案     | [hud-config](../../packages/hud-config/src/index.ts)、[broadcast-config](../../packages/broadcast-config/README.md)                                                  |
 | 音乐、混音与运镜   | [music.ts](../../packages/protocol/src/music.ts)、[mixer.ts](../../packages/protocol/src/mixer.ts)、[orchestration.ts](../../packages/protocol/src/orchestration.ts) |
 | 诊断事件           | [diagnostics.ts](../../packages/protocol/src/diagnostics.ts)                                                                                                         |
@@ -51,7 +51,7 @@ WebSocket 校验 Origin、子协议和消息大小，只允许服务端发送业
 | `POST /operator/local-asset`                                          | 有界 PNG/JPEG/WebP 资源。按字节摘要原子写入，同内容重传可修复残缺文件，读取核对摘要 |
 | `POST /operator/local-tournament/reload`                              | 故障修复后显式重读资料库，不激活比赛                                                |
 
-队伍复用按明确 `teamId`，不按同名猜测。模板更新不追改其他比赛快照；`create` 的可选 `eventName` 仅在无 `eventId` 时创建赛事。比赛删除/恢复、当前引用和退出资格由[资料库路由](../../apps/companion/src/match-context/local-tournament-routes.ts)与[架构](architecture.md#比赛与赛事上下文)维护。
+队伍复用按明确 `teamId`，不按同名猜测。模板更新不追改其他比赛快照；`create` 的可选 `eventName` 仅在无 `eventId` 时创建赛事。比赛删除/恢复、当前引用和退出资格由[资料库路由](../../apps/companion/src/local-tournament/local-tournament-routes.ts)与[架构](architecture.md#比赛与赛事上下文)维护。
 
 资料库不可读/解析失败返回 `503 local_tournament_unavailable`，保留文件与草稿，拒绝基于空库或旧内存写回；其他已核实来源继续。重载失败后文件缺失不当作空库恢复。合法旧格式迁移须先完整保全原件，再严格校验和原子提交，不放宽新输入。
 
@@ -123,7 +123,7 @@ RivalHub 另有业务确认：
 - 可靠拒收只接纳约定的原因/恢复动作/合法请求 ID，未知正文不回显。`context_stale` 仅在原范围和名单仍匹配时合并刷新，兼容激活后等待新遥测；`reconcile` 不授权抬升游标或重放事件。
 - 超时传递取消，迟到或已被新操作取代的回执不得修改新授权。网络重试有界、按原因退避，日志保留安全阶段与原因码，不逐帧保存网址、凭据或远端正文。
 
-速率、超时、拒收分类和容量以[连接适配器](../../apps/companion/src/match-context/rivalhub-connection.ts)及[输出实现](../../apps/companion/src/output/)为准。`GET /local/v1/reliable-output-status` 返回本机诊断、worker 失败阶段和存储容量（达到九成时标记接近上限），不返回事件正文。worker 无回执或退出后暂停网站投递，正常退出并重启后从原账本和提交回执恢复。
+速率、超时、拒收分类和容量以[连接适配器](../../apps/companion/src/rivalhub/rivalhub-connection.ts)及[输出实现](../../apps/companion/src/output/)为准。`GET /local/v1/reliable-output-status` 返回本机诊断、worker 失败阶段和存储容量（达到九成时标记接近上限），不返回事件正文。worker 无回执或退出后暂停网站投递，正常退出并重启后从原账本和提交回执恢复。
 
 ### 仅名单差异的在线展示例外
 

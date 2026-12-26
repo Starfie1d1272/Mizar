@@ -6,7 +6,10 @@ import {
   validateBroadcastManifest,
 } from './contract/index.js';
 import { broadcastStatsSchema, type BroadcastStats } from '@mizar/protocol/broadcast-stats';
-import { createOnlineManifestSource, readOnlineManifestResponse } from '../match-context/http-source.js';
+import {
+  createOnlineManifestSource,
+  readOnlineManifestResponse,
+} from '../match-context/http-source.js';
 import { RivalHubLibrary } from './rivalhub-library.js';
 import { SourceLoadError, sourceErrorEvidence } from '../match-context/source-error.js';
 import { RepeatedDiagnostic } from '../infrastructure/logging/repeated-diagnostic.js';

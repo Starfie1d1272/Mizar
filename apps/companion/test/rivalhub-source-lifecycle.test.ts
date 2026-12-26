@@ -12,12 +12,7 @@ import { registerRivalHubConnectionRoutes } from '../src/rivalhub/rivalhub-route
 
 test('manifest refresh bounds automatic retries, allows explicit recovery, and honors Retry-After', async () => {
   const fixture = async (name: string) =>
-    JSON.parse(
-      await readFile(
-        new URL(`./fixtures/rivalhub/${name}`, import.meta.url),
-        'utf8',
-      ),
-    );
+    JSON.parse(await readFile(new URL(`./fixtures/rivalhub/${name}`, import.meta.url), 'utf8'));
   const manifest = await fixture('broadcast-manifest-v1.valid.json');
   const schedule = await fixture('broadcast-schedule-window-v1.valid.json');
   const installation = {

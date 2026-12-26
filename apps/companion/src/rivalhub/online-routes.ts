@@ -2,7 +2,10 @@ import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import type { FastifyInstance } from 'fastify';
 import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 import type { MatchContextController } from '../match-context/controller.js';
-import { createOnlineManifestSource, type OnlineManifestConfig } from '../match-context/http-source.js';
+import {
+  createOnlineManifestSource,
+  type OnlineManifestConfig,
+} from '../match-context/http-source.js';
 
 export function registerOnlineManifestRoutes(
   app: FastifyInstance,

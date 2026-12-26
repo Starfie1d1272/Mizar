@@ -34,8 +34,8 @@ Companion 组装运行时、持久化和接口
 | `apps/diagnostics-worker`                        | 用户主动提交的反馈接收和私有保存                       | 公开原始诊断或读取客户端任意文件 |
 | `packages/core`                                  | 状态转换、身份、连续性、统计、系列进展和投影           | 网络、React、OBS 或第三方解析器  |
 | `packages/protocol`                              | 接口结构、版本、场景注册表与接收校验                   | 业务状态机                       |
-| `packages/telemetry-gsi` / `telemetry-cstv`      | 输入解析、规范化和来源诊断                             | 将原始类型泄漏给消费者           |
-| `packages/rivalhub`                              | 公开赛事资料解析、验证和转换                           | 核心运行时或雷达逻辑             |
+| `packages/telemetry-gsi` / `apps/companion/src/telemetry/cstv`      | 输入解析、规范化和来源诊断                             | 将原始类型泄漏给消费者           |
+| `apps/companion/src/rivalhub/contract`                              | 公开赛事资料解析、验证和转换                           | 核心运行时或雷达逻辑             |
 | `packages/radar` / `radar-view`                  | 前者负责地图几何与语义，后者负责共享展示和平滑         | 展示层再次校准或推断比赛         |
 | `packages/hud-view` / `hud-config`               | 前者负责共享展示，后者负责配置、校验和解析             | 实时连接或比赛事实               |
 | `packages/broadcast-config`                      | 自包含播出方案、活动快照及公开展示契约                 | 消费者运行状态或设备控制         |
@@ -58,8 +58,8 @@ Companion 内部按领域持有事实与副作用，HTTP、IPC 和窗口只校�
 | [节目呈现](../../apps/companion/src/program-scenes/presentation.ts)                                                            | 提供当前节目内容和已冻结结果，供场景、音乐和运镜消费                                                                                                   |
 | [OBS](../../apps/companion/src/obs/)                                                                                           | [适配器装配与启动恢复](../../apps/companion/src/obs/runtime.ts)、共享连接、受管来源、视觉准备、音频及原生诊断                                          |
 | [音乐](../../apps/companion/src/music/)与[运镜](../../apps/companion/src/orchestration/)                                       | 各自的配置、意图、控制资格和播放恢复                                                                                                                   |
-| [网站输出](../../apps/companion/src/output/)与[网站连接](../../apps/companion/src/match-context/rivalhub-connection.ts)        | 网站输出负责投递资格、连续性与本地存储。网站连接负责远端认领、续租和释放                                                                               |
-| [网站资料读取](../../apps/companion/src/match-context/rivalhub-read-client.ts)                                                 | 在当前授权范围内合并赛程与比赛资料读取。后台自动刷新按间隔退避或节流，人工主动刷新绕过后台冷却并遵守网站限频；本机缓存写盘失败与网站故障分别表达       |
+| [网站输出](../../apps/companion/src/output/)与[网站连接](../../apps/companion/src/rivalhub/rivalhub-connection.ts)        | 网站输出负责投递资格、连续性与本地存储。网站连接负责远端认领、续租和释放                                                                               |
+| [网站资料读取](../../apps/companion/src/rivalhub/rivalhub-read-client.ts)                                                 | 在当前授权范围内合并赛程与比赛资料读取。后台自动刷新按间隔退避或节流，人工主动刷新绕过后台冷却并遵守网站限频；本机缓存写盘失败与网站故障分别表达       |
 | [诊断](../../apps/companion/src/support/)                                                                                      | 日志、覆盖证据、导出和经同意的回传                                                                                                                     |
 
 ### 关键路径
@@ -86,7 +86,7 @@ ESLint 守住工作区公开入口、生产源码的依赖方向和运行环境�
 - 在线同场资料兼容时自动刷新；手动选择优先。BP 或计划冲突保留本地事实和网站候选，等待明确确认。资料来源、当前绑定与推送资格分别表达。
 - 归档当前比赛须先解除引用。现场与隐藏工作区保护当前比赛。接收过游戏数据或重启恢复的选择，须经 Host 核实游戏已退出后解除。恢复归档资料保留原赛程位置。
 
-本地库读取或解析失败只隔离该库，保留原文件并拒绝基于空库或旧内存写回。修复后可显式重载，不改变当前比赛。容量、合法迁移和错误码由[资料库实现](../../apps/companion/src/match-context/local-tournament-store.ts)与[协议](protocol.md#比赛输入与缓存)维护。
+本地库读取或解析失败只隔离该库，保留原文件并拒绝基于空库或旧内存写回。修复后可显式重载，不改变当前比赛。容量、合法迁移和错误码由[资料库实现](../../apps/companion/src/local-tournament/local-tournament-store.ts)与[协议](protocol.md#比赛输入与缓存)维护。
 
 ## 单一事实与独立投影
 
@@ -216,7 +216,7 @@ OBS 操作在写入前按职责核对当前连接代际、集合、资源 UUID�
 
 网站同步是本机制作之外的独立职责。在线比赛进入现场且当前遥测、上下文、身份和十人名单就绪时，Companion 可自动首次认领；不接管其他设备，不恢复主动停止的来源。返回工作台不触发认领或恢复，人工恢复使用显式来源命令。
 
-[RivalHub 读取客户端](../../apps/companion/src/match-context/rivalhub-read-client.ts)持有赛程、比赛资料与统计缓存；[授权会话](../../apps/companion/src/match-context/rivalhub-authorization.ts)持有凭据和配对过程。更换授权、认领、交接和释放由[连接协调器](../../apps/companion/src/match-context/rivalhub-connection.ts)使用同一串行队列，读取结果按原授权身份核对。
+[RivalHub 读取客户端](../../apps/companion/src/rivalhub/rivalhub-read-client.ts)持有赛程、比赛资料与统计缓存；[授权会话](../../apps/companion/src/rivalhub/rivalhub-authorization.ts)持有凭据和配对过程。更换授权、认领、交接和释放由[连接协调器](../../apps/companion/src/rivalhub/rivalhub-connection.ts)使用同一串行队列，读取结果按原授权身份核对。
 
 来源由网站、赛事、安装、比赛、生产实例、会话及服务端签发的 authority revision 标识。连接控制器串行提交认领和释放，并在提交前重验所选比赛。节目来源代际和 map epoch 用于区分执行范围。
 

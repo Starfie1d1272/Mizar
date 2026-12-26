@@ -4,7 +4,10 @@ import { fileURLToPath, URL } from 'node:url';
 import process from 'node:process';
 import console from 'node:console';
 import { resolve } from 'node:path';
-import { validateBroadcastManifest, validateBroadcastScheduleWindow } from '../../src/rivalhub/contract/index.js';
+import {
+  validateBroadcastManifest,
+  validateBroadcastScheduleWindow,
+} from '../../src/rivalhub/contract/index.js';
 import { localDocumentBindingManifest } from '../../src/local-tournament/local-document-adapter.ts';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));

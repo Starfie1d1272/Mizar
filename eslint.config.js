@@ -49,16 +49,7 @@ const packageBoundaries = {
     [...ui, ...server, 'zod', ...database],
     ['protocol', ...adapters, ...applications],
   ],
-  'packages/telemetry-cstv': [
-    [...ui, ...server, 'zod', ...database],
-    ['protocol', 'telemetry-gsi', ...adapters, ...applications],
-  ],
   'apps/web': [server, ['telemetry-gsi', 'rivalhub']],
-  'packages/rivalhub': [
-    ['@supabase/', ...database],
-    [],
-    { regex: String.raw`(?:^|[/\\])RivalHub[/\\]`, message: 'Use the RivalHub public contract.' },
-  ],
 };
 
 const desktopTransport = 'apps/web/src/workspace/desktop-transport.ts';
@@ -98,19 +89,14 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...recommendedTypeScriptConfigs,
   importBoundary(workspaceSources, [publicEntry, cstvParser]),
+  importBoundary(['apps/companion/src/telemetry/cstv/**/*.{ts,js}'], [publicEntry]),
   ...Object.entries(packageBoundaries).map(([directory, [external, workspaces, path]]) => {
     const packages = [...external, ...workspaces.map((name) => `@mizar/${name}`)];
     const packagePattern = {
       regex: `^(?:${packages.map((name) => (name.endsWith('/') ? name : `${name}(?:/|$)`)).join('|')})`,
       message: `Keep those dependencies outside ${directory}.`,
     };
-    const patterns = [
-      publicEntry,
-      ...(directory === 'packages/telemetry-cstv' ? [] : [cstvParser]),
-      ...(directory === 'packages/rivalhub' ? [] : [nodeOnly]),
-      packagePattern,
-      ...(path ? [path] : []),
-    ];
+    const patterns = [publicEntry, cstvParser, nodeOnly, packagePattern, ...(path ? [path] : [])];
     const boundary = importBoundary([`${directory}/${sourceFiles}`], patterns);
     return directory === 'apps/web'
       ? [
