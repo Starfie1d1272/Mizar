@@ -238,7 +238,11 @@ export async function importProfiles(
   const plannedProfiles = await Promise.all(
     profiles.map((profile) =>
       mapAssets(broadcastProfileSchema.parse(profile), async (ref) => {
-        const value = file(ref);
+        const value =
+          file(ref) ??
+          (ref.resource.id.startsWith('local:mizar-pack:')
+            ? await resources.readAsset(ref)
+            : undefined);
         if (!value) return ref;
         const path = assetPath(value.bytes, value.name);
         planned.set(path, value);

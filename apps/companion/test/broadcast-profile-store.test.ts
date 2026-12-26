@@ -1,7 +1,13 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { zipSync } from 'fflate';
+import { MusicStore } from '../src/music/store.js';
+import { MusicPackResources } from '../src/broadcast-config/music-pack-resources.js';
+import { readPackArchive } from '../src/broadcast-config/legacy-pack/manifest.js';
+import { defaultMusicConfig } from '@mizar/protocol/music';
+import { portableMusicDraft, musicAssetRef } from '../src/broadcast-config/music-assets.js';
 import { afterEach, expect, test } from 'vitest';
 import { getBuiltinResolvedPreset } from '@mizar/hud-config';
 import type {
@@ -226,4 +232,145 @@ test('update trial with only split legacy data does not create an unreadable fil
   await store.confirmStartup();
   expect(store.view.writable).toBe(true);
   expect(JSON.parse(await readFile(path, 'utf8')).schemaVersion).toBe(2);
+});
+
+// A small valid PCM file (not external media) exercises the same byte validator.
+function pcm(sample = 0) {
+  const bytes = Buffer.alloc(46);
+  bytes.write('RIFF', 0);
+  bytes.writeUInt32LE(38, 4);
+  bytes.write('WAVEfmt ', 8);
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(8000, 24);
+  bytes.writeUInt32LE(16000, 28);
+  bytes.writeUInt16LE(2, 32);
+  bytes.writeUInt16LE(16, 34);
+  bytes.write('data', 36);
+  bytes.writeUInt32LE(2, 40);
+  bytes.writeInt16LE(sample, 44);
+  return bytes;
+}
+
+test('startup orphan cleanup only deletes old unreferenced media, not reused or in-flight uploads', async () => {
+  const { root } = await fixture();
+  const path = join(root, 'music');
+  const previous = new MusicStore(path);
+  const old = await previous.installTrackAsset('old.wav', pcm(1));
+  const reuse = await previous.installTrackAsset('reuse.wav', pcm(2));
+  const music = new MusicStore(path);
+  await music.captureStartupTracks();
+  await music.load();
+  await music.prepareRuntimeMigration();
+  await music.bindPersistence({
+    read: async () => ({
+      config: defaultMusicConfig(),
+      revision: randomUUID(),
+      automaticEnabled: true,
+    }),
+    commit: async () => {
+      throw new Error('unexpected_write');
+    },
+  });
+  const reused = await music.installTrackAsset('reuse.wav', pcm(2));
+  const pending = music.installTrackAsset('new.wav', pcm(3));
+  await music.cleanupOrphanTracks(new Set());
+  expect(await music.trackPath(reused.id)).toContain(reuse.id);
+  expect(await music.trackPath((await pending).id)).toBeTruthy();
+  await expect(music.trackPath(old.id)).rejects.toThrow();
+});
+
+test('legacy pack assets migrate once before confirmation into ordinary media, with old bytes kept on failed migration', async () => {
+  const { root, path } = await fixture();
+  const packs = join(root, 'music-packs');
+  await mkdir(packs);
+  const music = new MusicStore(join(root, 'music'));
+  const resources = new MusicPackResources(packs, join(root, 'assets'));
+  const track = pcm(4);
+  const packageId = randomUUID();
+  const version = '1.0.0';
+  const resourceId = 'local:mizar-pack:' + packageId;
+  const archive = Buffer.from(
+    zipSync(
+      {
+        'manifest.json': Buffer.from(
+          JSON.stringify({
+            format: 'mizar.pack',
+            formatVersion: 1,
+            packageId,
+            version,
+            name: 'Test',
+            author: '',
+            modules: [],
+            presets: [],
+            dependencies: [],
+            requirements: [],
+            files: [
+              {
+                id: 'track',
+                path: 'assets/track.wav',
+                mediaType: 'audio/wav',
+                bytes: track.length,
+                sha256: createHash('sha256').update(track).digest('hex'),
+              },
+            ],
+          }),
+        ),
+        'assets/track.wav': track,
+      },
+      { level: 0 },
+    ),
+  );
+  const digest = (await readPackArchive(archive)).digest;
+  const packPath = join(
+    packs,
+    createHash('sha256')
+      .update(JSON.stringify([resourceId, version]))
+      .digest('hex') + '.mizarpack',
+  );
+  const ref = { resource: { id: resourceId, version, digest }, fileId: 'track' };
+  const seed = initial();
+  const draft = portableMusicDraft(defaultMusicConfig(), true);
+  const group = Object.values(draft.groups)[0]!;
+  group.tracks.push({ entryId: randomUUID(), name: 'Track', asset: ref, startMs: 0, endMs: null });
+  seed.profiles[0]!.music = draft;
+  seed.activeSnapshot.resolved.music = draft;
+  seed.activeSnapshot.lock.resources = [ref.resource];
+  const original = JSON.stringify(seed);
+  await writeFile(path, original);
+  const create = () =>
+    new BroadcastProfileStore({
+      path,
+      initial: async () => seed,
+      deferMigration: true,
+      migrateAssets: (document) => resources.migrateDocument(document, music),
+      withApplyGuard: async (op) => op(() => true),
+      withReferenceGuard: async (op) => op(),
+      isDeleting: async () => false,
+      resolve: async () => {
+        throw new Error('unexpected');
+      },
+      reconcile: async () => {},
+      diagnostic: () => {},
+    });
+  const failed = create();
+  await failed.load();
+  await failed.confirmStartup();
+  expect(failed.view.assetMigrationBlocked).toBe(true);
+  expect(await readFile(path, 'utf8')).toBe(original);
+  await writeFile(packPath, archive);
+  const migrated = create();
+  await migrated.load();
+  expect(await readFile(path, 'utf8')).toBe(original);
+  await migrated.confirmStartup();
+  const saved = JSON.parse(await readFile(path, 'utf8')) as BroadcastProfileDocument;
+  const expected = musicAssetRef(createHash('sha256').update(track).digest('hex') + '.wav');
+  expect(Object.values(saved.profiles[0]!.music!.groups)[0]!.tracks[0]!.asset).toEqual(expected);
+  expect(saved.activeSnapshot.lock.resources).toEqual([expected.resource]);
+  expect(await readFile(packPath)).toEqual(archive);
+  expect(await readFile(await music.trackPath(expected.fileId))).toEqual(track);
+  const restarted = create();
+  await restarted.load();
+  expect(restarted.view.writable).toBe(true);
 });

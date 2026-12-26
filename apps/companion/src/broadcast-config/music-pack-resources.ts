@@ -1,9 +1,18 @@
+import { canonicalJson } from '@mizar/hud-config';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
 import { PACK_LIMITS, readPackArchive } from './legacy-pack/manifest.js';
-import type { AssetRef, ResourceRef } from '@mizar/broadcast-config';
+import {
+  assetRefSchema,
+  parseBroadcastProfileDocument,
+  type BroadcastProfileDocument,
+  type AssetRef,
+  type ResourceRef,
+} from '@mizar/broadcast-config';
+import { collectBroadcastResources } from './migrate-profile-document.js';
+import { musicAssetRef } from './music-assets.js';
 import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
 import { replaceDurableFile } from '../infrastructure/durable-json.js';
 import { ensureDirectory } from '../resource-store/files.js';
@@ -219,7 +228,12 @@ export class MusicPackResources {
         await handle.close();
       }
     }
-    const archive = await this.readArchive(ref.resource);
+    return this.readLegacyAsset(ref, await this.readArchive(ref.resource));
+  }
+  private readLegacyAsset(
+    ref: AssetRef,
+    archive: Awaited<ReturnType<MusicPackResources['readArchive']>>,
+  ) {
     const descriptor = archive.manifest.files.find((file) => file.id === ref.fileId);
     const bytes = descriptor && archive.files.get(descriptor.path);
     const ext = descriptor?.path.split('.').at(-1)?.toLowerCase();
@@ -231,6 +245,73 @@ export class MusicPackResources {
       if (!validPackImage(bytes, descriptor.mediaType)) throw new Error('resource_damaged');
     } else throw new Error('resource_unsupported');
     return { name: descriptor.path.split('/').at(-1)!, bytes, mediaType: descriptor.mediaType };
+  }
+  /** Existing containers are read once per referenced pack; each verified item is installed
+   * as normal content-addressed media before the document is allowed to commit. */
+  async migrateDocument(
+    document: BroadcastProfileDocument,
+    music: MusicStore,
+  ): Promise<BroadcastProfileDocument> {
+    if (
+      ![
+        ...document.profiles.flatMap(collectBroadcastResources),
+        ...collectBroadcastResources(document.activeSnapshot.resolved),
+      ].some((ref) => ref.id.startsWith('local:mizar-pack:'))
+    )
+      return document;
+    const archives = new Map<string, Awaited<ReturnType<MusicPackResources['readArchive']>>>();
+    const assets = new Map<string, AssetRef>();
+    const replace = async (value: unknown): Promise<unknown> => {
+      if (!value || typeof value !== 'object') return value;
+      const ref = assetRefSchema.safeParse(value);
+      if (ref.success && ref.data.resource.id.startsWith('local:mizar-pack:')) {
+        const source = ref.data.resource;
+        const key = JSON.stringify(source);
+        const assetKey = JSON.stringify(ref.data);
+        const cached = assets.get(assetKey);
+        if (cached) return cached;
+        let archive = archives.get(key);
+        if (!archive) {
+          archive = await this.readArchive(source);
+          archives.set(key, archive);
+        }
+        const item = this.readLegacyAsset(ref.data, archive);
+        const installed = item.mediaType.startsWith('audio/')
+          ? musicAssetRef((await music.installTrackAsset(item.name, item.bytes)).id)
+          : await this.installAsset(item.name, item.bytes, item.mediaType);
+        assets.set(assetKey, installed);
+        return installed;
+      }
+      if (Array.isArray(value)) {
+        const result: unknown[] = [];
+        for (const item of value) result.push(await replace(item));
+        return result;
+      }
+      const result: [string, unknown][] = [];
+      for (const [key, item] of Object.entries(value)) result.push([key, await replace(item)]);
+      return Object.fromEntries(result);
+    };
+    const candidate = parseBroadcastProfileDocument(await replace(document));
+    const refs = collectBroadcastResources(candidate.activeSnapshot.resolved);
+    if (
+      [...candidate.profiles.flatMap(collectBroadcastResources), ...refs].some((ref) =>
+        ref.id.startsWith('local:mizar-pack:'),
+      )
+    )
+      throw new Error('resource_unsupported');
+    const previousLocks = new Set(document.activeSnapshot.lock.resources.map(canonicalJson));
+    const installedLocks = new Set(
+      [...assets.values()].map((item) => canonicalJson(item.resource)),
+    );
+    if (
+      refs.some(
+        (ref) => !previousLocks.has(canonicalJson(ref)) && !installedLocks.has(canonicalJson(ref)),
+      )
+    )
+      throw new Error('broadcast_resource_unverified');
+    candidate.activeSnapshot.lock.resources = refs;
+    // Representation-only migration preserves profile revisions and the effective selection.
+    return parseBroadcastProfileDocument(candidate);
   }
   async materialize(ref: AssetRef, music: MusicStore): Promise<string> {
     const asset = await this.read(ref);

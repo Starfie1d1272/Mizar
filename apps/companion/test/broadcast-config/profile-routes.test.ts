@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
@@ -84,6 +84,58 @@ test('profile save, copy, ZIP import and isolated Program display exercise the a
     ).toBe(403);
   } finally {
     await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('split legacy configuration backup survives unconfirmed upgrade and is removed after native startup acknowledgement', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mizar-split-backup-'));
+  const { MusicStore } = await import('../../src/music/store.js');
+  const music = new MusicStore(join(root, 'music'));
+  await music.load();
+  const legacy = join(root, 'music', 'state.json');
+  const bytes = await readFile(legacy);
+  const token = 'startup-test-token';
+  const previous = process.env.MIZAR_UPDATE_READY_EVENT;
+  process.env.MIZAR_UPDATE_READY_EVENT = 'test-event';
+  const productRuntime = {
+    artifactSha256: '0'.repeat(64),
+    gitSha: '0'.repeat(40),
+    instanceId: 'startup-test',
+    controlToken: token,
+    stop: () => {},
+  };
+  const app = buildApp({
+    obsConfigPath: join(root, 'obs.json'),
+    matchManifestPath: join(root, 'match.json'),
+    productRuntime,
+  });
+  try {
+    const headers = { host: '127.0.0.1:3000' };
+    const before = await app.inject({ url: '/local/v1/broadcast-profiles', headers });
+    expect(before.statusCode, before.body).toBe(200);
+    expect(before.json().writable).toBe(false);
+    expect(
+      (await readdir(join(root, 'music'))).some((name) => name.startsWith('state.json.backup-')),
+    ).toBe(true);
+    expect(await readFile(legacy)).toEqual(bytes);
+    const result = await app.inject({
+      method: 'POST',
+      url: '/runtime/startup-confirmed',
+      headers: { ...headers, 'x-runtime-token': token },
+    });
+    expect(result.statusCode, result.body).toBe(200);
+    expect(
+      (await readdir(join(root, 'music'))).some((name) => name.startsWith('state.json.backup-')),
+    ).toBe(false);
+    expect(await readFile(legacy)).toEqual(bytes);
+    expect(
+      JSON.parse(await readFile(join(root, 'broadcast-config.json'), 'utf8')).schemaVersion,
+    ).toBe(2);
+  } finally {
+    await app.close();
+    if (previous === undefined) delete process.env.MIZAR_UPDATE_READY_EVENT;
+    else process.env.MIZAR_UPDATE_READY_EVENT = previous;
     await rm(root, { recursive: true, force: true });
   }
 });

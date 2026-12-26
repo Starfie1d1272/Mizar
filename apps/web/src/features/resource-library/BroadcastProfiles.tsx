@@ -28,6 +28,7 @@ type View = {
   failures: Partial<Record<ModuleKind, string>>;
   writable: boolean;
   migrationBlocked: boolean;
+  assetMigrationBlocked?: boolean;
 };
 const tabs = { hud: 'HUD', program: '场景', music: '音乐', camera: '运镜' };
 const colors = [
@@ -190,9 +191,11 @@ export function BroadcastProfiles({ query }: { query: string }) {
       </div>
       {!view.writable && (
         <StatusBanner tone="warning">
-          {view.migrationBlocked
-            ? '旧运镜配置仍保留。请准备运镜工具后重新打开 Mizar。'
-            : '正在确认新版启动后迁移旧方案。如果长时间无法保存，请重新打开 Mizar。'}
+          {view.assetMigrationBlocked
+            ? '旧素材仍保留。请检查素材是否完整后重新打开 Mizar。'
+            : view.migrationBlocked
+              ? '旧运镜配置仍保留。请准备运镜工具后重新打开 Mizar。'
+              : '正在确认新版启动后迁移旧方案。如果长时间无法保存，请重新打开 Mizar。'}
         </StatusBanner>
       )}
       {message && (
