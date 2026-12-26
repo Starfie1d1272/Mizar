@@ -16,14 +16,14 @@ import type { ResourceStore } from '../resource-store/store.js';
 import type { UpdateManager } from '../updates/manager.js';
 import { CameraConfigResolver } from './camera.js';
 import { MusicPackResources } from './music-pack-resources.js';
-import { registerBroadcastAssetRoutes, registerMusicPackRoutes } from './music-pack-routes.js';
+import { registerProfileAssetRoutes } from './profile-asset-routes.js';
 import {
   createProductionBroadcastDependencies,
   withOfficialBroadcastResources,
 } from './production.js';
-import { createBroadcastRuntime, type BroadcastRuntimeDependencies } from './runtime.js';
-import { createBroadcastResolver } from './resolver.js';
-import { registerBroadcastConfigRoutes } from './routes.js';
+import { createProfileRuntime } from './profile-runtime.js';
+import type { BroadcastRuntimeDependencies } from './runtime.js';
+import { registerProfileRoutes } from './profile-routes.js';
 import { verifyIsolatedPack } from '../orchestration/isolated-pack.js';
 import { CameraDirector } from '../orchestration/director.js';
 import { MulnxTool } from '../orchestration/tool.js';
@@ -111,9 +111,8 @@ export function registerBroadcastOwners(
         ),
       )
     : undefined;
-  const supportsMusicPacks = !options.broadcastConfig;
-  const musicPacks = new MusicPackResources(join(dirname(options.configPath), 'music-packs'));
-  registerBroadcastAssetRoutes(app, musicPacks);
+  const root = dirname(options.configPath);
+  const musicPacks = new MusicPackResources(join(root, 'music-packs'), join(root, 'assets'));
   const broadcastConfig =
     options.broadcastConfig ??
     createProductionBroadcastDependencies(
@@ -127,7 +126,7 @@ export function registerBroadcastOwners(
       musicPacks,
       cameraResolver,
     );
-  const runtime = createBroadcastRuntime({
+  const runtime = createProfileRuntime({
     hud: hudConfigStore,
     music: musicStore,
     camera: cameraStore,
@@ -138,40 +137,12 @@ export function registerBroadcastOwners(
     ),
     withApplyGuard: (operation) => production.configureBroadcast(operation),
     canApplyCamera: () => camera.canChangeConfiguration(),
+    deferMigration: options.productMode && Boolean(process.env.MIZAR_UPDATE_READY_EVENT),
     diagnostic: (error) =>
       app.log.error({ stage: 'broadcast_owner_sync', err: error }, '播出配置同步失败'),
   });
-  if (supportsMusicPacks)
-    registerMusicPackRoutes(
-      app,
-      runtime.store,
-      musicStore,
-      musicPacks,
-      options.originPolicy,
-      () => runtime.ready,
-      async (module, source) => {
-        const resolver = createBroadcastResolver({
-          ...broadcastConfig.resolve,
-          asset: (ref) =>
-            ref.resource.id === source.id &&
-            ref.resource.version === source.version &&
-            ref.resource.digest === source.digest
-              ? Promise.resolve()
-              : broadcastConfig.resolve.asset(ref),
-        });
-        await resolver.resolveModule(module);
-      },
-    );
-  registerBroadcastConfigRoutes(
-    app,
-    runtime.store,
-    options.originPolicy,
-    () => runtime.ready,
-    () => runtime.restoreLegacyCamera(),
-    (module) => runtime.moduleAvailability(module),
-    () => runtime.displayAvailable,
-    () => runtime.ensureBuiltinMusic(),
-  );
+  registerProfileAssetRoutes(app, runtime, musicStore, musicPacks, options.originPolicy);
+  registerProfileRoutes(app, runtime, options.originPolicy);
   const mulnxProvider = new MulnxProvider(cameraEvidence);
   const mulnxClock = new MulnxProgramClock(mulnxProvider);
   app.addHook('onClose', () => mulnxClock.close());

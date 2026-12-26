@@ -48,13 +48,12 @@ export interface PackDraftInput {
   source: ResourceRef;
   refs: ImportReferences;
   supports(capability: string, major: number): boolean;
-  selection?: { modules: string[]; presets: string[] };
 }
 
 /** Verify the complete envelope before diagnosing individual entries. */
 export function analyzePackDrafts(input: PackDraftInput): {
   entries: PackEntryAnalysis[];
-  prepare(selection?: PackDraftInput['selection']): DraftBatch;
+  prepare(): DraftBatch;
 } {
   const { source } = input;
   const { manifest, digest } = parseManifest(input.manifestBytes);
@@ -214,18 +213,11 @@ export function analyzePackDrafts(input: PackDraftInput): {
   }
   return {
     entries,
-    prepare(selection = input.selection) {
-      const selected = selection ?? {
+    prepare() {
+      const selected = {
         modules: manifest.modules.map((entry) => entry.entryId),
         presets: manifest.presets.map((entry) => entry.entryId),
       };
-      if (
-        new Set(selected.modules).size !== selected.modules.length ||
-        new Set(selected.presets).size !== selected.presets.length ||
-        selected.modules.some((id) => !manifest.modules.some((entry) => entry.entryId === id)) ||
-        selected.presets.some((id) => !manifest.presets.some((entry) => entry.entryId === id))
-      )
-        throw new Error('invalid_selection');
       const modules: ModuleRecord[] = [],
         resultPresets: BroadcastPreset[] = [];
       const moduleEntries: Record<string, string[]> = Object.create(null) as Record<
@@ -275,9 +267,4 @@ export function analyzePackDrafts(input: PackDraftInput): {
       return { source, modules, presets: resultPresets, moduleEntries, presetEntries };
     },
   };
-}
-
-/** Construct independent draft objects from selected, valid entries. */
-export function preparePackDrafts(input: PackDraftInput): DraftBatch {
-  return analyzePackDrafts(input).prepare();
 }

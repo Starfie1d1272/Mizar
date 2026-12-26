@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { parseModuleRecord, type ModuleRecord } from '@mizar/broadcast-config';
+import type { BroadcastProfile } from '@mizar/broadcast-config';
 import { getBuiltinResolvedPreset, resolveHudPreset } from '@mizar/hud-config';
 import {
   pulseBackgroundUrl,
@@ -16,9 +16,6 @@ import { presentationPreview, programPreviewSnapshot } from '../program/presenta
 import { Select } from '../ui';
 import '../operator/hud-console.css';
 
-type Binding = { kind: string; mode: 'off' } | { kind: string; mode: 'use'; moduleId: string };
-type Entry = { id: string; kind: string; value?: unknown };
-
 const motionQuery = '(prefers-reduced-motion: reduce)';
 const subscribeMotion = (notify: () => void) => {
   const query = window.matchMedia(motionQuery);
@@ -29,47 +26,43 @@ const readReducedMotion = () => window.matchMedia(motionQuery).matches;
 
 /** Read saved visual modules only; no device or active-configuration operation is needed. */
 export function PresetVisualPreview({
-  bindings,
-  modules,
+  profile,
   mode = 'preset',
   staticFrame = false,
 }: {
-  bindings: Binding[];
-  modules: Entry[];
+  profile: Pick<BroadcastProfile, 'hud' | 'program'>;
   mode?: 'preset' | 'hud' | 'program';
   staticFrame?: boolean;
 }) {
   const [scene, setScene] = useState<ProgramSceneId>(mode === 'program' ? 'waiting' : 'gameplay');
   const reducedMotion = useSyncExternalStore(subscribeMotion, readReducedMotion, () => false);
   const visuals = useMemo(() => {
-    const get = (kind: 'hud' | 'program'): ModuleRecord | null => {
-      const binding = bindings.find((item) => item.kind === kind);
-      if (!binding || binding.mode !== 'use') return null;
-      const entry = modules.find((item) => item.id === binding.moduleId && item.kind === kind);
-      if (!entry) return null;
-      try {
-        return parseModuleRecord(entry);
-      } catch {
-        return null;
-      }
-    };
-    const hud = get('hud');
-    const program = get('program');
+    const { hud, program } = profile;
     let resolvedHud = null;
-    if (hud?.kind === 'hud' && 'preset' in hud.value) {
+    if ('preset' in hud) {
       try {
         resolvedHud = {
-          config: resolveHudPreset(hud.value.preset, hud.value.layout, hud.value.theme),
-          overlays: hud.value.overlays,
-          accent: hud.value.accent,
+          config: resolveHudPreset(hud.preset, hud.layout, hud.theme),
+          overlays: hud.overlays,
+          accent: hud.accent,
         };
       } catch {
         // Other scenes can still be previewed when the HUD is unavailable.
       }
     }
-    return { hud: resolvedHud, program: program?.kind === 'program' ? program.value : null };
-  }, [bindings, modules]);
-  const backgroundUrl = visuals.program ? pulseBackgroundUrl(visuals.program) : null;
+    return { hud: resolvedHud, program };
+  }, [profile]);
+  const backgroundUrl = visuals.program
+    ? pulseBackgroundUrl(visuals.program)?.replace(
+        '/local/v1/broadcast-assets',
+        '/operator/broadcast-profiles/asset',
+      )
+    : null;
+  const sceneStyle = pulseTokenStyle(visuals.program);
+  const previewStyle =
+    sceneStyle && backgroundUrl
+      ? { ...sceneStyle, '--pulse-background-image': `url("${backgroundUrl}")` }
+      : (sceneStyle ?? undefined);
   const [backgroundStatus, setBackgroundStatus] = useState<{ url: string; ready: boolean } | null>(
     null,
   );
@@ -168,9 +161,7 @@ export function PresetVisualPreview({
               {scene === 'bp' ? (
                 <ProgramView
                   kind="bp"
-                  sceneStyle={
-                    visuals.program ? (pulseTokenStyle(visuals.program) ?? undefined) : undefined
-                  }
+                  sceneStyle={previewStyle}
                   snapshot={bpPreviewSnapshot}
                   animate={false}
                   compact={false}
@@ -178,9 +169,7 @@ export function PresetVisualPreview({
               ) : (
                 <ProgramView
                   kind="scene"
-                  sceneStyle={
-                    visuals.program ? (pulseTokenStyle(visuals.program) ?? undefined) : undefined
-                  }
+                  sceneStyle={previewStyle}
                   sceneId={scene}
                   data={presentationPreview(scene, null)}
                   snapshot={programPreviewSnapshot(scene, null)}

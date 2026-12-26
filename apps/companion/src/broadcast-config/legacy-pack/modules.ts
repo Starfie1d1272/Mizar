@@ -9,11 +9,6 @@ import {
 } from '@mizar/broadcast-config';
 import type { TemplateAssetRef } from './manifest.js';
 
-export interface ExportReferences {
-  asset(ref: AssetRef): TemplateAssetRef;
-  resource(ref: ResourceRef): { package: string };
-  tool(ref: MulnxToolRef): { package: string };
-}
 export interface ImportReferences {
   asset(ref: TemplateAssetRef): AssetRef;
   resource(ref: { package: string }): ResourceRef;
@@ -126,21 +121,6 @@ function mapValue(kind: ModuleKind, value: unknown, convert: Convert): ObjectVal
         openingSound: map.openingSound === null ? null : mapTrack(map.openingSound, convert),
       };
     }),
-  };
-}
-
-export function exportModule(input: ModuleRecord, refs: ExportReferences): ModuleTemplate {
-  const module = parseModuleRecord(input);
-  const convert: Convert = {
-    asset: (value) => templateRef(refs.asset(value as AssetRef), true),
-    resource: (value) => templateRef(refs.resource(value as ResourceRef), false),
-    tool: (value) => templateRef(refs.tool(value as MulnxToolRef), false),
-  };
-  return {
-    module: module.kind,
-    schemaVersion: module.schemaVersion,
-    name: module.name,
-    value: mapValue(module.kind, module.value, convert),
   };
 }
 

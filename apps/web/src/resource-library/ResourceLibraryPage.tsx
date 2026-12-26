@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import type { MulnxToolView } from '@mizar/protocol/orchestration';
-import { BroadcastPresets } from './BroadcastPresets';
-import { ResourceModules, type Snapshot } from './ResourceModules';
+import { BroadcastProfiles } from './BroadcastProfiles';
 import { OperatorShell } from '../operator/OperatorShell';
 import { MulnxToolControls } from '../orchestration/MulnxToolControls';
 import { command, useLocalRead } from '../preparation/client';
@@ -43,7 +42,6 @@ const resourceFailures: Record<string, string> = {
 };
 
 export function ResourceLibraryPage() {
-  const view = useLocalRead<LibraryView>('/local/v1/resource-library', 2000);
   const [resourceBusy, setResourceBusy] = useState(false);
   const [resourceResult, setResourceResult] = useState('');
   const recoverResource = async (action: 'repair') => {
@@ -58,30 +56,22 @@ export function ResourceLibraryPage() {
       setResourceBusy(false);
     }
   };
-  const [broadcastRefresh, setBroadcastRefresh] = useState(0);
-  const broadcastSnapshot = useLocalRead<Snapshot>(
-    '/local/v1/broadcast-presets',
-    2000,
-    broadcastRefresh,
-  );
-  const refreshBroadcast = () => setBroadcastRefresh((value) => value + 1);
   const [query, setQuery] = useState('');
   const [section, setSection] = useState(() =>
     new URLSearchParams(window.location.search).get('section') === 'dependencies'
       ? 'dependencies'
       : 'content',
   );
-  const [focusPreset, setFocusPreset] = useState<{ id: string; request: number } | null>(null);
-  const [category, setCategory] = useState<
-    'all' | 'music' | 'presets' | 'hud' | 'program' | 'camera'
-  >(() => (new URLSearchParams(window.location.search).has('resource') ? 'all' : 'hud'));
+  const view = useLocalRead<LibraryView>(
+    section === 'dependencies' ? '/local/v1/resource-library' : null,
+    2000,
+  );
   const matches = (name: string) =>
     name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   const resources = view?.resources?.filter((resource) =>
     matches(resource.packId === 'official:epl-default' ? 'EPL 官方示例 素材' : resource.packId),
   );
   const showMedia = section === 'dependencies';
-  const showPresets = category === 'all' || category === 'presets';
   const showTool = section === 'dependencies' && matches('MulNX 运镜 工具');
   return (
     <OperatorShell active="/packages">
@@ -119,55 +109,8 @@ export function ResourceLibraryPage() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
-          {section === 'content' && (
-            <div className="resource-library__categories" aria-label="内容分类">
-              {(
-                [
-                  ['all', '全部'],
-                  ['hud', 'HUD'],
-                  ['program', '场景'],
-                  ['music', '音乐'],
-                  ['camera', '运镜'],
-                  ['presets', '方案'],
-                ] as const
-              ).map(([value, label]) => (
-                <Button
-                  key={value}
-                  variant={category === value ? 'primary' : 'secondary'}
-                  aria-pressed={category === value}
-                  onClick={() => setCategory(value)}
-                >
-                  {label}
-                </Button>
-              ))}
-            </div>
-          )}
         </div>
-        <div hidden={section !== 'content'}>
-          <ResourceModules
-            previewsEnabled={section === 'content'}
-            query={query}
-            sharedSnapshot={broadcastSnapshot}
-            onRefresh={refreshBroadcast}
-            category={category}
-            onImported={(presetId) => {
-              setCategory('all');
-              setQuery('');
-              setFocusPreset((previous) =>
-                presetId ? { id: presetId, request: (previous?.request ?? 0) + 1 } : null,
-              );
-            }}
-          />
-          {showPresets ? (
-            <BroadcastPresets
-              previewsEnabled={section === 'content'}
-              query={query}
-              focusPreset={focusPreset}
-              sharedSnapshot={broadcastSnapshot}
-              onRefresh={refreshBroadcast}
-            />
-          ) : null}
-        </div>
+        {section === 'content' && <BroadcastProfiles query={query} />}
         {section === 'dependencies' && (
           <p>
             查看工具与官方素材的版本和维护状态。<a href="/settings?tab=advanced">应用更新</a>
