@@ -36,6 +36,8 @@ async function setup(t: { after: (fn: () => Promise<void>) => void }) {
     controller: { getActiveBinding: () => binding } as never,
     runtime: runtime as never,
     productionSession: () => productionSession,
+    preparationEntered: (id) => id === 'current-preparation',
+    preparationCancelled: (id) => id === 'cancelled-preparation',
     onRuntimeCommit: () => {},
   });
   t.after(() => app.close());
@@ -198,4 +200,57 @@ test('rebind covers pending, unactivated active, and GSI-activated active match 
   });
   assert.equal(resumeRetired.statusCode, 409);
   assert.equal((await post(app, { action: 'prepare', requestId: 'req-b' })).statusCode, 200);
+});
+
+test('a stable verified native source never accepts late preparation or process identities', async (t) => {
+  const { app, setSession, managed } = await setup(t);
+  const sourceId = randomUUID();
+  const intent = {
+    action: 'session',
+    sourceId,
+    preparationId: 'current-preparation',
+    managedSessionIdentity: {
+      pid: 7001,
+      created: '1339900200407',
+      executable: 'C:/Steam/CS2/game/bin/win64/cs2.exe',
+    },
+  };
+  assert.equal(
+    (await post(app, { ...intent, preparationId: 'cancelled-preparation' })).statusCode,
+    409,
+  );
+  assert.equal(managed.classify(sourceId), 'drop');
+  assert.equal((await post(app, intent)).statusCode, 200);
+  assert.equal((await post(app, intent)).statusCode, 200);
+  assert.equal(managed.classify(sourceId), 'managed');
+  assert.equal(managed.classify(undefined), 'drop');
+  assert.equal(
+    (
+      await post(app, {
+        ...intent,
+        managedSessionIdentity: {
+          ...intent.managedSessionIdentity,
+          created: '1339900200408',
+        },
+        rebind: true,
+      })
+    ).statusCode,
+    409,
+  );
+  setSession('after-exit');
+  assert.equal(managed.classify(sourceId), 'drop');
+  assert.equal((await post(app, intent)).statusCode, 409);
+  assert.equal(
+    (await post(app, { action: 'forget-session', sourceId: randomUUID() })).statusCode,
+    409,
+  );
+  const close = await post(app, { action: 'retire', phase: 'prepare', expectedSourceId: sourceId });
+  assert.equal(close.statusCode, 200);
+  const ticket = close.json().ticket as string;
+  await post(app, { action: 'retire', phase: 'settle', ticket });
+  await post(app, { action: 'retire', phase: 'confirm', ticket });
+  assert.equal(managed.classify(sourceId), 'drop');
+  assert.equal((await post(app, { action: 'forget-session', sourceId })).statusCode, 200);
+  assert.equal((await post(app, { action: 'forget-session', sourceId })).statusCode, 200);
+  assert.equal((await post(app, intent)).statusCode, 409);
 });

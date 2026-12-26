@@ -95,6 +95,22 @@ fn managed_session_identity(pid: u32, created: u64, executable: &str) -> Value {
     json!({"pid": pid, "created": created.to_string(), "executable": executable})
 }
 
+fn new_managed_source() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| "无法生成游戏会话身份。")?;
+    bytes[6] = (bytes[6] & 0xf) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let mut id = String::with_capacity(36);
+    use std::fmt::Write;
+    for (index, byte) in bytes.iter().enumerate() {
+        if [4, 6, 8, 10].contains(&index) {
+            id.push('-');
+        }
+        write!(id, "{byte:02x}").expect("writing a source ID into a String cannot fail");
+    }
+    Ok(id)
+}
+
 fn retire_expected_source(
     log: &crate::startup_log::DesktopLog,
     source_id: &str,
@@ -587,22 +603,20 @@ impl ManagedCs2 {
             return Err("游戏已退出或身份已变化。".into());
         }
         let committed = source.committed;
-        let action = if committed { "resume" } else { "commit" };
         let runtime_instance = fs::read(self.log.state_root.join("data/runtime.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             .and_then(|runtime| runtime["instanceId"].as_str().map(str::to_owned));
-        let cache_key = runtime_instance
+        let key = runtime_instance
             .as_deref()
-            .map(|instance| format!("{instance}:{action}:{ticket}:{source_id}:{pid}:{created}"));
+            .map(|instance| format!("{instance}:{source_id}:{pid}:{created}"));
         if !allow_rebind {
-            if let Some(key) = cache_key.as_deref() {
+            if let Some(key) = key.as_deref() {
                 if let Ok(state) = self.source_resume.lock() {
-                    if let Some((last, at, cached_result)) = state.as_ref() {
-                        if last == key
-                            && (cached_result.is_ok() || at.elapsed() < Duration::from_secs(15))
+                    if let Some((last, at, result)) = state.as_ref() {
+                        if last == key && (result.is_ok() || at.elapsed() < Duration::from_secs(15))
                         {
-                            return cached_result.clone();
+                            return result.clone();
                         }
                     }
                 }
@@ -611,12 +625,25 @@ impl ManagedCs2 {
             *state = None;
         }
         let identity = managed_session_identity(pid, created, &executable);
-        let mut request = json!({
-            "action": action,
-            "ticket": ticket,
-            "managedSessionIdentity": identity
-        });
-        if committed {
+        let cache_key = key;
+        let (mut request, legacy) = if ticket.is_empty() {
+            let mut body = json!({
+                "action": "session", "sourceId": source_id,
+                "managedSessionIdentity": identity, "rebind": allow_rebind
+            });
+            if let Some(id) = journal.preparation_id.as_deref() {
+                body["preparationId"] = json!(id);
+            }
+            (body, false)
+        } else {
+            // Read an interrupted pre-upgrade launch without changing its wire data.
+            let action = if committed { "resume" } else { "commit" };
+            (
+                json!({"action":action,"ticket":ticket,"managedSessionIdentity":identity}),
+                true,
+            )
+        };
+        if legacy && committed {
             request["sourceId"] = json!(source_id);
         }
         let mut deterministic_conflict = false;
@@ -634,7 +661,8 @@ impl ManagedCs2 {
                         crate::production_exit::abort_retirement(&self.log, stale_ticket);
                     }
                     crate::production_exit::managed_source_request(&self.log, request)
-                } else if allow_rebind
+                } else if legacy
+                    && allow_rebind
                     && matches!(
                         error_code,
                         "managed_source_selection_changed" | "managed_source_resume_unavailable"
@@ -790,20 +818,24 @@ impl ManagedCs2 {
         if let Some(source) = value.gsi_source.as_ref() {
             let source_id = source.source_id.clone();
             self.confirm_game_stopped()?;
-            self.store
-                .remember_source_retire(&json!({"sourceId":source_id}))?;
-            if !source.committed {
-                let ticket = source.ticket.clone();
-                value.source_cancel_ticket = Some(ticket);
+            if source.ticket.is_empty() {
+                // Same durable recovery record as the user's native settings.
+                value.pending_source_detach = Some(source_id);
             } else {
-                value.managed_source_request_id = None;
+                self.store
+                    .remember_source_retire(&json!({"sourceId":source_id}))?;
+                if !source.committed {
+                    value.source_cancel_ticket = Some(source.ticket.clone());
+                } else {
+                    value.managed_source_request_id = None;
+                }
             }
             self.store.save(&value)?;
             self.store.restore_gsi_source(&mut value)?;
         }
         if self.retry_source_retire().is_err() {
             self.log
-                .event("managed_source", "pending", Some("stage=retire"));
+                .event("managed_source", "pending", Some("stage=retire-legacy"));
         }
         if let Some(request_id) = value.managed_source_request_id.as_deref() {
             let request = if let Some(ticket) = value.source_cancel_ticket.as_deref() {
@@ -814,11 +846,24 @@ impl ManagedCs2 {
             self.store.remember_source_cancel(&request)?;
             if self.retry_source_cancel().is_err() {
                 self.log
-                    .event("managed_source", "pending", Some("stage=cancel"));
+                    .event("managed_source", "pending", Some("stage=cancel-legacy"));
             }
             value.managed_source_request_id = None;
             value.source_cancel_ticket = None;
             self.store.save(&value)?;
+        }
+        if let Some(id) = value.pending_source_detach.as_deref() {
+            let retired = crate::production_exit::managed_source_request(
+                &self.log,
+                json!({"action":"forget-session", "sourceId":id}),
+            );
+            if retired.is_ok_and(|answer| answer["ok"] == true) {
+                value.pending_source_detach = None;
+                self.store.save(&value)?;
+            } else {
+                self.log
+                    .event("managed_source", "pending", Some("stage=detach"));
+            }
         }
         if value.version() == 4 {
             let (_, video, steam) = discover(&self.log)?;
@@ -1314,80 +1359,15 @@ impl ManagedCs2 {
             true
         };
         if demo.is_none() && !source_uninstalled {
-            let request_id = preparation_id.map(str::to_owned).unwrap_or_else(|| {
-                format!(
-                    "managed-{}-{}",
-                    std::process::id(),
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_nanos()
-                )
-            });
-            journal.managed_source_request_id = Some(request_id.clone());
-            self.store.save(&journal)?;
-            let mut request = json!({"action":"prepare","requestId":request_id});
-            if let Some(id) = preparation_id {
-                request["preparationId"] = json!(id);
-            }
-            let source = (|| -> Result<(String, String, String), String> {
-                let prepared = match crate::production_exit::managed_source_request_detail(
-                    &self.log,
-                    request.clone(),
-                )? {
-                    Ok(value) => value,
-                    Err((409, response, message))
-                        if response["error"] == "managed_source_not_retired"
-                            && !any_cs2_running(&self.log)? =>
-                    {
-                        if let Some(stale_ticket) = response["retirementTicket"].as_str() {
-                            if response["retirementSourceId"].is_null()
-                                && response["activeSourceId"].is_null()
-                            {
-                                crate::production_exit::abort_retirement(&self.log, stale_ticket);
-                            } else {
-                                let _ = crate::production_exit::confirm_retirement(
-                                    &self.log,
-                                    stale_ticket,
-                                );
-                            }
-                        }
-                        if let Some(old_source_id) = response["activeSourceId"].as_str() {
-                            retire_expected_source(&self.log, old_source_id)?;
-                        }
-                        crate::production_exit::managed_source_request(&self.log, request)?
-                    }
-                    Err((_, _, message)) => return Err(message),
-                };
-                Ok((
-                    prepared["ticket"]
-                        .as_str()
-                        .ok_or("游戏连接没有准备好。请重新打开工作台后再试。")?
-                        .to_owned(),
-                    prepared["sourceId"]
-                        .as_str()
-                        .ok_or("游戏连接没有准备好。请重新打开工作台后再试。")?
-                        .to_owned(),
-                    prepared["gsiUri"]
-                        .as_str()
-                        .ok_or("游戏连接没有准备好。请重新打开工作台后再试。")?
-                        .to_owned(),
-                ))
-            })();
-            let (ticket, source_id, uri) = match source {
-                Ok(source) => source,
-                Err(error) => return self.fail_with_recovery(error),
-            };
-            if let Err(error) =
-                self.store
-                    .prepare_gsi_source(&mut journal, &ticket, &source_id, &uri)
+            // One stable native session is written before mutating GSI. The
+            // service gets its identity only after a unique PROCESS handle is
+            // verified; no speculative HTTP reservation is necessary.
+            let source_id = new_managed_source()?;
+            let uri = format!("http://127.0.0.1:3000/gsi?source={source_id}");
+            if let Err(error) = self
+                .store
+                .prepare_gsi_source(&mut journal, "", &source_id, &uri)
             {
-                let _ = crate::production_exit::managed_source_request(
-                    &self.log,
-                    json!({"action":"cancel","ticket":ticket}),
-                );
-                // The source plan is durable before touching GSI. Restore any
-                // partially applied config before returning the launch error.
                 return self.fail_with_recovery(error);
             }
         }

@@ -919,8 +919,13 @@ impl SessionStore {
     ) -> Result<Option<String>, String> {
         let playback_error = match handoff {
             Ok(()) => {
-                fs::remove_file(self.journal_path())
-                    .map_err(|_| "原配置已恢复，但恢复记录尚未清理，请重试。".to_string())?;
+                if !self
+                    .load()?
+                    .is_some_and(|record| record.pending_source_detach.is_some())
+                {
+                    fs::remove_file(self.journal_path())
+                        .map_err(|_| "原配置已恢复，但恢复记录尚未清理，请重试。".to_string())?;
+                }
                 self.restore_playback_cleanup_locked(guard).err()
             }
             Err(error) => Some(format!(

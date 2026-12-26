@@ -53,7 +53,7 @@ export function registerMatchControl(
     store: LocalTournamentStore | null;
     production: Pick<
       ReturnType<typeof createProduction>,
-      'isTrialPending' | 'sessionId' | 'get' | 'isPreparationCancelled'
+      'isTrialPending' | 'sessionId' | 'get' | 'isPreparationCancelled' | 'entered'
     >;
     runtime: ProgramRuntime;
     projections: ProjectionCoordinator;
@@ -90,6 +90,7 @@ export function registerMatchControl(
     controller: matchContextController,
     runtime: programRuntime,
     productionSession: production.sessionId,
+    preparationEntered: production.entered,
     preparationCancelled: production.isPreparationCancelled,
     onRuntimeCommit: options.onRuntimeCommit,
   });

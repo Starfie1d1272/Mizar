@@ -13,6 +13,17 @@ const identitySchema = z.strictObject({
 });
 const sourceRequest = z.discriminatedUnion('action', [
   z.strictObject({
+    action: z.literal('forget-session'),
+    sourceId: z.string().uuid(),
+  }),
+  z.strictObject({
+    action: z.literal('session'),
+    sourceId: z.string().uuid(),
+    managedSessionIdentity: identitySchema,
+    preparationId: z.string().min(1).max(64).optional(),
+    rebind: z.boolean().default(false),
+  }),
+  z.strictObject({
     action: z.literal('prepare'),
     requestId: z
       .string()
@@ -81,6 +92,7 @@ export function registerManagedSourceRoutes(
     runtime: ProgramRuntime;
     productionSession: () => string;
     preparationCancelled?: (id: string) => boolean;
+    preparationEntered?: (id: string) => boolean;
     onRuntimeCommit: (result: ProgramCommitResult) => void;
   },
 ) {
@@ -165,6 +177,58 @@ export function registerManagedSourceRoutes(
       activated,
       ...(identity !== undefined ? { identity } : {}),
     });
+    if (body.action === 'forget-session') {
+      // Only the native Host sends this after verifying game exit. A stale
+      // cleanup can never retire a different active/pending source.
+      if (slot && slot.sourceId !== body.sourceId)
+        return reply.code(409).send({ error: 'managed_retirement_changed' });
+      if (retirement) {
+        // A legacy local-match qualification is in progress. The caller can
+        // keep recovery pending until that path records its final witness.
+        if (retirement.sourceId !== body.sourceId)
+          return reply.code(409).send({ error: 'managed_retirement_changed' });
+        return reply.code(409).send({ error: 'managed_retirement_in_progress' });
+      }
+      if (active) advanceSourceContinuity();
+      retiredSources.add(body.sourceId);
+      slot = undefined;
+      return { ok: true };
+    }
+    if (body.action === 'session') {
+      clearDanglingRetirement();
+      const identity = JSON.stringify(body.managedSessionIdentity);
+      if (
+        body.preparationId &&
+        (!options.preparationEntered?.(body.preparationId) ||
+          options.preparationCancelled?.(body.preparationId))
+      )
+        return reply.code(409).send({ error: 'managed_source_selection_changed' });
+      if (retirement || pending || retiredSources.has(body.sourceId))
+        return reply
+          .code(409)
+          .send({ error: 'managed_source_resume_unavailable', ...conflictContext() });
+      if (active && (active.sourceId !== body.sourceId || active.identity !== identity))
+        return reply
+          .code(409)
+          .send({ error: 'managed_source_identity_changed', ...conflictContext() });
+      // A current matching process is idempotent. Only an explicit rebind may
+      // change the match/plan; observing an old process cannot grant a new match.
+      if (active && !sameSelection(active) && !body.rebind)
+        return reply.code(409).send({ error: 'managed_source_selection_changed' });
+      if (!active) advanceIfLiveTelemetrySeen();
+      slot = {
+        ...makeEntry(
+          body.sourceId,
+          body.sourceId,
+          '',
+          'active',
+          active?.activated ?? false,
+          identity,
+        ),
+        ...(body.preparationId ? { preparationId: body.preparationId } : {}),
+      };
+      return { ok: true };
+    }
     if (body.action === 'prepare') {
       clearDanglingRetirement();
       if (active || retirement)
@@ -348,7 +412,11 @@ export function registerManagedSourceRoutes(
   return {
     classify(sourceId: string | undefined): 'managed' | 'external' | 'drop' {
       const active = activeSlot();
-      if (sourceId !== undefined) return active?.sourceId === sourceId ? 'managed' : 'drop';
+      if (sourceId !== undefined)
+        return active?.sourceId === sourceId &&
+          (active.ticket !== active.sourceId || sameSelection(active))
+          ? 'managed'
+          : 'drop';
       return active ? 'drop' : 'external';
     },
     confirmFirstObservation(sourceId: string): void {

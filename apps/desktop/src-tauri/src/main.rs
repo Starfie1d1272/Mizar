@@ -626,7 +626,7 @@ fn run_desktop(
             let pending = Arc::new(AtomicBool::new(false));
             let worker = thread::spawn(move || {
                 let mut cs2_check = Instant::now() - Duration::from_secs(2);
-                let mut runtime_loss = false;
+                let mut runtime_recovery = None::<(Instant, bool)>;
                 let mut exit_generation = host.state::<production_exit::ExitGate>().generation();
                 let mut retired_workspace = None;
                 while worker_running.load(Ordering::Relaxed) {
@@ -662,13 +662,16 @@ fn run_desktop(
                             let exited = runtime_owner.try_lock().ok().is_some_and(|mut child| {
                                 child.try_wait().ok().flatten().is_some()
                             });
-                            if exited && !runtime_loss && host.state::<production_exit::ExitGate>().check().is_ok() {
-                                runtime_loss = true;
+                            let retry = runtime_recovery.is_none_or(|(last, complete)| {
+                                !complete && last.elapsed() >= Duration::from_secs(15)
+                            });
+                            if exited && retry && host.state::<production_exit::ExitGate>().check().is_ok() {
                                 let log = &host.state::<DesktopLog>();
                                 log.event("companion_loss", "recovery", Some("owned supervisor exited"));
                                 preparation_task::retire_after_exit(&host);
                                 let hud = observer_hud::restore(log);
                                 let game = cs2.finish_with_service_stopped(true);
+                                runtime_recovery = Some((Instant::now(), hud.is_ok() && game.is_ok()));
                                 log.native_outcome("companion_loss_hud", None, &hud);
                                 log.native_outcome("companion_loss_cs2", None, &game);
                             } else {
