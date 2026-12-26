@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   broadcastProfileSchema,
+  LEGACY_PROFILE_PACK_MAX_BYTES,
   type BroadcastActiveSnapshot,
   type BroadcastProfile,
   type ModuleKind,
@@ -57,7 +58,7 @@ async function fetchProfile<T>(action: string, body: unknown, type = 'applicatio
   const response = await fetch(`/operator/broadcast-profiles/${action}`, {
     method: 'POST',
     headers: { 'content-type': type },
-    body: type === 'application/json' ? JSON.stringify(body) : (body as ArrayBuffer),
+    body: type === 'application/json' ? JSON.stringify(body) : (body as ArrayBuffer | Blob),
     signal: AbortSignal.timeout(120000),
   });
   if (!response.ok) {
@@ -177,10 +178,10 @@ export function BroadcastProfiles({ query }: { query: string }) {
             event.currentTarget.value = '';
             if (!file) return;
             void run(async () => {
-              if (file.size > 128 * 1024 * 1024) throw new Error('备份超过 128 MiB。');
+              if (file.size > LEGACY_PROFILE_PACK_MAX_BYTES) throw new Error('备份超过 512 MiB。');
               const imported = await fetchProfile<BroadcastProfile[]>(
                 'import',
-                await file.arrayBuffer(),
+                file,
                 'application/x-mizar-profile-zip',
               );
               if (!editing && imported[0]) select(imported[0].id);

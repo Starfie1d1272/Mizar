@@ -24,6 +24,7 @@ export function readBoundedZip(archive, policy) {
   require(start + archive.readUInt32LE(end + 12) === end);
   if (policy.canonical) require(end === archive.length - 22);
   const entries = new Map();
+  const members = [];
   const folded = new Set();
   const ranges = [];
   let cursor = start;
@@ -125,11 +126,7 @@ export function readBoundedZip(archive, policy) {
         (policy.canonical || size <= Math.max(1024 * 1024, compressed * 100)),
     );
     ranges.push([offset, entryEnd]);
-    const bytes = archive.subarray(data, dataEnd);
-    const output =
-      method === 8 ? inflateRawSync(bytes, { maxOutputLength: Math.max(1, size) }) : bytes;
-    require(output.length === size && crc32(output) === checksum);
-    if (!directory) entries.set(name, output);
+    members.push({ name, directory, data, dataEnd, size, method, checksum });
     cursor = next;
   }
   ranges.sort((a, b) => a[0] - b[0]);
@@ -138,5 +135,26 @@ export function readBoundedZip(archive, policy) {
       (!policy.canonical || ranges.at(-1)?.[1] === start) &&
       ranges.every((r, i) => i === 0 || r[0] >= ranges[i - 1][1]),
   );
+  // Validate the entire directory, including the format discriminator, before allocating
+  // any expanded data. A malformed or mislabeled archive cannot reach the larger decoder.
+  const required = members.find((entry) => !entry.directory && entry.name === policy.requiredEntry);
+  require(!policy.requiredEntry || required);
+  const decode = ({ data, dataEnd, size, method, checksum }) => {
+    const bytes = archive.subarray(data, dataEnd);
+    const output =
+      method === 8 ? inflateRawSync(bytes, { maxOutputLength: Math.max(1, size) }) : bytes;
+    require(output.length === size && crc32(output) === checksum);
+    return output;
+  };
+  if (required) {
+    const output = decode(required);
+    policy.validateRequiredEntry?.(output);
+    entries.set(required.name, output);
+  }
+  for (const entry of members) {
+    if (entry === required) continue;
+    const output = decode(entry);
+    if (!entry.directory) entries.set(entry.name, output);
+  }
   return entries;
 }
