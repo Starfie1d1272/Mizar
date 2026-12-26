@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   BUILTIN_MUSIC_MODULE_ID,
@@ -13,7 +14,8 @@ import { getBuiltinPreset } from '@mizar/hud-config';
 import type { HudConfigStore } from '../hud-config/store.js';
 import type { MusicStore } from '../music/store.js';
 import type { OrchestrationStore } from '../orchestration/store.js';
-import { backupLegacyConfig } from './legacy-backup.js';
+import type { MusicPackResources } from './music-pack-resources.js';
+import { backupLegacyConfig, removeRetainedLegacyBackup } from './legacy-backup.js';
 import { prepareLegacyMigration } from './prepare-migration.js';
 import { createBuiltinModules } from './builtin-modules.js';
 import { portableMusicDraft } from './music-assets.js';
@@ -40,6 +42,7 @@ export function createProfileRuntime(input: {
   camera: OrchestrationStore;
   dependencies: BroadcastRuntimeDependencies;
   deferMigration?: boolean;
+  legacyMusicPacks?: MusicPackResources;
   withApplyGuard: ProfileStoreOptions['withApplyGuard'];
   canApplyCamera(): boolean;
   diagnostic(error: unknown): void;
@@ -87,8 +90,36 @@ export function createProfileRuntime(input: {
     return { ...part, value: part.value as Snapshot['resolved'][K] };
   };
 
+  const splitSources = [
+    ...(deps.hudPath ? [[deps.hudPath, 16 * 1024 * 1024] as const] : []),
+    [join(music.directory, 'state.json'), 512 * 1024] as const,
+    [join(camera.directory, 'presets.json'), 9 * 1024 * 1024] as const,
+    [join(camera.directory, 'settings.json'), 1024] as const,
+  ];
+  const splitBackups = new Map<string, string>();
+  async function backupSplit(path: string, maxBytes: number) {
+    const digest = await backupLegacyConfig(path, maxBytes);
+    if (digest) splitBackups.set(path, digest);
+  }
+  async function finishSplitBackups() {
+    if (!store.view.writable || store.view.migrationBlocked) return;
+    for (const [path, digest] of splitBackups) {
+      try {
+        await unlink(`${path}.backup-${digest}`);
+        splitBackups.delete(path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') splitBackups.delete(path);
+        else input.diagnostic(error);
+      }
+    }
+    for (const [path, limit] of splitSources)
+      await removeRetainedLegacyBackup(path, limit).catch(input.diagnostic);
+  }
   const store = new BroadcastProfileStore({
     path: deps.path,
+    ...(input.legacyMusicPacks
+      ? { migrateAssets: (document) => input.legacyMusicPacks!.migrateDocument(document, music) }
+      : {}),
     prepareLegacy: (value) =>
       hydrateLegacyCamera(value, deps.camera.portable, (camera) => resolve('camera', camera)),
     ...(input.deferMigration ? { deferMigration: true } : {}),
@@ -119,10 +150,7 @@ export function createProfileRuntime(input: {
         receipts: {},
         document: legacy.document,
       });
-      if (deps.hudPath) await backupLegacyConfig(deps.hudPath, 16 * 1024 * 1024);
-      await backupLegacyConfig(join(music.directory, 'state.json'), 512 * 1024);
-      await backupLegacyConfig(join(camera.directory, 'presets.json'), 9 * 1024 * 1024);
-      await backupLegacyConfig(join(camera.directory, 'settings.json'), 1024);
+      for (const [path, limit] of splitSources) await backupSplit(path, limit);
       await music.prepareRuntimeMigration();
       return converted;
     },
@@ -200,7 +228,9 @@ export function createProfileRuntime(input: {
 
   async function initialize() {
     try {
+      await music.captureStartupTracks();
       await store.load();
+      if (!input.deferMigration) await finishSplitBackups();
       await hud.bindPersistence(hudPersistence);
       // Dependency failures are isolated from the saved Profile and other owners.
       try {
@@ -245,6 +275,7 @@ export function createProfileRuntime(input: {
     initialize,
     async confirmStartup() {
       await store.confirmStartup();
+      if (ready) await finishSplitBackups();
       if (
         !ready ||
         !readyMusic ||
@@ -310,7 +341,12 @@ export function createProfileRuntime(input: {
     get status(): BroadcastMigrationStatus {
       if (!ready) return startupFailure;
       if (store.isApplying) return { state: 'pending', reason: 'owner_sync_pending' };
-      if (!readyCamera) return { state: 'pending', reason: 'camera_identity_unavailable' };
+      if (store.view.assetMigrationBlocked)
+        return { state: 'pending', reason: 'dependency_unavailable' };
+      if (store.view.migrationBlocked || !readyCamera)
+        return { state: 'pending', reason: 'camera_identity_unavailable' };
+      if (!readyMusic) return { state: 'pending', reason: 'dependency_unavailable' };
+      if (!store.view.writable) return { state: 'pending', reason: 'owner_sync_pending' };
       if (programUnavailable) return { state: 'pending', reason: 'program_dependency_unavailable' };
       return { state: 'ready' };
     },

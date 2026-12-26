@@ -28,6 +28,10 @@ export function profileFailure(error: unknown, reply: FastifyReply) {
     return reply
       .code(503)
       .send({ error: code, message: '旧运镜配置仍保留。请准备运镜工具后重新打开 Mizar。' });
+  if (code === 'dependency_unavailable')
+    return reply
+      .code(503)
+      .send({ error: code, message: '旧素材仍保留。请检查素材是否完整后重新打开 Mizar。' });
   if (code === 'broadcast_activation_not_saved')
     return reply.code(503).send({
       error: code,

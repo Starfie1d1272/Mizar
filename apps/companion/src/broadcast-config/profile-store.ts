@@ -30,6 +30,7 @@ export interface ProfileStoreOptions {
   /** True only while the updater can still roll back the current startup. */
   deferMigration?: boolean;
   prepareLegacy?(input: unknown): Promise<unknown>;
+  migrateAssets?(document: BroadcastProfileDocument): Promise<BroadcastProfileDocument>;
   withApplyGuard<T>(operation: (canCommit: () => boolean) => Promise<T>): Promise<T>;
   withReferenceGuard<T>(operation: () => Promise<T>): Promise<T>;
   isDeleting(ref: ResourceRef): Promise<boolean>;
@@ -51,6 +52,7 @@ export class BroadcastProfileStore {
   private legacyBytes: Buffer | undefined;
   private startupConfirmed = false;
   private migrationBlocked = false;
+  private assetMigrationBlocked = false;
   private firstWriteDeferred = false;
   private failures: Partial<Record<ModuleKind, string>> = {};
   private applying = false;
@@ -74,8 +76,9 @@ export class BroadcastProfileStore {
       ...this.state,
       live: this.live!,
       failures: this.failures,
-      writable: !this.legacyBytes && !this.firstWriteDeferred,
-      migrationBlocked: this.migrationBlocked,
+      writable: !this.legacyBytes && !this.firstWriteDeferred && !this.assetMigrationBlocked,
+      migrationBlocked: this.migrationBlocked || this.assetMigrationBlocked,
+      assetMigrationBlocked: this.assetMigrationBlocked,
     });
   }
 
@@ -105,18 +108,35 @@ export class BroadcastProfileStore {
       }
       const pendingLegacyCamera =
         legacy && Boolean((input as Record<string, unknown>).pendingLegacyCamera);
-      const document = legacy
+      let document = legacy
         ? migrateProfileDocument(input, randomUUID, {
             preservePendingLegacyCamera: pendingLegacyCamera,
           })
         : parseBroadcastProfileDocument(input);
       this.migrationBlocked = pendingLegacyCamera;
+      if (bytes && this.options.migrateAssets && !this.migrationBlocked) {
+        try {
+          const migrated = await this.options.migrateAssets(document);
+          if (migrated !== document) {
+            document = migrated;
+            if (bytes) this.legacyBytes = bytes;
+          }
+        } catch (error) {
+          this.assetMigrationBlocked = true;
+          if (bytes) this.legacyBytes = bytes;
+          this.options.diagnostic(error);
+        }
+      }
       if (durableJsonByteLength(document, true) > documentLimit)
         throw new Error('broadcast_config_too_large');
-      if (legacy) {
+      if (legacy || this.legacyBytes) {
         if (!bytes) throw new Error('broadcast_config_invalid');
         this.legacyBytes = bytes;
-        if (!this.migrationBlocked && (!this.options.deferMigration || this.startupConfirmed))
+        if (
+          !this.migrationBlocked &&
+          !this.assetMigrationBlocked &&
+          (!this.options.deferMigration || this.startupConfirmed)
+        )
           await this.commitMigration(document);
       } else if (!bytes) {
         if (this.options.deferMigration && !this.startupConfirmed) this.firstWriteDeferred = true;
@@ -131,7 +151,12 @@ export class BroadcastProfileStore {
   confirmStartup(): Promise<void> {
     return this.queue.run(async () => {
       this.startupConfirmed = true;
-      if (this.document && this.legacyBytes && !this.migrationBlocked)
+      if (
+        this.document &&
+        this.legacyBytes &&
+        !this.migrationBlocked &&
+        !this.assetMigrationBlocked
+      )
         await this.commitMigration(this.document);
       if (this.document && this.firstWriteDeferred) {
         const appeared = await lstat(this.options.path).then(
@@ -168,6 +193,7 @@ export class BroadcastProfileStore {
   }
 
   private assertWritable() {
+    if (this.assetMigrationBlocked) throw new Error('dependency_unavailable');
     if (this.migrationBlocked) throw new Error('camera_identity_unavailable');
     if (this.legacyBytes || this.firstWriteDeferred)
       throw new Error('broadcast_migration_startup_pending');

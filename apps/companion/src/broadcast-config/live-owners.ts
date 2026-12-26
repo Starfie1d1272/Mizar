@@ -128,6 +128,7 @@ export function registerBroadcastOwners(
     );
   const runtime = createProfileRuntime({
     hud: hudConfigStore,
+    legacyMusicPacks: musicPacks,
     music: musicStore,
     camera: cameraStore,
     dependencies: withOfficialBroadcastResources(
