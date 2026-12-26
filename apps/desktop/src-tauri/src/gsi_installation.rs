@@ -302,11 +302,8 @@ impl<'a> Gsi<'a> {
         Ok(())
     }
 
-    fn materialize(&self, token: &str) -> Result<Vec<u8>> {
-        let template = crate::host_runtime::bundle_root()
-            .map_err(|_| IO)?
-            .join("resources/config/gamestate_integration_mizar.cfg.template");
-        let text = steam_installation::read_text(&template, MAX_FILE).map_err(|_| IO)?;
+    fn materialize(&self, token: &str, template: &Path) -> Result<Vec<u8>> {
+        let text = steam_installation::read_text(template, MAX_FILE).map_err(|_| IO)?;
         if text.matches("REPLACE_WITH_GSI_TOKEN").count() != 1 {
             return Err(RECORD);
         }
@@ -333,7 +330,12 @@ impl<'a> Gsi<'a> {
         Ok(())
     }
 
-    fn install_inner(&self, explicit: Option<&Path>, automatic: bool) -> Result<()> {
+    fn install_inner(
+        &self,
+        explicit: Option<&Path>,
+        automatic: bool,
+        template: &Path,
+    ) -> Result<()> {
         let found = self.installation(explicit).map_err(|error| error.code)?;
         let directory = found.cfg;
         let path = directory.join(CFG_NAME);
@@ -369,7 +371,7 @@ impl<'a> Gsi<'a> {
             None
         };
         let token = self.token()?;
-        let desired = self.materialize(&token)?;
+        let desired = self.materialize(&token, template)?;
         let desired_hash = fingerprint(&desired);
         let current = read_bytes(&path)?;
         let mut record = if let Some(mut previous) = previous {
@@ -383,8 +385,8 @@ impl<'a> Gsi<'a> {
             } else {
                 self.restore_conflicts(previous.cfg_path.parent().ok_or(RECORD)?, true)?;
                 let backup = self.backup_bytes(&previous)?;
-                let current = read_bytes(&previous.cfg_path)?;
-                if let Some(bytes) = current.as_deref() {
+                let previous_current = read_bytes(&previous.cfg_path)?;
+                if let Some(bytes) = previous_current.as_deref() {
                     if installed_hash(&previous, bytes) {
                         restore_sender(&previous.cfg_path, bytes, backup.as_deref())?;
                     } else if explicit.is_none() {
@@ -506,7 +508,16 @@ impl<'a> Gsi<'a> {
         explicit: Option<&Path>,
         automatic: bool,
     ) -> std::result::Result<(), String> {
-        self.operation("install", self.install_inner(explicit, automatic))
+        let result = crate::host_runtime::bundle_root()
+            .map_err(|_| IO)
+            .and_then(|root| {
+                self.install_inner(
+                    explicit,
+                    automatic,
+                    &root.join("resources/config/gamestate_integration_mizar.cfg.template"),
+                )
+            });
+        self.operation("install", result)
     }
 
     fn restore_inner(&self) -> Result<()> {
@@ -795,5 +806,54 @@ fn restore_sender(path: &Path, expected: &[u8], original: Option<&[u8]>) -> Resu
         atomic_write(path, bytes).map_err(|_| IO)
     } else {
         fs::remove_file(path).map_err(|_| IO)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changing_installations_restores_each_original_sender() {
+        for old_directory_missing in [false, true] {
+            let root =
+                std::env::temp_dir().join(format!("mizar-gsi-move-{}", random_hex(16).unwrap()));
+            let create_installation = |name: &str, original: &[u8]| {
+                let path = root.join(name);
+                let cfg = path.join("game/csgo/cfg");
+                fs::create_dir_all(&cfg).unwrap();
+                fs::create_dir_all(path.join("game/bin/win64")).unwrap();
+                fs::write(path.join("game/bin/win64/cs2.exe"), b"fixture").unwrap();
+                fs::write(cfg.join(CFG_NAME), original).unwrap();
+                (path, cfg.join(CFG_NAME))
+            };
+            let old_bytes = b"old original\r\n";
+            let new_bytes = b"new original\n";
+            let (old_root, old_cfg) = create_installation("old", old_bytes);
+            let (new_root, new_cfg) = create_installation("new", new_bytes);
+            let template = root.join("template.cfg");
+            fs::write(&template, b"token REPLACE_WITH_GSI_TOKEN").unwrap();
+            let log = DesktopLog::new(&root, Some(root.join("state"))).unwrap();
+            let gsi = Gsi::new(&log);
+            gsi.install_inner(Some(&old_root), false, &template)
+                .unwrap();
+            assert_ne!(fs::read(&old_cfg).unwrap(), old_bytes);
+            if old_directory_missing {
+                fs::remove_dir_all(&old_root).unwrap();
+            }
+            gsi.install_inner(Some(&new_root), false, &template)
+                .unwrap();
+            assert_ne!(fs::read(&new_cfg).unwrap(), new_bytes);
+            assert_eq!(fs::read(gsi.backup()).unwrap(), new_bytes);
+            gsi.restore_inner().unwrap();
+            assert_eq!(fs::read(new_cfg).unwrap(), new_bytes);
+            if old_directory_missing {
+                assert!(!old_root.exists());
+            } else {
+                assert_eq!(fs::read(old_cfg).unwrap(), old_bytes);
+            }
+            drop(log);
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 }
