@@ -26,22 +26,22 @@ Companion 组装运行时、持久化和接口
 
 ## 模块职责
 
-| 模块                                             | 负责                                                   | 不负责                           |
-| ------------------------------------------------ | ------------------------------------------------------ | -------------------------------- |
-| `apps/companion`                                 | 运行时组合、HTTP/WebSocket、持久化、输入输出、制作控制 | 在传输层重新推导比赛事实         |
-| `apps/desktop`                                   | 启动同包服务、受管游戏与配置恢复、原生窗口和文件操作   | 复制比赛、节目或 OBS 状态        |
-| `apps/web`                                       | 工作台、编辑器、诊断及播出交互                         | 消费原始 GSI 或整个运行状态      |
-| `apps/diagnostics-worker`                        | 用户主动提交的反馈接收和私有保存                       | 公开原始诊断或读取客户端任意文件 |
-| `packages/core`                                  | 状态转换、身份、连续性、统计、系列进展和投影           | 网络、React、OBS 或第三方解析器  |
-| `packages/protocol`                              | 接口结构、版本、场景注册表与接收校验                   | 业务状态机                       |
-| `packages/telemetry-gsi` / `apps/companion/src/telemetry/cstv`      | 输入解析、规范化和来源诊断                             | 将原始类型泄漏给消费者           |
-| `apps/companion/src/rivalhub/contract`                              | 公开赛事资料解析、验证和转换                           | 核心运行时或雷达逻辑             |
-| `packages/radar` / `radar-view`                  | 前者负责地图几何与语义，后者负责共享展示和平滑         | 展示层再次校准或推断比赛         |
-| `packages/hud-view` / `hud-config`               | 前者负责共享展示，后者负责配置、校验和解析             | 实时连接或比赛事实               |
-| `packages/broadcast-config`                      | 自包含播出方案、活动快照及公开展示契约                 | 消费者运行状态或设备控制         |
-| `packages/resource-pack-contract` / `cs2-assets` | 资源清单与信任契约、展示资产与来源                     | 比赛事实或地图几何               |
-| `packages/design-tokens`                         | 静态设计变量和生成 CSS                                 | 运行时业务                       |
-| `packages/replay` / `testkit`                    | 离散回放游标与调度；测试组合、故障注入和断言           | 另建生产运行时                   |
+| 模块                                                           | 负责                                                   | 不负责                           |
+| -------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------- |
+| `apps/companion`                                               | 运行时组合、HTTP/WebSocket、持久化、输入输出、制作控制 | 在传输层重新推导比赛事实         |
+| `apps/desktop`                                                 | 启动同包服务、受管游戏与配置恢复、原生窗口和文件操作   | 复制比赛、节目或 OBS 状态        |
+| `apps/web`                                                     | 工作台、编辑器、诊断及播出交互                         | 消费原始 GSI 或整个运行状态      |
+| `apps/diagnostics-worker`                                      | 用户主动提交的反馈接收和私有保存                       | 公开原始诊断或读取客户端任意文件 |
+| `packages/core`                                                | 状态转换、身份、连续性、统计、系列进展和投影           | 网络、React、OBS 或第三方解析器  |
+| `packages/protocol`                                            | 接口结构、版本、场景注册表与接收校验                   | 业务状态机                       |
+| `packages/telemetry-gsi` / `apps/companion/src/telemetry/cstv` | 输入解析、规范化和来源诊断                             | 将原始类型泄漏给消费者           |
+| `apps/companion/src/rivalhub/contract`                         | 公开赛事资料解析、验证和转换                           | 核心运行时或雷达逻辑             |
+| `packages/radar` / `packages/hud-view/src/widgets/radar`       | 前者负责地图几何与语义，后者负责共享展示和平滑         | 展示层再次校准或推断比赛         |
+| `packages/hud-view` / `hud-config`                             | 前者负责共享展示，后者负责配置、校验和解析             | 实时连接或比赛事实               |
+| `packages/broadcast-config`                                    | 自包含播出方案、活动快照及公开展示契约                 | 消费者运行状态或设备控制         |
+| `packages/resource-pack-contract` / `cs2-assets`               | 资源清单与信任契约、展示资产与来源                     | 比赛事实或地图几何               |
+| `packages/design-tokens`                                       | 静态设计变量和生成 CSS                                 | 运行时业务                       |
+| `packages/replay` / `testkit`                                  | 离散回放游标与调度；测试组合、故障注入和断言           | 另建生产运行时                   |
 
 依赖顺序为适配器 → 领域模型 → 投影 → 渲染或传输。不得通过深层导入、路径映射或共享数据库绕过边界。新增数据源先增加适配器，新增画面先复用投影；没有真实独立消费者或提供方时，不建设通用插件框架。
 
@@ -58,8 +58,8 @@ Companion 内部按领域持有事实与副作用，HTTP、IPC 和窗口只校�
 | [节目呈现](../../apps/companion/src/program-scenes/presentation.ts)                                                            | 提供当前节目内容和已冻结结果，供场景、音乐和运镜消费                                                                                                   |
 | [OBS](../../apps/companion/src/obs/)                                                                                           | [适配器装配与启动恢复](../../apps/companion/src/obs/runtime.ts)、共享连接、受管来源、视觉准备、音频及原生诊断                                          |
 | [音乐](../../apps/companion/src/music/)与[运镜](../../apps/companion/src/orchestration/)                                       | 各自的配置、意图、控制资格和播放恢复                                                                                                                   |
-| [网站输出](../../apps/companion/src/output/)与[网站连接](../../apps/companion/src/rivalhub/rivalhub-connection.ts)        | 网站输出负责投递资格、连续性与本地存储。网站连接负责远端认领、续租和释放                                                                               |
-| [网站资料读取](../../apps/companion/src/rivalhub/rivalhub-read-client.ts)                                                 | 在当前授权范围内合并赛程与比赛资料读取。后台自动刷新按间隔退避或节流，人工主动刷新绕过后台冷却并遵守网站限频；本机缓存写盘失败与网站故障分别表达       |
+| [网站输出](../../apps/companion/src/output/)与[网站连接](../../apps/companion/src/rivalhub/rivalhub-connection.ts)             | 网站输出负责投递资格、连续性与本地存储。网站连接负责远端认领、续租和释放                                                                               |
+| [网站资料读取](../../apps/companion/src/rivalhub/rivalhub-read-client.ts)                                                      | 在当前授权范围内合并赛程与比赛资料读取。后台自动刷新按间隔退避或节流，人工主动刷新绕过后台冷却并遵守网站限频；本机缓存写盘失败与网站故障分别表达       |
 | [诊断](../../apps/companion/src/support/)                                                                                      | 日志、覆盖证据、导出和经同意的回传                                                                                                                     |
 
 ### 关键路径
@@ -156,7 +156,7 @@ C4 资源解析、索引与预测在 Companion Worker 中进行，Core 核对输
 
 ## 雷达与展示配置
 
-雷达领域完成世界坐标校准，展示包负责插值、平滑、自动聚焦和有界纹理缓存。公共消费者只按显示尺寸缩放，不重复校准或补造位置。共享 HUD 渲染器与编辑器使用同一配置解析结果；浏览器缓存不是权威来源。集成见 [radar-view](../../packages/radar-view/README.md)、[hud-view](../../packages/hud-view/README.md)及[设计系统](../design/README.md)。
+雷达领域完成世界坐标校准，HUD 展示包负责插值、平滑、自动聚焦和有界纹理缓存。公共消费者只按显示尺寸缩放，不重复校准或补造位置。共享 HUD 渲染器与编辑器使用同一配置解析结果；浏览器缓存不是权威来源。集成见 [radar](../../packages/radar/src/index.ts)、[hud-view](../../packages/hud-view/README.md)及[设计系统](../design/README.md)。
 
 ### 播出资源
 

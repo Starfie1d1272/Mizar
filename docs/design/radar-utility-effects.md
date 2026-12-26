@@ -1,6 +1,6 @@
 # 雷达道具展示
 
-本页维护道具视觉语义，坐标与运行时职责见[架构](../reference/architecture.md#雷达与展示配置)，共享实现见[雷达包](../../packages/radar-view/README.md)。
+本页维护道具视觉语义，坐标与运行时职责见[架构](../reference/architecture.md#雷达与展示配置)，共享实现见[HUD 雷达组件](../../packages/hud-view/src/widgets/radar/Radar.tsx)。
 
 - 飞行道具使用既有官方图标和细轨迹，与已经生效的烟雾、燃烧区区分。
 - 烟雾采用柔和、不规则的中性覆盖，阵营只作轻微边缘提示。
