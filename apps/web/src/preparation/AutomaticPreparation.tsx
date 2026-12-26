@@ -7,7 +7,7 @@ import { desktopInvoke } from '../workspace/client';
 import { readObsConfigurationContext } from '../workspace/obs-client';
 import { StatusBanner } from '../ui';
 
-/** Read the existing Host task, never retain a second completion message. */
+/** Read the current Companion task via the desktop, never retain a second completion message. */
 export function usePreparationStatus() {
   const [status, setStatus] = useState<PreparationStatus | null>(null);
   useEffect(() => {

@@ -264,6 +264,32 @@ pub async fn observer_command(
     if !allowed {
         return Err("请在制播工作台操作观察辅助。".into());
     }
+    run_observer_command(app, action, endpoint, password, expected_revision, None).await
+}
+
+pub(crate) async fn start_prepared(
+    app: tauri::AppHandle,
+    id: String,
+    revision: String,
+) -> Result<serde_json::Value, String> {
+    run_observer_command(
+        app,
+        "start-configured".into(),
+        None,
+        None,
+        Some(revision),
+        Some(id),
+    )
+    .await
+}
+async fn run_observer_command(
+    app: tauri::AppHandle,
+    action: String,
+    endpoint: Option<String>,
+    password: Option<String>,
+    expected_revision: Option<String>,
+    preparation: Option<String>,
+) -> Result<serde_json::Value, String> {
     let action_ticket = if matches!(
         action.as_str(),
         "stop" | "restore-hud" | "start" | "start-configured"
@@ -275,7 +301,10 @@ pub async fn observer_command(
     } else {
         None
     };
-    if action == "start-configured" && crate::preparation_task::waiting_for_game()? {
+    if action == "start-configured"
+        && preparation.is_none()
+        && crate::preparation_evidence::waiting_for_game(&app.state::<DesktopLog>())?
+    {
         let ticket = action_ticket.ok_or("连接操作已失效。")?;
         app.state::<production_exit::ExitGate>()
             .check_ticket(ticket)?;
@@ -290,7 +319,7 @@ pub async fn observer_command(
         let mut hud_warning = None;
         let result: Result<(), String> = (|| {
             if action == "connection-mode" {
-                if crate::preparation_task::waiting_for_game()? {
+                if crate::preparation_evidence::waiting_for_game(&log)? {
                     return Ok(());
                 }
                 let managed = app.state::<Mutex<managed_cs2::ManagedCs2>>();
@@ -343,6 +372,11 @@ pub async fn observer_command(
             app.state::<production_exit::ExitGate>().check_ticket(ticket)?;
             let managed = app.state::<Mutex<managed_cs2::ManagedCs2>>();
             let cs2 = managed.lock().map_err(|_| "请等待游戏操作完成后重试。")?;
+            if let Some(id)=preparation.as_deref() {
+                crate::preparation_gate::check_preparation(&app,Some(id))?;
+                app.state::<production_exit::ExitGate>().check_ticket(crate::preparation_gate::preparation_ticket(&app,id)?)?;
+                if !crate::preparation_evidence::game_current(&cs2.preparation_status(id)?,id) { return Err("受管游戏已变化，请重新核对。".into()); }
+            }
             let (context, game) = cs2.console_source()?.ok_or("请先从工作台启动或接入 CS2。")?;
             if !game.is_running() { return Err("请先启动 CS2，再连接观察辅助。".into()); }
             let executable = context.executable.as_str();

@@ -128,17 +128,17 @@ macro_rules! desktop_ipc {
                 preparation_id: String, document: String, expected_revision: Nullable(String),
                 expected_demo_request: Nullable(String), manual: bool, preserve_settings: bool,
                 external_pid: Nullable(u32), external_created: Nullable(String),
-            ] () -> Unit = crate::preparation_task::enter);
+            ] () -> Unit = crate::workspace_entry::enter);
         $command!(sync cancel_entry_intent MAIN
             (window: tauri::WebviewWindow, app: tauri::AppHandle) required [intent_id: String] ()
             -> Unit = crate::desktop_commands::cancel_entry_intent);
-        $command!(sync preparation_status PREPARATION_STATUS_WINDOWS (window: tauri::WebviewWindow) required [] ()
-            -> Nullable(PreparationStatus) = crate::preparation_task::status);
+        $command!(async preparation_status PREPARATION_STATUS_WINDOWS (window: tauri::WebviewWindow) required [] ()
+            -> Nullable(PreparationStatus) = crate::workspace_entry::status);
         $command!(async cancel_workspace_entry MAIN_AND_DOCK
             (app: tauri::AppHandle) required [entry_id: Nullable(String)] ()
-            -> Unit = crate::preparation_task::cancel_entry);
-        $command!(sync retry_workspace_entry MAIN_AND_DOCK (app: tauri::AppHandle) required [] ()
-            -> Unit = crate::preparation_task::retry_entry);
+            -> Unit = crate::workspace_entry::cancel_entry);
+        $command!(async retry_workspace_entry MAIN_AND_DOCK (app: tauri::AppHandle) required [] ()
+            -> Unit = crate::workspace_entry::retry_entry);
         $command!(async finish_workspace MAIN_AND_WORKSPACE
             (window: tauri::WebviewWindow, app: tauri::AppHandle)
             optional [confirm_steam_cancelled: Optional(bool), output_intent: Optional(ExitOutputIntent)] (

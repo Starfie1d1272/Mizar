@@ -769,7 +769,7 @@ impl ManagedCs2 {
             let preparation = value
                 .preparation_id
                 .as_deref()
-                .and_then(|id| crate::preparation_task::mulnx_context(id).ok());
+                .and_then(|id| crate::preparation_evidence::mulnx_context(&self.log, id).ok());
             crate::mulnx_launch::cleanup_mulnx(&self.log, Path::new(executable), preparation)?;
             std::fs::remove_file(self.log.state_root.join("data/mulnx-launch/pending.json"))
                 .map_err(|_| "MulNX 启动记录无法清理，原备份仍保留。")?;

@@ -1,10 +1,10 @@
 //! Desktop command adapters; domain owners retain operation state and side effects.
+use crate::powershell;
 use crate::{
     cs2_host, demo_host, desktop_types, gsi_host, obs_configuration, production_exit,
     support_export, updates, window_presentation, workspace_presentation,
 };
-use crate::{entry_intent::EntryIntent, host_state::HostState, startup_log::DesktopLog};
-use crate::{powershell, preparation_task};
+use crate::{host_state::HostState, startup_log::DesktopLog, workspace_presentation::EntryIntent};
 use std::sync::atomic::Ordering;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
@@ -181,7 +181,6 @@ pub(crate) async fn finish_workspace(
         diagnostic_operation_id,
         diagnostic_task_id,
         diagnostic_trigger,
-        preparation_task::retire_after_exit,
     )
     .await
 }
@@ -236,7 +235,7 @@ pub(crate) fn entry_document(
     intent_id: String,
 ) -> Result<String, String> {
     window_presentation::check_demo_main(&window)?;
-    crate::entry_intent::validate_id(&intent_id)?;
+    crate::workspace_presentation::validate_id(&intent_id)?;
     app.state::<EntryIntent>().issue_document(intent_id)
 }
 
@@ -246,7 +245,7 @@ pub(crate) fn cancel_entry_intent(
     intent_id: String,
 ) -> Result<(), String> {
     window_presentation::check_demo_main(&window)?;
-    crate::entry_intent::validate_id(&intent_id)?;
+    crate::workspace_presentation::validate_id(&intent_id)?;
     app.state::<EntryIntent>().cancel(&intent_id)
 }
 

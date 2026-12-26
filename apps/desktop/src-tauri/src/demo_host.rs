@@ -1,7 +1,7 @@
 //! Demo entry operations shared by the workspace entry owner.
 use crate::{
-    cs2_activity, demo_test, entry_intent::EntryIntent, managed_cs2, mulnx_launch, production_exit,
-    startup_log::DesktopLog, updates, window_presentation, workspace_presentation,
+    cs2_activity, demo_test, managed_cs2, mulnx_launch, production_exit, startup_log::DesktopLog,
+    updates, window_presentation, workspace_presentation, workspace_presentation::EntryIntent,
 };
 use std::sync::Mutex;
 use tauri::Manager;

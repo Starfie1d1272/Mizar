@@ -185,6 +185,9 @@ async fn handle(
             "/preparation/game"
                 | "/preparation/game-status"
                 | "/preparation/replace-status"
+                | "/preparation/panels"
+                | "/preparation/present-game"
+                | "/preparation/observer"
                 | "/preparation/obs-launch"
                 | "/preparation/replace"
                 | "/preparation/launch"
@@ -192,6 +195,7 @@ async fn handle(
                 | "/preparation/gsi-status"
                 | "/preparation/camera"
                 | "/preparation/cancel"
+                | "/workspace/finish"
         )
     {
         return Ok(response(
@@ -210,6 +214,25 @@ async fn handle(
             json!({"error":"invalid_request"}),
         ));
     };
+    if route == "/workspace/finish" {
+        // Separate from preparation capacity: finishing must be available
+        // while a native preparation action is still settling.
+        let outcome = match serde_json::from_slice(&body.to_bytes()) {
+            Ok(input) => crate::production_exit::finish_native_workspace(app, input)
+                .await
+                .and_then(json_result),
+            Err(_) => {
+                return Ok(response(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":"invalid_request"}),
+                ))
+            }
+        };
+        return Ok(match outcome {
+            Ok(value) => response(StatusCode::OK, value),
+            Err(message) => response(StatusCode::CONFLICT, json!({"message": message})),
+        });
+    }
     let input: Preparation = match serde_json::from_slice::<Preparation>(&body.to_bytes()) {
         Ok(input)
             if (1..=64).contains(&input.id.len())
@@ -260,6 +283,27 @@ async fn execute(route: &str, app: tauri::AppHandle, input: Preparation) -> Resu
             .ok_or("准备状态已变化，请重试。".to_owned())
     };
     match route {
+        "/preparation/panels" => {
+            crate::workspace_presentation::panels(app, id).await?;
+            Ok(Value::Null)
+        }
+        "/preparation/present-game" => {
+            let epoch = app
+                .state::<crate::host_state::HostState>()
+                .entry_panel
+                .lock()
+                .map_err(|_| "工作台窗口状态不可用。")?
+                .as_ref()
+                .filter(|(owner, _)| owner == &id)
+                .map(|(_, epoch)| *epoch);
+            if let Some(epoch) = epoch {
+                crate::workspace_presentation::finish_preparation(app, id, epoch).await?;
+            }
+            Ok(Value::Null)
+        }
+        "/preparation/observer" => {
+            crate::observer_workspace::start_prepared(app, id, get_revision()?).await
+        }
         "/preparation/game" => cs2_host::status(app).await,
         "/preparation/game-status" => cs2_host::preparation_status(app, id).await,
         "/preparation/replace-status" => cs2_host::preflight(app).await,

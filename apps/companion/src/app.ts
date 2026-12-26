@@ -43,6 +43,7 @@ import { ProgramDirector } from './program-scenes/director.js';
 import { connectProgramScenes, createProgramScenes } from './program-scenes/obs-scenes.js';
 import { registerProgramPresentation } from './program-scenes/presentation-routes.js';
 import { createProduction, registerProductionRoutes } from './program-scenes/production.js';
+import { registerDesktopFinishRoutes } from './program-scenes/workspace-exit.js';
 import { registerDesktopPreparationRoutes } from './program-scenes/desktop-preparation.js';
 import { registerProductionReadiness } from './program-scenes/readiness.js';
 import { ProgramChat } from './projections/program-chat.js';
@@ -370,7 +371,13 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
   });
   registerProductionRoutes(app, { originPolicy, production });
   if (options.desktopControl && controlToken && originPolicy.mode === 'loopback') {
+    registerDesktopFinishRoutes(app, {
+      desktop: options.desktopControl,
+      runtimeToken: controlToken,
+      production,
+    });
     registerDesktopPreparationRoutes(app, {
+      ...(sessionJournal ? { journal: sessionJournal } : {}),
       desktop: options.desktopControl,
       runtimeToken: controlToken,
       production,

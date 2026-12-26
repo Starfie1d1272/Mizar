@@ -234,11 +234,9 @@ export async function checkObsBeforeLaunch(
 
 export type ExternalGameIdentity = { pid: number; created: string };
 
-let pendingEntry: AbortController | undefined;
 let activeEntryId: string | undefined;
 export async function cancelProductionEntry() {
   if (!isDesktopHost()) return;
-  pendingEntry?.abort();
   await desktopInvoke('cancel_workspace_entry', { entryId: activeEntryId ?? null });
 }
 export async function retryPendingPreparation() {
@@ -282,8 +280,6 @@ async function enterDesktopWorkspace(
       task,
     );
   } finally {
-    window.removeEventListener('pagehide', cancel);
-    window.removeEventListener('popstate', cancel);
     signal?.removeEventListener('abort', cancel);
     if (activeEntryId === preparationId) activeEntryId = undefined;
   }
@@ -310,9 +306,6 @@ export async function productionAction(
     { ...state, preserveSettings, external, confirmation },
     parentTask,
   );
-  const entryAbort =
-    action === 'enter' && state.mode === 'preparation' ? new AbortController() : undefined;
-  if (entryAbort) pendingEntry = entryAbort;
   try {
     if (isDesktopHost() && action === 'finish') {
       await desktopInvoke('finish_workspace', confirmation, task);
@@ -336,14 +329,19 @@ export async function productionAction(
       await enterDesktopWorkspace(
         { expectedRevision: state.revision, preserveSettings, external },
         task,
-        entryAbort?.signal,
       );
     } else {
       const outputIntent = confirmation?.outputIntent;
-      if (action === 'finish' && outputIntent) {
-        await command('/operator/obs/finish-outputs', outputIntent, task, 45000);
-      }
-      await command('/operator/production', { action, expectedRevision: state.revision }, task);
+      await command(
+        '/operator/production',
+        {
+          action,
+          expectedRevision: state.revision,
+          ...(action === 'finish' && outputIntent ? { outputIntent } : {}),
+        },
+        task,
+        action === 'finish' && outputIntent ? 45000 : 15000,
+      );
       if (isDesktopHost())
         await desktopInvoke('present_production', { live: action === 'enter' }, task);
       else window.location.assign(action === 'enter' ? '/workspace' : '/');
@@ -356,13 +354,7 @@ export async function productionAction(
     });
     return task.result;
   } catch (error) {
-    if (entryAbort?.signal.aborted) {
-      task.finish('cancelled', { reason: 'entry_cancelled' });
-      return task.result;
-    }
     task.fail(error);
     throw error;
-  } finally {
-    if (pendingEntry === entryAbort) pendingEntry = undefined;
   }
 }

@@ -1,10 +1,12 @@
 // The Companion owns the OBS, game and capture preparation sequence. The
 // Desktop accepts only the finite, authenticated native actions below.
-import type { FastifyInstance } from 'fastify';
-import { timingSafeEqual } from 'node:crypto';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { PreparationStatus } from '@mizar/protocol/desktop-ipc';
+import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
+import type { SessionJournal } from '../support/session-journal.js';
 import type { createProduction } from './production.js';
 
 export type DesktopControl = { readonly address: string; readonly token: string };
@@ -13,24 +15,24 @@ const id = z.string().regex(/^[a-zA-Z0-9-]{1,64}$/);
 const intent = z.object({
   id,
   revision: z.uuid(),
-  stage: z.enum(['obs', 'game', 'camera', 'capture']),
   preserve: z.boolean().optional(),
-  externalPid: z.number().int().positive().max(0xffffffff).optional(),
+  externalPid: z.number().int().positive().max(0xffffffff).nullish(),
   externalCreated: z
     .string()
     .regex(/^\d{1,20}$/)
-    .optional(),
-  obsOwned: z.boolean().optional(),
-  gamePrepared: z.boolean().optional(),
-  cameraUncertain: z.boolean().optional(),
+    .nullish(),
 });
 
-type Preparation = z.infer<typeof intent>;
+type Preparation = z.infer<typeof intent> & {
+  obsOwned?: boolean;
+  gamePrepared?: boolean;
+  cameraUncertain?: boolean;
+};
 type Reply = Record<string, unknown>;
 type Transport = (route: string, body?: Reply, timeout?: number) => Promise<Reply>;
 type Owner = Pick<
   ReturnType<typeof createProduction>,
-  'entered' | 'preparationValid' | 'isPreparationCancelled'
+  'get' | 'change' | 'entered' | 'preparationValid' | 'isPreparationCancelled' | 'cancelPreparation'
 >;
 
 function message(value: unknown, fallback: string) {
@@ -86,6 +88,7 @@ async function prepareGame(input: Preparation, native: Transport, check: () => v
     steps.resetGame = true;
   }
   let game = await native('game');
+  if (game.busy === true) throw new Error('游戏状态待确认，请稍后重试。');
   const resuming =
     game.preparationId === input.id &&
     (game.running === true || game.pending === true || game.mulnxLaunchResumable === true);
@@ -94,7 +97,7 @@ async function prepareGame(input: Preparation, native: Transport, check: () => v
     const target = object((await native('replace-status')).target);
     if (
       !steps.resetGame &&
-      input.externalPid !== undefined &&
+      input.externalPid != null &&
       (target.pid !== input.externalPid || target.created !== input.externalCreated)
     ) {
       throw new Error('所选游戏实例已变化，请重试。');
@@ -125,6 +128,7 @@ async function prepareGame(input: Preparation, native: Transport, check: () => v
     throw new Error(message(object(issues[0]).message, '无法确认 CS2 安装或 GSI 配置。'));
   }
   game = await native('game');
+  if (game.busy === true) throw new Error('游戏状态待确认，请稍后重试。');
   if (!gsiReady(gsi) && (game.running === true || game.pending === true))
     throw new Error('CS2 正在运行或启动，GSI 配置保持原样；请结束游戏后重试。');
   if (!gsiReady(gsi)) gsi = await native('gsi', {}, 45000);
@@ -250,12 +254,10 @@ async function prepareObs(
   )
     throw new Error('OBS 场景已由操作者接管，未自动切换。');
   const observing = outputBusy(await local('/local/v1/obs/outputs'));
-  let videoTransaction: string | undefined;
   if (!observing) {
     await local('/operator/obs/video-preflight', context);
     check();
-    const prepared = await local('/operator/obs/video-prepare', context);
-    if (typeof prepared.transactionId === 'string') videoTransaction = prepared.transactionId;
+    await local('/operator/obs/video-prepare', context);
   }
   try {
     check();
@@ -277,9 +279,9 @@ async function prepareObs(
         throw new Error(message(object(view.readiness).reason, 'OBS 准备状态未确认。'));
     }
     check();
-    return { obs: true, obsOwned: true, videoTransaction };
+    return { obs: true, obsOwned: true };
   } catch (error) {
-    return { obs: false, videoTransaction, message: reason(error) };
+    return { obs: false, message: reason(error) };
   }
 }
 
@@ -350,73 +352,310 @@ export function registerDesktopPreparationRoutes(
     readonly runtimeToken: string;
     readonly desktop: DesktopControl;
     readonly production: Owner;
+    readonly journal?: SessionJournal;
   },
 ) {
+  // Only this Companion owns the in-flight work. The task does not borrow a
+  // renderer request, and late promises can mutate only their original object.
+  type Flight = {
+    input: Preparation;
+    status: PreparationStatus;
+    work?: Promise<void>;
+    presented: boolean;
+    attempts: number;
+  };
+  let current: Flight | undefined;
+  const { production } = options;
+  const get = () => {
+    if (current?.status.entered && !production.entered(current.input.id)) current = undefined;
+    return current;
+  };
+  const localFor =
+    (id: string, attemptId: string): Transport =>
+    async (url, payload) => {
+      for (let attempt = 0; ; attempt++) {
+        const response = await app.inject({
+          method: payload === undefined ? 'GET' : 'POST',
+          url,
+          ...(payload === undefined ? {} : { payload }),
+          headers: {
+            origin: 'http://127.0.0.1:3000',
+            host: '127.0.0.1:3000',
+            'x-mizar-task-id': id,
+            'x-mizar-parent-operation-id': id,
+            'x-mizar-trigger': 'user',
+            'x-mizar-operation-id': randomUUID(),
+            'x-mizar-attempt-id': attemptId,
+          },
+          remoteAddress: '127.0.0.1',
+        });
+        const value = object(response.json());
+        if (response.statusCode < 300) return value;
+        if (
+          url === '/local/v1/obs' &&
+          !payload &&
+          value.error === 'obs_observation_changed' &&
+          attempt < 3
+        ) {
+          await delay(150);
+          continue;
+        }
+        throw new Error(message(value.message, '制作状态未确认，请重试。'));
+      }
+    };
+  async function run(task: Flight, attemptId: string) {
+    const { input, status } = task;
+    const local = localFor(input.id, attemptId);
+    const errors = new Set<string>();
+    const assertCurrent = () => {
+      if (current !== task || status.cancelled || production.isPreparationCancelled(input.id))
+        throw new Error('制作状态已变化或本次准备已取消。');
+    };
+    assertCurrent();
+    if (!production.entered(input.id)) {
+      const result = await production.change({
+        action: 'enter',
+        preparationId: input.id,
+        expectedRevision: input.revision,
+      });
+      if (!result.ok) throw new Error(result.message);
+    }
+    assertCurrent();
+    status.entered = production.entered(input.id);
+    input.revision = production.get().revision;
+    const valid = production.preparationValid(input.revision);
+    const check = () => {
+      assertCurrent();
+      if (!valid() || !production.entered(input.id)) throw new Error('制作状态已变化，请重试。');
+    };
+    check();
+    const native = controlClient(options.desktop, input);
+    const step = async (name: string, operation: () => Promise<void>) => {
+      try {
+        check();
+        options.journal?.record('preparation_step', { step: name, outcome: 'begin' });
+        await operation();
+        options.journal?.record('preparation_step', { step: name, outcome: 'success' });
+      } catch (error) {
+        errors.add(reason(error));
+        options.journal?.record('preparation_step', {
+          step: name,
+          outcome: 'failure',
+          message: reason(error),
+        });
+        app.log.warn(
+          { taskId: input.id, attempt: task.attempts, step: name, message: reason(error) },
+          'preparation step failed',
+        );
+      }
+    };
+    if (!task.presented) {
+      await native('panels', {}, 40000);
+      task.presented = true;
+    }
+    status.steps.gameConfiguration = false;
+    status.steps.obs = status.steps.capture = status.steps.game = status.steps.camera = false;
+    status.message = '正在准备游戏和 OBS，可先填写 GoTV。';
+    const obs = step('obs', async () => {
+      const result = await prepareObs(input, native, local, check);
+      check();
+      status.steps.obs = result.obs;
+      if (!result.obs) throw new Error(message(result.message, 'OBS 自动准备未完成，请重试。'));
+      input.obsOwned = true;
+    });
+    let gameReady = false;
+    await step('game', async () => {
+      const result: Reply = await prepareGame(input, native, check);
+      check();
+      status.steps.gameConfiguration = result.gsi === true;
+      if (result.resetGame === true) {
+        delete input.externalPid;
+        delete input.externalCreated;
+        status.steps.capture = false;
+        status.steps.camera = false;
+      }
+      gameReady = status.steps.game = result.game === true;
+      if (gameReady || result.resetGame === true) input.gamePrepared = gameReady;
+      if (!gameReady) throw new Error(message(result.message, '游戏未准备完成，请重试。'));
+    });
+    // These are available to the caster as soon as the game is proven. Never
+    // make presentation or GoTV wait behind the up-to-240s OBS ensure.
+    if (gameReady) {
+      await step('presentation', async () => {
+        await native('present-game', {}, 40000);
+      });
+      await step('observer', async () => {
+        const view = await local('/local/v1/observer-assist');
+        if (!view.mapConnection) return;
+        check();
+        const result = await native('observer', { revision: view.revision }, 60000);
+        if (typeof result.warning === 'string') errors.add(result.warning);
+      });
+      await step('camera', async () => {
+        const result = await prepareCamera(input, native, check).catch((error: unknown) => ({
+          camera: false,
+          cameraUncertain: true,
+          message: reason(error),
+        }));
+        check();
+        status.steps.camera = result.camera;
+        input.cameraUncertain = result.cameraUncertain;
+        if (!result.camera) throw new Error(message(result.message, '运镜未准备完成。'));
+      });
+    }
+    await obs;
+    check();
+    if (gameReady && status.steps.obs && gameOwned(await native('game-status'), input.id)) {
+      await step('capture', async () => {
+        const result = await prepareCapture(input, local, check);
+        check();
+        status.steps.capture = result.capture;
+      });
+    }
+    check();
+    status.message = [...errors].join('；');
+    app.log.info(
+      {
+        taskId: input.id,
+        attempt: task.attempts,
+        steps: status.steps,
+        result: errors.size ? 'partial' : 'confirmed',
+      },
+      'desktop preparation settled',
+    );
+  }
+  function start(task: Flight) {
+    if (task.work) return;
+    task.attempts++;
+    task.status.running = true;
+    task.status.message = '正在准备游戏和 OBS…';
+    const attemptId = randomUUID();
+    const execute = () => run(task, attemptId);
+    task.work = (
+      options.journal
+        ? options.journal.withRequest(
+            {
+              requestId: attemptId,
+              browserOperationId: task.input.id,
+              taskId: task.input.id,
+              attemptId,
+              trigger: 'user',
+            },
+            execute,
+          )
+        : execute()
+    )
+      .catch((error: unknown) => {
+        if (!task.status.cancelled) task.status.message = reason(error);
+      })
+      .finally(() => {
+        task.status.running = false;
+        delete task.work;
+      });
+  }
+  const command = z.discriminatedUnion('action', [
+    z.object({ action: z.literal('start'), ...intent.shape }),
+    z.object({ action: z.literal('retry'), id, preserve: z.boolean().optional() }),
+    z.object({ action: z.literal('cancel'), id }),
+    z.object({ action: z.literal('context'), id }),
+  ]);
+  function authorized(request: FastifyRequest) {
+    const supplied = request.headers['x-runtime-token'];
+    return !(
+      request.ip !== '127.0.0.1' ||
+      request.headers.origin !== undefined ||
+      typeof supplied !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(supplied) ||
+      !/^[a-f0-9]{64}$/.test(options.runtimeToken) ||
+      !timingSafeEqual(Buffer.from(supplied, 'hex'), Buffer.from(options.runtimeToken, 'hex'))
+    );
+  }
+  // A frequent read must not produce a control-operation receipt or diagnostic snapshot.
+  app.get('/runtime/desktop-preparation/status', (request, reply) =>
+    authorized(request)
+      ? reply.header('cache-control', 'no-store').send({ task: get()?.status ?? null })
+      : reply.code(403).send({ error: 'runtime-control-denied' }),
+  );
   app.post(
     '/runtime/desktop-preparation',
     { bodyLimit: 2048, config: { rawBody: false } },
-    async (request, reply) => {
-      const supplied = request.headers['x-runtime-token'];
-      if (
-        request.ip !== '127.0.0.1' ||
-        request.headers.origin !== undefined ||
-        typeof supplied !== 'string' ||
-        !/^[a-f0-9]{64}$/.test(supplied) ||
-        !/^[a-f0-9]{64}$/.test(options.runtimeToken) ||
-        !timingSafeEqual(Buffer.from(supplied, 'hex'), Buffer.from(options.runtimeToken, 'hex'))
-      )
-        return reply.code(403).send({ error: 'runtime-control-denied' });
-      const parsed = intent.safeParse(request.body);
+    (request, reply) => {
+      if (!authorized(request)) return reply.code(403).send({ error: 'runtime-control-denied' });
+      const parsed = command.safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error: 'invalid_preparation' });
       const input = parsed.data;
-      const validRevision = options.production.preparationValid(input.revision);
-      const check = () => {
+      const task = get();
+      const conflict = (message: string) => reply.code(409).send({ message });
+      if (input.action === 'context') {
         if (
-          !validRevision() ||
-          !options.production.entered(input.id) ||
-          options.production.isPreparationCancelled(input.id)
+          !task ||
+          task.input.id !== input.id ||
+          !task.status.running ||
+          task.status.steps.game ||
+          !task.status.entered ||
+          task.status.cancelled ||
+          !production.entered(input.id)
         )
-          throw new Error('制作状态已变化或本次准备已取消。');
-      };
-      const local: Transport = async (url, payload) => {
-        for (let attempt = 0; ; attempt++) {
-          const response = await app.inject({
-            method: payload === undefined ? 'GET' : 'POST',
-            url,
-            ...(payload === undefined ? {} : { payload }),
-            headers: { origin: 'http://127.0.0.1:3000', host: '127.0.0.1:3000' },
-            remoteAddress: '127.0.0.1',
-          });
-          const value = object(response.json());
-          if (response.statusCode < 300) return value;
-          if (
-            url === '/local/v1/obs' &&
-            payload === undefined &&
-            value.error === 'obs_observation_changed' &&
-            attempt < 3
-          ) {
-            await delay(150);
-            continue;
-          }
-          throw new Error(message(value.message, '制作状态未确认，请重试。'));
-        }
-      };
-      try {
-        check();
-        const native = controlClient(options.desktop, input);
-        switch (input.stage) {
-          case 'obs':
-            return await prepareObs(input, native, local, check);
-          case 'game':
-            return await prepareGame(input, native, check);
-          case 'camera':
-            return await prepareCamera(input, native, check);
-          case 'capture':
-            return await prepareCapture(input, local, check);
-        }
-      } catch (error) {
-        return { message: reason(error) };
+          return conflict('本次游戏准备已失效，请重新打开工作台。');
+        return reply.send({ id: input.id, revision: task.input.revision });
       }
+      if (input.action === 'cancel') {
+        // Entry is committed before native work starts. Never target the game
+        // or camera of another active production or a manually launched process.
+        if (production.entered(input.id)) return conflict('工作台已打开，请选择结束本次制作。');
+        production.cancelPreparation(input.id);
+        if (task?.input.id === input.id) {
+          task.status.cancelled = true;
+          task.status.message = '准备已取消。';
+        }
+        return reply.send({ ok: true });
+      }
+      if (production.isPreparationCancelled(input.id)) return conflict('准备已取消。');
+      if (input.action === 'retry') {
+        if (!task || task.input.id !== input.id || task.status.cancelled)
+          return conflict('本次准备任务不可用。');
+        if (!task.work) {
+          task.input.preserve ||= input.preserve ?? false;
+          start(task);
+        }
+        return reply.send(task.status);
+      }
+      if ((input.externalPid == null) !== (input.externalCreated == null))
+        return conflict('游戏实例标识不完整。');
+      if (task && !task.status.cancelled) {
+        if (
+          task.input.id !== input.id ||
+          task.input.externalPid !== input.externalPid ||
+          task.input.externalCreated !== input.externalCreated ||
+          task.input.preserve !== input.preserve
+        )
+          return conflict('已有准备任务，请重试或取消原任务。');
+        return reply.send(task.status);
+      }
+      if (production.get().revision !== input.revision || production.get().mode !== 'preparation')
+        return conflict('制作状态已变化，请刷新后重试。');
+      const flight: Flight = {
+        input,
+        presented: false,
+        attempts: 0,
+        status: {
+          id: input.id,
+          running: false,
+          cancelled: false,
+          entered: false,
+          message: '',
+          steps: {
+            obs: false,
+            gameConfiguration: false,
+            game: false,
+            capture: false,
+            camera: false,
+          },
+        },
+      };
+      current = flight;
+      start(flight);
+      return reply.send(flight.status);
     },
   );
 }

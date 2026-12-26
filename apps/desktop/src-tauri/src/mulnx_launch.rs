@@ -403,7 +403,7 @@ fn prepare_launcher(
     console_journal: Option<&Value>,
 ) -> Result<Value, String> {
     let preparation = preparation_id
-        .map(crate::preparation_task::mulnx_context)
+        .map(|id| crate::preparation_evidence::mulnx_context(log, id))
         .transpose()?;
     prepare_mulnx_with_demo(
         log,
@@ -566,7 +566,7 @@ fn launch_operation(
                                     log,
                                     &executable,
                                     preparation_id.and_then(|id| {
-                                        crate::preparation_task::mulnx_context(id).ok()
+                                        crate::preparation_evidence::mulnx_context(log, id).ok()
                                     }),
                                 )
                                 .map(|_| ())
@@ -921,7 +921,7 @@ fn launch_operation(
     let cleanup = cleanup_mulnx(
         log,
         &executable,
-        preparation_id.and_then(|id| crate::preparation_task::mulnx_context(id).ok()),
+        preparation_id.and_then(|id| crate::preparation_evidence::mulnx_context(log, id).ok()),
     );
     if let Err(error) = cleanup {
         return crate::preparation_gate::recover_unsubmitted(
@@ -1016,7 +1016,7 @@ fn resume_pending_launch(
         cleanup_mulnx(
             log,
             &executable,
-            preparation_id.and_then(|id| crate::preparation_task::mulnx_context(id).ok()),
+            preparation_id.and_then(|id| crate::preparation_evidence::mulnx_context(log, id).ok()),
         )?;
         std::fs::remove_file(&pending).map_err(|e| e.to_string())?;
         log.event("mulnx_launch_reuse", "success", Some(&result.to_string()));

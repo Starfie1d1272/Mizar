@@ -23,7 +23,6 @@ mod desktop_control;
 mod desktop_ipc;
 mod desktop_types;
 mod desktop_worker;
-mod entry_intent;
 mod geometry;
 mod gsi_host;
 mod gsi_installation;
@@ -44,7 +43,6 @@ mod overlay_recovery;
 mod powershell;
 mod preparation_evidence;
 mod preparation_gate;
-mod preparation_task;
 mod production_exit;
 mod spectator_recovery_plan;
 mod spectator_recovery_vcfg;
@@ -59,13 +57,13 @@ mod window_frame;
 mod window_presentation;
 mod windows_host;
 mod windows_startup;
+mod workspace_entry;
 mod workspace_focus;
 mod workspace_group;
 mod workspace_presentation;
 mod workspace_shell;
 
 use desktop_worker::DesktopWorker;
-use entry_intent::EntryIntent;
 use host_state::HostState;
 use startup_log::DesktopLog;
 use std::{
@@ -90,6 +88,7 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 use windows_host::GameTracker;
 use windows_startup::{failure_dialog, DesktopMutex, ExitRequest, ExitSignal, RuntimeJob};
+use workspace_presentation::EntryIntent;
 
 fn confirm_companion_startup(log: &DesktopLog) -> Result<(), String> {
     let token = companion_http::runtime_token(log)?;
@@ -449,7 +448,7 @@ fn run_desktop(
         visible: Arc::new(AtomicBool::new(false)),
         panels_only: AtomicBool::new(false),
         entry_ticket: Mutex::new(None),
-        entry_message: Mutex::new(String::new()),
+        entry_panel: Mutex::new(None),
         layout_dirty: Arc::new(AtomicBool::new(false)),
         layout_request: AtomicU64::new(0),
         layout_request_generation: AtomicU64::new(0),
@@ -668,7 +667,7 @@ fn run_desktop(
                             if exited && retry && host.state::<production_exit::ExitGate>().check().is_ok() {
                                 let log = &host.state::<DesktopLog>();
                                 log.event("companion_loss", "recovery", Some("owned supervisor exited"));
-                                preparation_task::retire_after_exit(&host);
+                                workspace_entry::retire_after_exit(&host);
                                 let hud = observer_hud::restore(log);
                                 let game = cs2.finish_with_service_stopped(true);
                                 runtime_recovery = Some((Instant::now(), hud.is_ok() && game.is_ok()));

@@ -46,6 +46,7 @@ export async function stopSelectedOutputs(
         error instanceof ObsOutputError
           ? error.message
           : '停止 OBS 输出未完成，请在 OBS 中核对后重试。',
+        { cause: error },
       );
     }
     if (actual[kind].active !== false)
