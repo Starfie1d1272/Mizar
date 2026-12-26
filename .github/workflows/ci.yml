@@ -153,6 +153,9 @@ jobs:
           $hostBuild = @($messages | ConvertFrom-Json | Where-Object { $_.reason -eq 'build-script-executed' -and $_.package_id -match '#mizar-desktop@' })
           if ($hostBuild.Count -ne 1) { throw 'Desktop build did not report its capability output directory' }
           node scripts/architecture/windows-ipc-acl.mjs (Join-Path $hostBuild[0].out_dir 'capabilities.json')
+      - name: Exercise native recovery and lifecycle contracts
+        if: needs.plan.outputs.run_native_rust == 'true'
+        run: cargo test --locked --profile ci --manifest-path apps/desktop/src-tauri/Cargo.toml -- gsi_installation::tests cs2_session::tests cs2_session_record::tests cs2_spectator::restores_other_number_keys_when_a_user_binding_has_changed preparation_gate::tests companion_http::tests production_exit::tests
       - if: needs.plan.outputs.run_native_rust == 'true'
         run: cargo clippy --locked --profile ci --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D clippy::correctness -D clippy::suspicious
       - if: needs.plan.outputs.run_native_rust == 'true'
