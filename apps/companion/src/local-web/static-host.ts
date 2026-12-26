@@ -1,5 +1,4 @@
 import { existsSync, statSync } from 'node:fs';
-import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import fastifyStatic from '@fastify/static';
@@ -8,26 +7,12 @@ import { PROGRAM_SCENES } from '@mizar/protocol/program-scenes';
 import { PRIVATE_PAGE_PATHS, PUBLIC_PROGRAM_PATHS } from '@mizar/protocol/local-pages';
 import { ResourceStoreError } from '../resource-store/contract.js';
 import type { ResourceStore } from '../resource-store/store.js';
-import { localRequestPath } from './access-policy.js';
 
 const SURFACE_ROUTES = [
   ...PROGRAM_SCENES.map((scene) => scene.path),
   ...Object.values(PUBLIC_PROGRAM_PATHS),
   ...PRIVATE_PAGE_PATHS,
 ];
-
-const RESERVED_PREFIXES = [
-  '/debug',
-  '/operator/series',
-  '/operator/bp-command',
-  '/operator/bp-demo',
-  '/operator/bp-local-save',
-  '/operator/bp-rivalhub',
-  '/gsi',
-  '/health',
-  '/local/v1',
-  '/local/protocol',
-] as const;
 
 export interface StaticHostOptions {
   readonly webRoot?: string;
@@ -44,12 +29,6 @@ export function defaultWebRoot(): string {
 
 function hasIndexFile(root: string): boolean {
   return existsSync(root) && statSync(root).isDirectory() && existsSync(`${root}/index.html`);
-}
-
-function shouldLeaveForApi(pathname: string): boolean {
-  return RESERVED_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
-  );
 }
 
 function setCacheHeader(reply: FastifyReply, value: string): void {
@@ -103,8 +82,7 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
     return sendStaticFile(reply, assetPath, 'public, max-age=31536000, immutable');
   });
 
-  app.get('/*', async (request, reply) => {
-    if (shouldLeaveForApi(localRequestPath(request))) return reply.callNotFound();
+  const servePublicFile = async (request: FastifyRequest, reply: FastifyReply) => {
     const filename = pathFromRequest(request);
     if (filename.length === 0) return reply.callNotFound();
     if (options.readResource) {
@@ -151,12 +129,11 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
         if (!streaming) reply.raw.off('close', cancelRead);
       }
     }
-    if (extname(filename) === '' && request.headers.accept?.includes('text/html')) {
-      reply.code(404);
-      return sendStaticFile(reply, 'index.html', 'no-store');
-    }
     return sendStaticFile(reply, filename, 'no-cache');
-  });
+  };
+  for (const prefix of ['/brand/', '/fixtures/', '/fixture-media/']) {
+    app.get(`${prefix}*`, servePublicFile);
+  }
 
   return true;
 }
