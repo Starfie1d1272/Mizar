@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import Fastify, {
   type FastifyInstance,
@@ -10,7 +10,7 @@ import { registerManagedSourceRoutes } from '../src/telemetry/managed-source.js'
 
 const TOKEN = 'a'.repeat(64);
 
-async function setup(t: { after: (fn: () => Promise<void>) => void }) {
+async function setup(t: { onTestFinished: (fn: () => Promise<void>) => void }) {
   const app = Fastify();
   let productionSession = 'session-1';
   let binding: {
@@ -40,7 +40,7 @@ async function setup(t: { after: (fn: () => Promise<void>) => void }) {
     preparationCancelled: (id) => id === 'cancelled-preparation',
     onRuntimeCommit: () => {},
   });
-  t.after(() => app.close());
+  t.onTestFinished(() => app.close());
   return {
     app,
     managed,

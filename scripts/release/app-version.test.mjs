@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,7 +11,7 @@ async function createVersionFixture(
   { host = '1.14.0', installer = '1.14.0', tauri = '1.14.0', policy = '1.14.0' } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-app-version-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
   await mkdir(join(dir, 'apps/desktop/src-tauri'), { recursive: true });
   await mkdir(join(dir, 'apps/desktop/installer'), { recursive: true });
   await mkdir(join(dir, 'scripts/release'), { recursive: true });

@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
@@ -12,7 +12,7 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 test('stageObserverComponent stages package/6 and writes slim receipt', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-stage-observer-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const source = join(dir, 'source');
   const resources = join(dir, 'resources');
   await mkdir(source);
@@ -64,7 +64,7 @@ test('stageObserverComponent stages package/6 and writes slim receipt', async (t
 
 test('stageObserverComponent rejects legacy package/5 manifest', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-stage-observer-v5-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const source = join(dir, 'source');
   const resources = join(dir, 'resources');
   await mkdir(source);

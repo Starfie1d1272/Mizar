@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import { readAppVersion } from './app-version.mjs';
 
 async function setupRepo(t, { changelog, currentVersion = '1.13.5' }) {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-release-prepare-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
   await mkdir(join(dir, 'apps/desktop/src-tauri'), { recursive: true });
   await mkdir(join(dir, 'apps/desktop/installer'), { recursive: true });
   await mkdir(join(dir, 'scripts/release'), { recursive: true });

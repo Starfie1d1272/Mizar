@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -13,7 +13,7 @@ const CONTROL_TOKEN = 'c'.repeat(64);
 
 async function makeFixture(t, { includeArtifact = true, corruptSums = true } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'mizar-product-runtime-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const stateRoot = join(root, 'state');
   await mkdir(join(root, 'resources/metadata'), { recursive: true });
   await mkdir(join(stateRoot, 'data'), { recursive: true });
@@ -80,7 +80,7 @@ async function startMockCompanion(t, stateRoot) {
     res.end();
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  t.after(() => new Promise((done) => server.close(done)));
+  t.onTestFinished(() => new Promise((done) => server.close(done)));
   const address = server.address();
   assert.ok(address && typeof address === 'object');
   await writeFile(

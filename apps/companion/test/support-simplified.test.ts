@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import {
   chmod,
   mkdtemp,
@@ -30,7 +30,7 @@ import { createSupportBundle } from '../src/support/support-bundle.js';
 
 test('journal rotates within configured retention, cleans old metadata and redacts credentials', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'mizar-journal-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, 'session-retention.json'), '{}');
   await mkdir(join(root, 'host-pins'));
   for (let i = 0; i < SESSION_LIMITS.segments + 1; i++)
@@ -56,8 +56,8 @@ test('steady native pulses never read control snapshots, while renewal transitio
   const entries: { stage: string; evidence: Record<string, unknown> }[] = [];
   journal.subscribe((line) => entries.push(JSON.parse(line)));
   const app = Fastify();
-  t.after(() => app.close());
-  t.after(() => journal.close());
+  t.onTestFinished(() => app.close());
+  t.onTestFinished(() => journal.close());
   let readCount = 0;
   const flush = registerOperationDiagnostics(app, journal, () => {
     readCount++;
@@ -102,8 +102,8 @@ test('diagnostic snapshot failures preserve the control handler and its response
   const entries: { stage: string; evidence: Record<string, unknown> }[] = [];
   journal.subscribe((line) => entries.push(JSON.parse(line)));
   const app = Fastify();
-  t.after(() => app.close());
-  t.after(() => journal.close());
+  t.onTestFinished(() => app.close());
+  t.onTestFinished(() => journal.close());
   registerOperationDiagnostics(app, journal, () => {
     throw new Error('snapshot unavailable');
   });
@@ -173,7 +173,7 @@ test('local export keeps more than 12 MiB of source logs and reports the retaine
 
 test('support bundle is bounded and contains snapshot and storage summary', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'mizar-bundle-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const logsDirectory = join(root, 'logs');
   await mkdir(logsDirectory);
   await writeFile(
@@ -197,9 +197,9 @@ const sample = (n: number) => ({
   evidence: { n },
 });
 
-async function logsRoot(t: { after: (fn: () => Promise<void>) => void }, prefix: string) {
+async function logsRoot(t: { onTestFinished: (fn: () => Promise<void>) => void }, prefix: string) {
   const root = await mkdtemp(join(tmpdir(), prefix));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const logsDirectory = join(root, 'logs');
   await mkdir(logsDirectory);
   return { root, logsDirectory };
@@ -208,7 +208,7 @@ async function logsRoot(t: { after: (fn: () => Promise<void>) => void }, prefix:
 test('performance anomaly persists 30s before and 10s after, merges triggers and bounds the directory', async (t) => {
   const { logsDirectory } = await logsRoot(t, 'mizar-incident-');
   const journal = new SessionJournal(logsDirectory);
-  t.after(() => journal.close());
+  t.onTestFinished(() => journal.close());
   let now = 0;
   const window = new PerformanceWindow(journal, () => now, logsDirectory);
   let n = 0;
@@ -363,7 +363,7 @@ test('support bundle isolates unreadable files and includes manifest, state and 
 test('demo trial still allows feedback and local bundle; same-origin browser download works', async (t) => {
   const { logsDirectory } = await logsRoot(t, 'mizar-routes-');
   const app = Fastify();
-  t.after(() => app.close());
+  t.onTestFinished(() => app.close());
   createDemoMutationGuard().register(app, { get: () => ({ active: true }) } as never, () => true);
   app.post('/operator/other', async () => ({ ok: true }));
   registerSupportRoutes(app, {
@@ -415,7 +415,7 @@ test('incident pre-window is durable immediately, redacted, and writes are dropp
   const root = await mkdtemp(join(tmpdir(), 'mizar-incident-early-'));
   const logsDirectory = join(root, 'logs');
   const journal = new SessionJournal(logsDirectory);
-  t.after(async () => {
+  t.onTestFinished(async () => {
     await journal.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -491,7 +491,7 @@ test('incident pre-window is durable immediately, redacted, and writes are dropp
 test('evidence export never blocks starting a trial and manifest matches a trimmed ZIP', async (t) => {
   const guard = createDemoMutationGuard();
   const app = Fastify();
-  t.after(() => app.close());
+  t.onTestFinished(() => app.close());
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
   guard.register(app, { get: () => ({ active: false }) } as never, () => false);
@@ -563,9 +563,9 @@ test('a snapshot failure is isolated and large frame-rate identifiers keep preci
 test('Host-shaped desktop logs are consumed by ProgramChatNativeInput', async (t) => {
   const { logsDirectory } = await logsRoot(t, 'mizar-native-');
   const journalDirectory = await mkdtemp(join(tmpdir(), 'mizar-native-journal-'));
-  t.after(() => rm(journalDirectory, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(journalDirectory, { recursive: true, force: true }));
   const journal = new SessionJournal(journalDirectory);
-  t.after(() => journal.close());
+  t.onTestFinished(() => journal.close());
   const uuid = '3f2b8c1e-0d4a-4b6e-8a1c-9d7e5f402b13';
   const time = new Date().toISOString();
   // Mirrors DesktopLog::write_event: identity, schemaVersion 1 and time.

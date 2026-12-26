@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -16,7 +16,7 @@ const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 
 test('buildUpdateManifest output validates against updateManifestSchema and StableSource mirror fallback', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'mizar-update-e2e-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
 
   const releaseMeta = JSON.parse(
     readFileSync(join(process.cwd(), 'scripts/release/update-release.json'), 'utf8'),

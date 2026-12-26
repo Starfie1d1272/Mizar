@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { URL, fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import { checkProgramBoundary } from './program-boundary.mjs';

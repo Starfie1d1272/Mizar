@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -114,7 +114,7 @@ test('managed v3 keeps channel, world and residenceUs', async () => {
 
 test('WorkspaceObserver allows starting a new session even when previous process ended without a report', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'mizar-observer-workspace-unblocked-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const driver = fileURLToPath(new URL('./fixtures/observer-child.mjs', import.meta.url));
   const observer = new WorkspaceObserver(async () => ({
     role: 'lookahead',
@@ -124,7 +124,7 @@ test('WorkspaceObserver allows starting a new session even when previous process
     hostVersion: 14197,
     outputDirectory: join(root, randomUUID()),
   }));
-  t.after(() => observer.close());
+  t.onTestFinished(() => observer.close());
 
   // 127.0.0.14 exits with code 1 and empty stderr (missing report).
   await observer.start(process.execPath, '127.0.0.14:27020', 'pw1');
@@ -136,7 +136,7 @@ test('WorkspaceObserver allows starting a new session even when previous process
 
 test('exit code 0 without report is not failure, while exit code 2 is failure', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'mizar-observer-exit-codes-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const driver = fileURLToPath(new URL('./fixtures/observer-child.mjs', import.meta.url));
   const clean = startObserverProcess({
     role: 'lookahead',
@@ -148,7 +148,9 @@ test('exit code 0 without report is not failure, while exit code 2 is failure', 
     endpoint: '127.0.0.31:27020',
     password: 'pw',
   });
-  t.after(() => clean.stop());
+  t.onTestFinished(async () => {
+    await clean.stop();
+  });
   const cleanResult = await clean.closed;
   assert.equal(cleanResult.terminal.report, 'missing');
   assert.equal(cleanResult.failed, false);
@@ -163,7 +165,9 @@ test('exit code 0 without report is not failure, while exit code 2 is failure', 
     endpoint: '127.0.0.4:27020',
     password: 'pw',
   });
-  t.after(() => cliError.stop());
+  t.onTestFinished(async () => {
+    await cliError.stop();
+  });
   const cliResult = await cliError.closed;
   assert.equal(cliResult.terminal.code, 2);
   assert.equal(cliResult.failed, true);
@@ -171,7 +175,7 @@ test('exit code 0 without report is not failure, while exit code 2 is failure', 
 
 test('terminal reports retain session decode totals independently of the last health window', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'mizar-observer-report-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const driver = fileURLToPath(new URL('./fixtures/observer-child.mjs', import.meta.url));
   const run = async (address: string) => {
     const observer = startObserverProcess({
@@ -184,7 +188,9 @@ test('terminal reports retain session decode totals independently of the last he
       endpoint: `${address}:27020`,
       password: 'pw',
     });
-    t.after(() => observer.stop());
+    t.onTestFinished(async () => {
+      await observer.stop();
+    });
     return (await observer.closed).terminal;
   };
 
@@ -203,7 +209,7 @@ test('terminal reports retain session decode totals independently of the last he
 
 test('end-to-end: map tails survive reconnection and begin_new_match', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'mizar-observer-e2e-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const driver = fileURLToPath(new URL('./fixtures/observer-child.mjs', import.meta.url));
   const baseMs = performance.now();
   let nowMs = baseMs;
@@ -215,7 +221,7 @@ test('end-to-end: map tails survive reconnection and begin_new_match', async (t)
     hostVersion: 14197,
     outputDirectory: join(root, randomUUID()),
   }));
-  t.after(() => observer.close());
+  t.onTestFinished(() => observer.close());
 
   const settings = new ObserverSettingsStore();
   await settings.configure({
@@ -252,14 +258,14 @@ test('end-to-end: map tails survive reconnection and begin_new_match', async (t)
       latestDiagnostics = d;
     },
   });
-  t.after(() => coordinator.close());
+  t.onTestFinished(() => coordinator.close());
   const unsubscribeScope = scope.subscribe({
     program: () => coordinator.getCurrent().program,
     refresh: () => coordinator.refresh(),
     refreshAssist: () => coordinator.refreshAssist(),
     mapConnectionChanged: () => {},
   });
-  t.after(unsubscribeScope);
+  t.onTestFinished(unsubscribeScope);
 
   const ids = Array.from(
     { length: 10 },

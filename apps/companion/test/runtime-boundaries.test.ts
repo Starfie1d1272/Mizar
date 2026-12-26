@@ -9,7 +9,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test, type TestContext } from 'node:test';
+import { test, vi, type TestContext } from 'vitest';
 import fastify from 'fastify';
 import { buildApp } from '../src/app.js';
 import type { RivalHubConnection } from '../src/rivalhub/rivalhub-connection.js';
@@ -33,7 +33,7 @@ const origin = `http://${host}`;
 
 test('readiness retains local facts when a concurrent OBS change invalidates its snapshot', async (t) => {
   const app = fastify();
-  t.after(() => app.close());
+  t.onTestFinished(() => app.close());
   type Readers = Parameters<typeof registerProductionReadiness>[1];
   const projection = {
     operator: {
@@ -132,7 +132,7 @@ test('install authenticates local staged metadata offline, cleans legacy cache, 
       },
     },
   });
-  t.after(async () => {
+  t.onTestFinished(async () => {
     await manager.close();
     await rm(stateRoot, { recursive: true, force: true });
   });
@@ -221,7 +221,7 @@ test('install priority cancels background check and allows staged version even w
       authenticateMetadata: async () => stagedManifest,
     },
   });
-  t.after(async () => {
+  t.onTestFinished(async () => {
     await manager.close();
     await rm(stateRoot, { recursive: true, force: true });
   });
@@ -280,7 +280,7 @@ test('prepare preserves staged on trust metadata refresh failure and discards on
       },
     },
   });
-  t.after(async () => {
+  t.onTestFinished(async () => {
     await manager.close();
     await rm(stateRoot, { recursive: true, force: true });
   });
@@ -372,7 +372,7 @@ test('auto-download yields on OBS busy and resumes when OBS returns idle even du
     },
   });
   manager.setCanAutoDownload(async () => !obsBusy);
-  t.after(async () => {
+  t.onTestFinished(async () => {
     await manager.close();
     await rm(stateRoot, { recursive: true, force: true });
   });
@@ -419,7 +419,7 @@ test('ObsOutputController emits idle activity when stream stops even while virtu
 
 test('update staging survives unavailable OBS and rejects removed notification actions', async (t) => {
   const app = fastify();
-  t.after(() => app.close());
+  t.onTestFinished(() => app.close());
   type Options = Parameters<typeof registerUpdateRoutes>[1];
   let reserved = false;
   let active: boolean | null = true;
@@ -499,7 +499,7 @@ test('installed updates migrate legacy opt-out without deleting markers or unkno
   const updatesDir = join(stateRoot, 'updates');
   const settingsPath = join(updatesDir, 'settings.json');
   const optOutPath = join(updatesDir, 'automatic-opt-out');
-  t.after(() => rm(stateRoot, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(stateRoot, { recursive: true, force: true }));
   await mkdir(updatesDir);
   await writeFile(optOutPath, '');
   const legacy = {
@@ -518,7 +518,7 @@ test('installed updates migrate legacy opt-out without deleting markers or unkno
       installed,
       version: '1.13.4',
     });
-    t.after(() => manager.close());
+    t.onTestFinished(() => manager.close());
     await manager.load();
     return manager;
   };
@@ -555,7 +555,7 @@ test('auto-apply enforces strict safe window, staged priority, pre-install re-au
   const logsDir = join(stateRoot, 'logs');
   const directory = 'download-auto-staged';
   const bytes = Buffer.from('auto staged bytes');
-  t.after(() => rm(stateRoot, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(stateRoot, { recursive: true, force: true }));
   await mkdir(join(updatesDir, directory), { recursive: true });
   await mkdir(logsDir, { recursive: true });
 
@@ -614,7 +614,7 @@ test('auto-apply enforces strict safe window, staged priority, pre-install re-au
       },
     },
   });
-  t.after(() => manager.close());
+  t.onTestFinished(() => manager.close());
   await manager.load();
   manager.desktopStartup('11111111-1111-4111-8111-111111111111');
   assert.ok(events.includes('update_staged_priority'));
@@ -636,7 +636,7 @@ test('auto-apply enforces strict safe window, staged priority, pre-install re-au
   let clock = 1_000;
   let reserved = false;
   const app = fastify();
-  t.after(() => app.close());
+  t.onTestFinished(() => app.close());
   const routes = registerUpdateRoutes(app, {
     manager,
     controlToken: 'auto-test-token',
@@ -786,7 +786,7 @@ test('auto-apply enforces strict safe window, staged priority, pre-install re-au
       authenticateMetadata: async () => tamperedManifest,
     },
   });
-  t.after(() => tamperedManager.close());
+  t.onTestFinished(() => tamperedManager.close());
   await tamperedManager.load();
   assert.equal(tamperedManager.status().staged?.version, '1.11.21');
   await assert.rejects(
@@ -817,7 +817,7 @@ test('auto-apply enforces strict safe window, staged priority, pre-install re-au
       authenticateMetadata: async () => staged,
     },
   });
-  t.after(() => rolledBack.close());
+  t.onTestFinished(() => rolledBack.close());
   await rolledBack.load();
   assert.equal(rolledBack.autoApplyState().eligible, false);
   assert.equal(rolledBack.autoApplyState().reason, 'failed_this_startup');
@@ -832,7 +832,7 @@ test('auto-apply enforces strict safe window, staged priority, pre-install re-au
     installed: true,
     version: '1.11.20',
   });
-  t.after(() => corrupt.close());
+  t.onTestFinished(() => corrupt.close());
   await corrupt.load();
   assert.equal(corrupt.status().staged, null);
 
@@ -845,7 +845,7 @@ test('auto-apply enforces strict safe window, staged priority, pre-install re-au
     installed: true,
     version: '1.11.20',
   });
-  t.after(() => patched.close());
+  t.onTestFinished(() => patched.close());
   await patched.load();
   assert.equal(patched.autoApplyState().eligible, true);
   assert.equal(patched.autoApplyState().version, '1.11.22');
@@ -872,7 +872,7 @@ test('auto-apply enforces strict safe window, staged priority, pre-install re-au
       },
     },
   });
-  t.after(() => offline.close());
+  t.onTestFinished(() => offline.close());
   await offline.load();
   await offline.check('auto', 'startup');
   assert.equal(offline.status().checkedCurrent, false);
@@ -885,7 +885,7 @@ test('auto-apply completes real production stop handoff, enforces OBS 4-state, b
   const logsDir = join(stateRoot, 'logs');
   const directory = 'download-real';
   const bytes = Buffer.from('real handoff bytes');
-  t.after(() => rm(stateRoot, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(stateRoot, { recursive: true, force: true }));
   await mkdir(join(updatesDir, directory), { recursive: true });
   await mkdir(logsDir, { recursive: true });
 
@@ -928,7 +928,7 @@ test('auto-apply completes real production stop handoff, enforces OBS 4-state, b
     version: '1.17.3-rc.1',
     source: { latest: async () => null, authenticateMetadata: async () => staged },
   });
-  t.after(() => rcManager.close());
+  t.onTestFinished(() => rcManager.close());
   await rcManager.load();
   assert.equal(rcManager.autoApplyState().eligible, false);
   assert.equal(rcManager.autoApplyState().reason, 'prerelease');
@@ -952,7 +952,7 @@ test('auto-apply completes real production stop handoff, enforces OBS 4-state, b
     version: '1.17.2',
     source: { latest: async () => null, authenticateMetadata: async () => staged },
   });
-  t.after(() => earlyCancel.close());
+  t.onTestFinished(() => earlyCancel.close());
   await earlyCancel.load();
   assert.equal(earlyCancel.autoApplyState().eligible, false);
   assert.equal(earlyCancel.autoApplyState().reason, 'failed_this_startup');
@@ -966,7 +966,7 @@ test('auto-apply completes real production stop handoff, enforces OBS 4-state, b
     version: '1.17.2',
     source: { latest: async () => null, authenticateMetadata: async () => staged },
   });
-  t.after(() => staleResult.close());
+  t.onTestFinished(() => staleResult.close());
   await staleResult.load();
   assert.equal(staleResult.autoApplyState().eligible, true);
   await rm(resultPath, { force: true });
@@ -996,7 +996,7 @@ test('auto-apply completes real production stop handoff, enforces OBS 4-state, b
       },
     },
   });
-  t.after(() => backoffManager.close());
+  t.onTestFinished(() => backoffManager.close());
   await backoffManager.load();
   backoffManager.desktopStartup('22222222-2222-4222-8222-222222222222');
   await assert.rejects(
@@ -1074,11 +1074,11 @@ test('auto-apply completes real production stop handoff, enforces OBS 4-state, b
       },
     },
   });
-  t.after(() => manager.close());
+  t.onTestFinished(() => manager.close());
   await manager.load();
 
   const app = fastify();
-  t.after(() => app.close());
+  t.onTestFinished(() => app.close());
   const routesRef = registerUpdateRoutes(app, {
     manager,
     controlToken: 'real-handoff-token',
@@ -1292,7 +1292,7 @@ test('UpdateManager consumes only apply-update results from last-applier-result.
   const stateRoot = await mkdtemp(join(tmpdir(), 'mizar-applier-result-'));
   const logsDir = join(stateRoot, 'logs');
   await mkdir(logsDir, { recursive: true });
-  t.after(async () => {
+  t.onTestFinished(async () => {
     await rm(stateRoot, { recursive: true, force: true });
   });
   const resultPath = join(logsDir, 'last-applier-result.json');
@@ -1321,7 +1321,7 @@ test('UpdateManager consumes only apply-update results from last-applier-result.
     }),
   );
   const first = makeManager();
-  t.after(() => first.close());
+  t.onTestFinished(() => first.close());
   await first.load();
   assert.equal(first.status().lastResult, 'restored');
   assert.equal(first.status().lastResultVersion, '1.13.0');
@@ -1331,7 +1331,7 @@ test('UpdateManager consumes only apply-update results from last-applier-result.
     JSON.stringify({ operation: 'apply-update', status: 'cancelled', version: '1.13.0' }),
   );
   const second = makeManager();
-  t.after(() => second.close());
+  t.onTestFinished(() => second.close());
   await second.load();
   assert.equal(second.status().lastResult, 'cancelled');
 
@@ -1340,7 +1340,7 @@ test('UpdateManager consumes only apply-update results from last-applier-result.
     JSON.stringify({ operation: 'install', status: 'failed', version: '1.13.0' }),
   );
   const third = makeManager();
-  t.after(() => third.close());
+  t.onTestFinished(() => third.close());
   await third.load();
   assert.equal(third.status().lastResult, null);
 });
@@ -1421,7 +1421,7 @@ test('rehearsal binding reaches production projections, retires, and can be load
       new URL('../../../fixtures/epl-s24/rehearsal.generated.json', import.meta.url),
     ),
   });
-  t.after(async () => {
+  t.onTestFinished(async () => {
     await app.close();
     await rm(directory, { recursive: true, force: true });
   });
@@ -1454,7 +1454,7 @@ function withEnv(t: TestContext, entries: Record<string, string>) {
   for (const [key, value] of Object.entries(entries)) {
     const previous = process.env[key];
     process.env[key] = value;
-    t.after(() => {
+    t.onTestFinished(() => {
       if (previous === undefined) delete process.env[key];
       else process.env[key] = previous;
     });
@@ -1463,7 +1463,7 @@ function withEnv(t: TestContext, entries: Record<string, string>) {
 
 async function fixture(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), 'mizar-runtime-boundaries-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const webRoot = join(directory, 'web');
   await mkdir(webRoot);
   await writeFile(join(webRoot, 'index.html'), '<html><main>Mizar</main></html>');
@@ -1486,7 +1486,7 @@ test('private production routes require a loopback Host and remain private in LA
     localWebLanMode: true,
     localWebAllowedOrigins: ['http://studio.test:3000'],
   });
-  t.after(async () => {
+  t.onTestFinished(async () => {
     await app.close();
     await lan.close();
   });
@@ -1555,7 +1555,7 @@ test('image retry replaces a corrupt asset and concurrent retries publish the sa
   await writeFile(join(assets, filename), image.subarray(0, 8));
 
   const app = buildApp(options);
-  t.after(() => app.close());
+  t.onTestFinished(() => app.close());
   const url = `/local/v1/local-assets/${filename}`;
   assert.equal((await app.inject(url)).statusCode, 404);
   const upload = () =>
@@ -1571,7 +1571,7 @@ test('image retry replaces a corrupt asset and concurrent retries publish the sa
   }
   assert.deepEqual(await readFile(join(assets, filename)), image);
   const reopened = buildApp(options);
-  t.after(() => reopened.close());
+  t.onTestFinished(() => reopened.close());
   const reply = await reopened.inject(url);
   assert.equal(reply.statusCode, 200);
   assert.deepEqual(reply.rawPayload, image);
@@ -1644,7 +1644,7 @@ test('an overdue website shutdown releases the real SQLite writer before the loc
   const entered = new Promise<AbortSignal>((resolve) => {
     enterShutdown = resolve;
   });
-  t.after(() => resolveRemote());
+  t.onTestFinished(() => resolveRemote());
   const app = buildApp({
     ...options,
     reliableOutboxPath: path,
@@ -1668,13 +1668,16 @@ test('an overdue website shutdown releases the real SQLite writer before the loc
       },
     } as unknown as RivalHubConnection,
   });
-  t.after(() => app.close());
+  t.onTestFinished(() => app.close());
   await app.ready();
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  t.onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const closing = app.close();
   const signal = await entered;
   await assert.rejects(readFile(receipt), { code: 'ENOENT' });
-  t.mock.timers.tick(9000);
+  vi.advanceTimersByTime(9000);
   await closing;
   assert.equal(signal.aborted, true);
   assert.deepEqual(JSON.parse(await readFile(receipt, 'utf8')), {
@@ -1766,7 +1769,10 @@ test('entering workspace bounds broadcast wait and BusinessJournal failure does 
   await mkdir(dataDir);
   withEnv(t, { MIZAR_STATE_ROOT: directory, MIZAR_PRODUCT_INSTANCE: instanceId });
 
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  t.onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const production = createProduction({
     scenes: {
       holdAutomatic: () => {},
@@ -1790,7 +1796,7 @@ test('entering workspace bounds broadcast wait and BusinessJournal failure does 
     preparationId: randomUUID(),
   });
   await Promise.resolve();
-  t.mock.timers.tick(2600);
+  vi.advanceTimersByTime(2600);
   const entered = await entering;
   assert.equal(entered.ok, true);
   assert.equal(production.get().mode, 'live');
@@ -1861,7 +1867,7 @@ test('migrates the old trash without losing map documents and keeps the selected
     ),
   };
   let app = buildApp(options);
-  t.after(() => app.close());
+  t.onTestFinished(() => app.close());
   const command = (path: string, payload?: Record<string, unknown>) =>
     app.inject({
       method: 'POST',

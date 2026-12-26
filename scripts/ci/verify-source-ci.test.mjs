@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { verifySourceCi } from './verify-source-ci.mjs';
@@ -75,15 +75,11 @@ test('verifySourceCi rejects skipped or failed required jobs', () => {
 test('verify-source-ci CLI --sha rejects invalid sha without creating manifest', () => {
   assert.throws(
     () =>
-      execFileSync(
-        process.execPath,
-        ['scripts/ci/verify-source-ci.mjs', '--sha', 'bad'],
-        {
-          env: { ...process.env, GH_REPO: 'Starfie1d1272/Mizar' },
-          encoding: 'utf8',
-          stdio: 'pipe',
-        },
-      ),
+      execFileSync(process.execPath, ['scripts/ci/verify-source-ci.mjs', '--sha', 'bad'], {
+        env: { ...process.env, GH_REPO: 'Starfie1d1272/Mizar' },
+        encoding: 'utf8',
+        stdio: 'pipe',
+      }),
     /无效的 CI 仓库或源码 SHA/,
   );
 });

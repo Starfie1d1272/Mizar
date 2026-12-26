@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from 'vitest';
 import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

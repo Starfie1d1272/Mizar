@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -16,7 +16,7 @@ test('missing or zero base, missing head and other events fall back without a di
     { eventName: 'workflow_dispatch' },
     { eventName: 'schedule' },
   ]) {
-    const diff = t.mock.fn(() => 'docs/guide/quick-start.md\n');
+    const diff = vi.fn(() => 'docs/guide/quick-start.md\n');
     const plan = computeCiPlan({
       prBase: 'a'.repeat(40),
       pushBefore: 'b'.repeat(40),
@@ -25,13 +25,13 @@ test('missing or zero base, missing head and other events fall back without a di
       ...overrides,
     });
     assert.deepEqual(plan, fullPlan, JSON.stringify(overrides));
-    assert.equal(diff.mock.callCount(), 0);
+    assert.equal(diff.mock.calls.length, 0);
   }
 });
 
 test('a failed diff falls back to running everything on PRs and pushes', (t) => {
   for (const eventName of ['pull_request', 'push']) {
-    const diff = t.mock.fn(() => {
+    const diff = vi.fn(() => {
       throw new Error('git failed');
     });
     const plan = computeCiPlan({
@@ -42,7 +42,7 @@ test('a failed diff falls back to running everything on PRs and pushes', (t) => 
       diff,
     });
     assert.deepEqual(plan, { run_build: true, run_native_rust: true, run_web_installer: true });
-    assert.equal(diff.mock.callCount(), 1);
+    assert.equal(diff.mock.calls.length, 1);
   }
 });
 
@@ -129,7 +129,7 @@ test('cross-language contracts run JS and Rust, and CI plan changes run all chec
 
 test('PR and multi-commit push diffs include files renamed out of a native directory', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-plan-rename-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
   git('init');
   git('config', 'user.email', 'test@example.com');
