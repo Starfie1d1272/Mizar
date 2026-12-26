@@ -131,9 +131,14 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
     }
     return sendStaticFile(reply, filename, 'no-cache');
   };
-  for (const prefix of ['/brand/', '/fixtures/', '/fixture-media/']) {
+  for (const prefix of ['/brand/', '/fixtures/', '/fixture-media/', '/lhm-runtime/']) {
     app.get(`${prefix}*`, servePublicFile);
   }
+
+  app.get('/index.html', async (_request, reply) =>
+    sendStaticFile(reply, 'index.html', 'no-store'),
+  );
+  app.get('/web-resource-mode.json', servePublicFile);
 
   return true;
 }
