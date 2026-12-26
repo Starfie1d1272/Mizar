@@ -950,6 +950,7 @@ export class MulnxTool {
         ['LICENSE.txt', 'COPYRIGHT.md', 'SECURITY.md'].map(async (name) => {
           const content = await fetchVerifiedMetadata({
             origin: `https://github.com/${MULNX_REPOSITORY}/raw/${release.tag}/${name}`,
+            allowCompressedText: true,
             maxBytes: 256 * 1024,
             signal: AbortSignal.timeout(15_000),
             fetcher: this.deps.fetcher,

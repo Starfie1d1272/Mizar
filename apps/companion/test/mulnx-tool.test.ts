@@ -84,7 +84,10 @@ test('MulnxTool downloads on demand from upstream when bundle has no release.jso
         url.includes(`/${MULNX_REPOSITORY}/raw/${tag}/`) ||
         url.includes(`github.com/${MULNX_REPOSITORY}/raw/${tag}/`)
       ) {
-        return new Response('notice-content', { status: 200 });
+        return new Response('notice-content', {
+          status: 200,
+          headers: { 'content-type': 'text/plain; charset=utf-8', 'content-encoding': 'gzip' },
+        });
       }
       return new Response('not-found', { status: 404 });
     };
