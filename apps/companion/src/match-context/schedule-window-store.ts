@@ -9,8 +9,11 @@ import {
 } from '@mizar/rivalhub';
 import type { ScheduleWindow } from '@mizar/core/match-context';
 
-import { replaceDurableJson, type DurableJsonFaultInjector } from './durable-json.js';
-import { SerialCommitQueue } from './serial-commit.js';
+import {
+  replaceDurableJson,
+  type DurableJsonFaultInjector,
+} from '../infrastructure/durable-json.js';
+import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
 import {
   sameScheduleWindowRequest,
   scheduleWindowRequest,

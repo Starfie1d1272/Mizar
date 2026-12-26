@@ -1,4 +1,4 @@
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import type { FastifyInstance } from 'fastify';
 import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 import type { MatchContextController } from './controller.js';

@@ -1,4 +1,4 @@
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import type { FastifyInstance } from 'fastify';
 import { DEFAULT_LOCAL_BP_MAP_POOL, LOCAL_BP_MAP_CATALOG } from '@mizar/core/projection';
 import { bpWorkspaceSchema, localBpDraftSchema } from '@mizar/protocol/bp';

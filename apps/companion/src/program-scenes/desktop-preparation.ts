@@ -6,7 +6,7 @@ import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import type { SessionJournal } from '../support/session-journal.js';
+import type { SessionJournal } from '../infrastructure/logging/session-journal.js';
 import type { createProduction } from './production.js';
 
 export type DesktopControl = { readonly address: string; readonly token: string };

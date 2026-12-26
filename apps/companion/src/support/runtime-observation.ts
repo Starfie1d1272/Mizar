@@ -1,6 +1,6 @@
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
-import type { SessionJournal } from './session-journal.js';
-import type { PerformanceWindow } from './performance-window.js';
+import type { SessionJournal } from '../infrastructure/logging/session-journal.js';
+import type { PerformanceWindow } from '../infrastructure/logging/performance-window.js';
 
 const intervalMs = 15_000;
 type RawInput = { sequence: number; receivedAt: string; receivedMonotonicMs: number };

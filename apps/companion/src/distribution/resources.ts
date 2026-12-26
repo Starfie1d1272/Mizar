@@ -6,7 +6,7 @@ import {
   type OfficialResourceManifest,
 } from '@mizar/resource-pack-contract';
 import { verifyPackBytes, type VerifiedPackContent } from '@mizar/resource-pack-contract/content';
-import { errorEvidence } from '../support/diagnostic-value.js';
+import { errorEvidence } from '../infrastructure/logging/diagnostic-value.js';
 import type { FetchLike } from './http.js';
 import { downloadVerifiedAsset } from './transfer.js';
 

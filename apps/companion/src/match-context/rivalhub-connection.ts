@@ -1,5 +1,5 @@
-import { RepeatedDiagnostic } from '../support/repeated-diagnostic.js';
-import { diagnosticValue } from '../support/session-journal.js';
+import { RepeatedDiagnostic } from '../infrastructure/logging/repeated-diagnostic.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import { randomUUID } from 'node:crypto';
 import { rm, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -12,7 +12,7 @@ import {
   readReliableBody,
 } from './rivalhub-http-errors.js';
 import type { ReliableDeliveryResult } from '../output/reliable-delivery.js';
-import { SerialCommitQueue } from './serial-commit.js';
+import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
 import {
   RivalHubEventTransport,
   type RivalHubTransportSource,

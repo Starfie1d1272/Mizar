@@ -7,7 +7,7 @@ import { safePath } from '../resource-store/files.js';
 import type { GameEventSourceRole } from '@mizar/core/game-events';
 import { createObserverSourceManager, type CstvSourceManager } from './cstv-source-manager.js';
 import { consumeObserverOutput } from './observer-output.js';
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 
 /** Runtime paths come from the local installed artifact owner, never match metadata. */
 export interface ObserverProcessOptions<R extends GameEventSourceRole> {

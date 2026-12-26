@@ -4,7 +4,7 @@ import {
   lifecycleErrors,
   productionViewSchema,
 } from '../match-context/lifecycle-contract.js';
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { ProgramSceneController } from './controller.js';

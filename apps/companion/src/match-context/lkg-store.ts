@@ -10,8 +10,11 @@ import {
 } from '@mizar/rivalhub';
 import type { MatchContext } from '@mizar/core/match-context';
 
-import { replaceDurableJson, type DurableJsonFaultInjector } from './durable-json.js';
-import { SerialCommitQueue } from './serial-commit.js';
+import {
+  replaceDurableJson,
+  type DurableJsonFaultInjector,
+} from '../infrastructure/durable-json.js';
+import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
 import type { SourceFailureCode } from './source-error.js';
 
 export type ContextOrigin = 'online' | 'local' | 'fixture' | 'cache';

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MatchContext } from '@mizar/core/match-context';
+import type { LiveSnapshotV1 } from '@mizar/protocol/output';
 import {
   createSeriesProgress,
   makeSeriesProgressCheckpoint,
@@ -1024,4 +1025,57 @@ describe('Direct match switching & source continuity isolation', () => {
     await app.close();
     await runtime.close();
   });
+});
+
+it('shares LIVE publication variants and timestamp without caching across frames', async ({
+  onTestFinished,
+}) => {
+  const match = makeMatch('11111111-1111-4111-8111-111111111114', ['de_mirage'], ROSTER_A);
+  const binding = makeBinding(match);
+  const runtime = createProgramRuntime('prod-shared-live', {
+    liveSession: { kind: 'bound', liveSessionId: 'live-1' },
+  });
+  const coordinator = createProjectionCoordinator({
+    programRuntime: runtime,
+    cstvSources: createCstvSourceManagers(),
+    matchContextBinding: binding,
+    nowMonotonicMs: () => 2000,
+  });
+  let now = Date.parse('2026-12-26T12:00:00.000Z');
+  const output = new OutputService({ now: () => new Date(now++) });
+  onTestFinished(async () => {
+    await output.close();
+    await coordinator.close();
+    await runtime.close();
+  });
+  const received: LiveSnapshotV1[][] = [[], [], [], []];
+  for (const [index, snapshots] of received.entries()) {
+    output.subscribe(
+      {
+        send: async (snapshot) => {
+          snapshots.push(snapshot);
+        },
+      },
+      index >= 2,
+    );
+  }
+  coordinator.setMatchContextBinding(binding, runtime.bindContext(match, 'online'));
+  const publish = (sequence: number) => {
+    const result = runtime.acceptObservation(
+      makeObservation(sequence, 'de_mirage', ROSTER_A, 3, 1),
+    );
+    output.setCurrent(coordinator.afterRuntimeMutation(result), binding);
+  };
+  publish(1);
+  expect(received[0]!).toHaveLength(1);
+  expect(received[0]![0]).toBe(received[1]![0]);
+  expect(received[2]![0]).toBe(received[3]![0]);
+  expect(received[0]![0]).not.toBe(received[2]![0]);
+  expect(received[0]![0]!.producedAt).toBe(received[2]![0]!.producedAt);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  publish(2);
+  expect(received[0]!).toHaveLength(2);
+  expect(received[0]![0]).not.toBe(received[0]![1]);
+  expect(received[0]![1]).toBe(received[1]![1]);
+  expect(received[0]![1]!.producedAt).toBe(received[2]![1]!.producedAt);
 });

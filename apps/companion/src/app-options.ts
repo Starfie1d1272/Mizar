@@ -16,7 +16,7 @@ import type { DebugEvidenceStore, DebugRuntimeClock } from './runtime/debug-stat
 import type { LatestWinsConsumerHealth } from './runtime/latest-wins.js';
 import type { ProductRuntime } from './runtime/product-runtime.js';
 import type { ProgramRuntime } from './runtime/program-runtime.js';
-import type { SessionJournal } from './support/session-journal.js';
+import type { SessionJournal } from './infrastructure/logging/session-journal.js';
 import type { CaptureRecorder } from './telemetry/capture-recorder.js';
 import type { CstvSourceManagers } from './telemetry/cstv-source-manager.js';
 import type {

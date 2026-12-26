@@ -1,5 +1,5 @@
-import { diagnosticValue } from '../support/session-journal.js';
-import { errorEvidence } from '../updates/diagnostics.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
+import { errorEvidence } from '../infrastructure/logging/diagnostic-value.js';
 import { rosterCandidate, mergeObservedStarters } from './roster-capture.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
 import type { FastifyInstance } from 'fastify';

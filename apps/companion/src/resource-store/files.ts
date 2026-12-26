@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto';
 import { constants, type ReadStream } from 'node:fs';
-import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative as relativePath, resolve, sep } from 'node:path';
+import { lstat, mkdir, open, realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, relative as relativePath, resolve, sep } from 'node:path';
 import { ResourceStoreError } from './contract.js';
+import { replaceDurableFile } from '../infrastructure/durable-json.js';
 
 export const limits = {
   files: 4096,
@@ -110,20 +110,7 @@ export async function atomicJson(
   if (!body || Buffer.byteLength(body) > maxBytes)
     throw new ResourceStoreError('resource_pointer_invalid');
   await safePath(dirname(path));
-  const temporary = join(dirname(path), `tmp-${randomUUID()}.json`);
-  const handle = await open(temporary, 'wx', 0o600);
-  try {
-    await handle.writeFile(body);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
-    await rename(temporary, path);
-  } catch (error) {
-    await unlink(temporary).catch(() => {});
-    throw error;
-  }
+  await replaceDurableFile(path, () => body);
 }
 
 export interface RangeStreamResult {

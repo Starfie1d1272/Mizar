@@ -1,8 +1,8 @@
 import Fastify from 'fastify';
 import type { DebugRuntimeClock } from '../runtime/debug-state.js';
 import type { ProductRuntime } from '../runtime/product-runtime.js';
-import { PerformanceWindow } from '../support/performance-window.js';
-import { SessionJournal } from '../support/session-journal.js';
+import { PerformanceWindow } from '../infrastructure/logging/performance-window.js';
+import { SessionJournal } from '../infrastructure/logging/session-journal.js';
 import { GSI_REQUEST_TIMEOUT_MS } from '../telemetry/gsi-ingress.js';
 
 export function createLocalHttpHost(options: {

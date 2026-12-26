@@ -1,5 +1,5 @@
 import { readFile, unlink } from 'node:fs/promises';
-import { replaceDurableJson } from './durable-json.js';
+import { replaceDurableJson } from '../infrastructure/durable-json.js';
 import { networkError, RivalHubResponseError } from './rivalhub-http-errors.js';
 
 export type Installation = {

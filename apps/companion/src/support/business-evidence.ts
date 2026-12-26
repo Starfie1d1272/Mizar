@@ -1,4 +1,4 @@
-import { redactDiagnosticText } from '../updates/diagnostics.js';
+import { redactDiagnosticText } from '../infrastructure/logging/redact-diagnostic-text.js';
 export const object = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)

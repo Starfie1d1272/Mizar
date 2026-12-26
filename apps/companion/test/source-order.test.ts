@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { boundedBytes, fetchHttps } from '../src/distribution/http.js';
 import { getDistributionConfig, sourceOrder } from '../src/distribution/sources.js';
 import { downloadVerifiedAsset, fetchVerifiedMetadata } from '../src/distribution/transfer.js';
-import { diagnosticValue } from '../src/support/diagnostic-value.js';
+import { diagnosticValue } from '../src/infrastructure/logging/diagnostic-value.js';
 
 test('sourceOrder supports >3 sources, filters text/html, and falls back on corrupt winner', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mizar-source-order-'));

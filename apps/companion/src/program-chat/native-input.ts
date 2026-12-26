@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import { atomicJson, safePath } from '../resource-store/files.js';
 import { ResourceStoreError } from '../resource-store/contract.js';
-import { diagnosticValue, type SessionJournal } from '../support/session-journal.js';
+import { diagnosticValue, type SessionJournal } from '../infrastructure/logging/session-journal.js';
 
 const cursorName = 'native-source-cursor.json';
 export const NATIVE_SOURCE_LIMITS = {

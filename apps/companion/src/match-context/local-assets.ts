@@ -1,7 +1,7 @@
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
-import { replaceDurableFile } from './durable-json.js';
+import { replaceDurableFile } from '../infrastructure/durable-json.js';
 import { join } from 'node:path';
 
 import type { FastifyInstance } from 'fastify';
