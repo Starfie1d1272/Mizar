@@ -16,7 +16,7 @@
     "typecheck": "tsc -p tsconfig.test.json --noEmit --pretty false"
   },
   "dependencies": {
-    "@cs2-toolkit/gsi": "0.1.1",
+    "@cs2-toolkit/gsi": "1.0.0",
     "@mizar/core": "workspace:*"
   },
   "devDependencies": {
