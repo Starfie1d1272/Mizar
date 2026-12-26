@@ -93,6 +93,12 @@ export function registerMatchControl(
     preparationEntered: production.entered,
     preparationCancelled: production.isPreparationCancelled,
     onRuntimeCommit: options.onRuntimeCommit,
+    ...(localMatchExit
+      ? {
+          onSessionBound: localMatchExit.requireHostConfirmation,
+          onSessionDetached: localMatchExit.sourceDetached,
+        }
+      : {}),
   });
   if (localTournamentStore !== null && matchContextController !== null) {
     registerLocalTournamentRoutes(app, {

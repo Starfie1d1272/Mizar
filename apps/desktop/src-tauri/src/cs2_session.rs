@@ -172,29 +172,6 @@ impl SessionStore {
         }
     }
 
-    pub(crate) fn remember_source_retire(&self, record: &Value) -> Result<(), String> {
-        if let Some(previous) = self.pending_source_retire()? {
-            if previous["sourceId"] != record["sourceId"] {
-                return Err("已有其他游戏配置恢复待处理。请重新打开 Mizar。".into());
-            }
-            if previous["ticket"].is_string() {
-                if record["ticket"].is_null() {
-                    return Ok(());
-                }
-                if previous["ticket"] != record["ticket"]
-                    && previous["runtimeInstanceId"] == record["runtimeInstanceId"]
-                {
-                    return Err("游戏配置恢复状态已经变化。请重新打开 Mizar。".into());
-                }
-            }
-        }
-        atomic_write(
-            &self.root.join("gsi-source-retire.json"),
-            &serde_json::to_vec(record)
-                .map_err(|_| "游戏配置恢复记录无法保存。请重新打开 Mizar。")?,
-        )
-    }
-
     pub(crate) fn clear_source_retire(&self) -> Result<(), String> {
         match fs::remove_file(self.root.join("gsi-source-retire.json")) {
             Ok(()) => Ok(()),
@@ -255,20 +232,6 @@ impl SessionStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err("游戏配置恢复记录不可读。请重新打开 Mizar。".into()),
         }
-    }
-
-    pub(crate) fn remember_source_cancel(&self, request: &Value) -> Result<(), String> {
-        if let Some(previous) = self.pending_source_cancel()? {
-            if previous != *request {
-                return Err("已有其他游戏配置恢复待处理。请重新打开 Mizar。".into());
-            }
-            return Ok(());
-        }
-        atomic_write(
-            &self.root.join("gsi-source-cancel.json"),
-            &serde_json::to_vec(request)
-                .map_err(|_| "游戏配置恢复记录无法保存。请重新打开 Mizar。")?,
-        )
     }
 
     pub(crate) fn clear_source_cancel(&self) -> Result<(), String> {

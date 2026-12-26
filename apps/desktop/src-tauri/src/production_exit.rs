@@ -295,7 +295,6 @@ pub(crate) fn managed_source_request_detail(
     body: serde_json::Value,
 ) -> Result<Result<serde_json::Value, (u16, serde_json::Value, String)>, String> {
     let action = body["action"].as_str().unwrap_or("unknown").to_owned();
-    let phase = body["phase"].as_str().unwrap_or("-").to_owned();
     let (status, response) = managed_source_request_status(log, body)?;
     if status != 200 {
         let error_code = response["error"].as_str().unwrap_or("unknown");
@@ -303,15 +302,12 @@ pub(crate) fn managed_source_request_detail(
             "managed_source",
             "failure",
             Some(&format!(
-                "action={action}; phase={phase}; status={status}; error={error_code}"
+                "action={action}; status={status}; error={error_code}"
             )),
         );
         let message = match (action.as_str(), error_code) {
-            ("retire", _) => "游戏配置与遥测来源收尾尚未确认，请确认 CS2 已退出后重试。",
-            (_, "managed_source_not_retired") | (_, "managed_retirement_in_progress") => {
-                "上一场受管游戏来源尚未退场，请先结束上一场收尾后重试。"
-            }
-            (_, "managed_source_selection_changed") | (_, "managed_source_resume_unavailable") => {
+            ("forget-session", _) => "游戏配置与遥测来源收尾尚未确认，请确认 CS2 已退出后重试。",
+            (_, "managed_source_selection_changed") => {
                 "当前比赛或制作会话已变化，受管游戏遥测需要重新绑定。"
             }
             (_, "managed_source_identity_changed") => "受管游戏进程或来源身份已变化，请重新检查。",
@@ -327,38 +323,6 @@ pub(crate) fn managed_source_request(
     body: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     managed_source_request_detail(log, body)?.map_err(|(_, _, message)| message)
-}
-
-pub(crate) fn abort_retirement(log: &DesktopLog, ticket: &str) {
-    match managed_source_request_status(
-        log,
-        serde_json::json!({"action":"retire","phase":"abort","ticket":ticket}),
-    ) {
-        Ok((200, _)) => {}
-        Ok((status, _)) => log.event(
-            "managed_source",
-            "failure",
-            Some(&format!("phase=abort; status={status}")),
-        ),
-        Err(_) => {}
-    }
-}
-
-pub(crate) fn confirm_retirement(log: &DesktopLog, ticket: &str) -> Result<(), String> {
-    let result = ["settle", "confirm"].into_iter().try_for_each(|phase| {
-        let response = managed_source_request(
-            log,
-            serde_json::json!({"action":"retire","phase":phase,"ticket":ticket}),
-        )?;
-        if response["ok"] != true {
-            return Err("游戏配置恢复没有确认。请重试。".into());
-        }
-        Ok(())
-    });
-    if result.is_err() {
-        abort_retirement(log, ticket);
-    }
-    result
 }
 
 fn prepare_local_match_exit(
@@ -430,24 +394,11 @@ pub fn finish_managed_game(
     log: &DesktopLog,
     finish_and_verify: impl FnOnce() -> Result<(), String>,
 ) -> Result<ManagedGameHandoff, String> {
-    let retirement = managed_source_request(
-        log,
-        serde_json::json!({"action":"retire","phase":"prepare"}),
-    );
+    // The native durable session detaches exactly its own GSI source after
+    // verified game exit. The separate local-match qualification protects
+    // selection/writeback, not source ownership.
     let qualification = prepare_local_match_exit(log);
-    if let Err(error) = finish_and_verify() {
-        // Local cleanup failed before the source handshake could finish. Do not
-        // leave the retirement open: a later commit or production session would
-        // make its ticket impossible to settle.
-        if let Some(ticket) = retirement
-            .as_ref()
-            .ok()
-            .and_then(|value| value["ticket"].as_str())
-        {
-            abort_retirement(log, ticket);
-        }
-        return Err(error);
-    }
+    finish_and_verify()?;
     let local = match qualification {
         Ok(Some(qualification)) => settle_local_match_exit(log, &qualification)
             .and_then(|()| confirm_local_match_exit(log, qualification))
@@ -455,14 +406,7 @@ pub fn finish_managed_game(
         Ok(None) => Ok(()),
         Err(_) => Err(EXIT_UNCONFIRMED.into()),
     };
-    let source = (|| -> Result<(), String> {
-        let retirement = retirement.as_ref().map_err(|error| error.to_string())?;
-        let ticket = retirement["ticket"]
-            .as_str()
-            .ok_or("游戏配置恢复没有完成。请重试。")?;
-        confirm_retirement(log, ticket)
-    })();
-    Ok(ManagedGameHandoff(cleanup_results(local, source)))
+    Ok(ManagedGameHandoff(local))
 }
 
 /// Replacement belongs to this preparation task, even after its workspace session opens.

@@ -36,7 +36,12 @@ export function registerLocalMatchExitRoutes(
 ) {
   let hostConfirmationRequired = false;
   let pending:
-    | { readonly ticket: string; readonly witness: ExitWitness; readonly settled: boolean }
+    | {
+        readonly ticket: string;
+        readonly witness: ExitWitness;
+        readonly settled: boolean;
+        readonly detached?: boolean;
+      }
     | undefined;
   let confirmed: ExitWitness | undefined;
   const witness = (): ExitWitness | undefined => {
@@ -120,14 +125,16 @@ export function registerLocalMatchExitRoutes(
       body.qualification.contextRevision !== pending.witness.contextRevision ||
       !(body.action === 'settle'
         ? !pending.settled &&
-          matchesIdentity(pending.witness, current) &&
-          (pending.witness.receiveSequence === null ||
-            (current?.receiveSequence !== null &&
-              current?.receiveSequence !== undefined &&
-              current.receiveSequence >= pending.witness.receiveSequence &&
-              current.receivedMonotonicMs !== null &&
-              pending.witness.receivedMonotonicMs !== null &&
-              current.receivedMonotonicMs >= pending.witness.receivedMonotonicMs))
+          (pending.detached
+            ? matches(pending.witness, current)
+            : matchesIdentity(pending.witness, current) &&
+              (pending.witness.receiveSequence === null ||
+                (current?.receiveSequence !== null &&
+                  current?.receiveSequence !== undefined &&
+                  current.receiveSequence >= pending.witness.receiveSequence &&
+                  current.receivedMonotonicMs !== null &&
+                  pending.witness.receivedMonotonicMs !== null &&
+                  current.receivedMonotonicMs >= pending.witness.receivedMonotonicMs)))
         : matches(pending.witness, current))
     )
       return reply.code(lifecycleErrors.exitQualificationChanged.status).send({
@@ -145,6 +152,31 @@ export function registerLocalMatchExitRoutes(
 
   return {
     requireHostConfirmation,
+    sourceDetached: (previousGeneration: number) => {
+      const current = witness();
+      if (
+        pending &&
+        !pending.settled &&
+        current &&
+        current.sourceGeneration === previousGeneration + 1 &&
+        matchesIdentity(pending.witness, { ...current, sourceGeneration: previousGeneration })
+      ) {
+        // The final GSI receive cursor remains readable after the managed sender
+        // is fenced. Only this exact source boundary carries the pending proof.
+        // Freeze the final cursor at detach. Both settle and confirm reject
+        // subsequently accepted untagged/foreign observations.
+        if (
+          pending.witness.receiveSequence !== null &&
+          (current.receiveSequence === null ||
+            current.receivedMonotonicMs === null ||
+            pending.witness.receivedMonotonicMs === null ||
+            current.receiveSequence < pending.witness.receiveSequence ||
+            current.receivedMonotonicMs < pending.witness.receivedMonotonicMs)
+        )
+          return;
+        pending = { ...pending, witness: current, detached: true };
+      }
+    },
     canConfirmLocalExit: () => Boolean(options.controlToken) && witness() !== undefined,
     canReleaseLocalSelection: () => {
       if (!options.isPreparation()) return false;

@@ -79,9 +79,8 @@ export function registerProgramIngress(
       options.onAcceptedRaw?.(input);
     },
     ...(options.clock === undefined ? {} : { clock: options.clock }),
-    onObservation: (observation, sourceId) => {
-      if (dispatchObservation(observation) && observation.telemetry.map?.name && sourceId)
-        managedSource.confirmFirstObservation(sourceId);
+    onObservation: (observation) => {
+      dispatchObservation(observation);
       options.onObservation?.(observation);
     },
     onGsiDiagnostics: (diagnostics) => {

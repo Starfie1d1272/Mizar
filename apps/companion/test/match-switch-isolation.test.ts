@@ -588,12 +588,10 @@ describe('Direct match switching & source continuity isolation', () => {
         payload,
       });
 
-    const p1 = (await post({ action: 'prepare', requestId: 'req-1' })).json() as {
-      ticket: string;
-      sourceId: string;
-    };
+    const sourceId = '11111111-1111-4111-8111-111111111111';
     const id1 = { pid: 101, created: '1', executable: 'cs2.exe' };
-    await post({ action: 'commit', ticket: p1.ticket, managedSessionIdentity: id1 });
+    const session = { action: 'session', sourceId, managedSessionIdentity: id1 };
+    expect((await post(session)).statusCode).toBe(200);
 
     coordinator.setMatchContextBinding(makeBinding(match), runtime.bindContext(match, 'online'));
     coordinator.afterRuntimeMutation(
@@ -603,28 +601,24 @@ describe('Direct match switching & source continuity isolation', () => {
 
     // Repeat commit on already-active source is strictly idempotent.
     const beforeRepeat = runtime.getCurrentState();
-    await post({ action: 'commit', ticket: p1.ticket, managedSessionIdentity: id1 });
+    expect((await post(session)).statusCode).toBe(200);
     expect(runtime.getCurrentState().programSource.generation).toBe(
       beforeRepeat.programSource.generation,
     );
     expect(runtime.getCurrentState().map.epoch).toBe(beforeRepeat.map.epoch);
 
     // Retire dead CS2 and reconnect a new managed source on map 2 (de_inferno).
-    const ret = (
-      await post({ action: 'retire', phase: 'prepare', expectedSourceId: p1.sourceId })
-    ).json() as { ticket: string };
-    await post({ action: 'retire', phase: 'settle', ticket: ret.ticket });
-    await post({ action: 'retire', phase: 'confirm', ticket: ret.ticket });
-
-    const p2 = (await post({ action: 'prepare', requestId: 'req-2' })).json() as {
-      ticket: string;
-      sourceId: string;
-    };
-    await post({
-      action: 'commit',
-      ticket: p2.ticket,
-      managedSessionIdentity: { pid: 202, created: '2', executable: 'cs2.exe' },
-    });
+    expect((await post({ action: 'forget-session', sourceId })).statusCode).toBe(200);
+    expect((await post({ action: 'forget-session', sourceId })).statusCode).toBe(200);
+    expect(
+      (
+        await post({
+          action: 'session',
+          sourceId: '22222222-2222-4222-8222-222222222222',
+          managedSessionIdentity: { pid: 202, created: '2', executable: 'cs2.exe' },
+        })
+      ).statusCode,
+    ).toBe(200);
 
     const afterReplace = runtime.getCurrentState();
     expect(afterReplace.programSource.generation).toBeGreaterThan(

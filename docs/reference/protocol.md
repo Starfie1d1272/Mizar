@@ -178,9 +178,9 @@ Companion 认领时发送 `lease: true` 启用短租约，每 15 秒向 RivalHub
 
 人工 Gameplay 选择不要求新鲜遥测，人工对阵可使用现有比赛资料；它们只切画面，不建立赛事绑定或放宽自动资格。导演可选 `gg={mapEpoch,remainingMs}` 仅表示可信终局过渡，客户端核对当前场景/执行后展示，不自行判胜或另起倒计时。
 
-Host 私有 `POST /operator/runtime/local-match-exit` 使用 `prepare/settle/confirm/invalidate` 管理一次性退出票据。Host 实际完成受管收尾并确认全机无 CS2 后才能确认，绑定比赛、制作会话和接收游标；新输入/启动/选择使资格失效。票据不持久化、不进普通视图，恢复的当前选择须重新核实；回收最终写盘仍检查引用与退出资格。
+Host 私有 `POST /operator/runtime/local-match-exit` 使用 `prepare/settle/confirm/invalidate` 管理一次性退出票据。Host 实际完成受管收尾并确认全机无 CS2 后才能确认，绑定比赛、制作会话和接收游标；同场受管来源退订时冻结最终已接收游标；任何之后的新输入、启动或选择变化使资格失效。票据不持久化、不进普通视图，恢复的当前选择须重新核实；回收最终写盘仍检查引用与退出资格。
 
-Host 私有 `POST /operator/runtime/managed-source` 使用 `prepare/commit/resume/cancel` 管理本次受管来源，并以 retire 的 `prepare/settle/confirm/abort` 收尾。退休票据只在制作会话与当前来源仍一致时复用。退休期间暂停来源提交，确认退休时清除尚未提交的来源，本地收尾失败时撤销该次票据。重启恢复按本机记录中的 `expectedSourceId` 请求退休，经过确认才清除恢复记录。
+Host 私有 `POST /operator/runtime/managed-source` 只接受稳定 `session`（来源 UUID、原生进程身份、当前比赛及制作资格）和 `forget-session`（已验证退出的来源 UUID）。重复提交同一身份或退订同一来源不推进代际；不同活动来源、过期准备资格及已退休 UUID 不得重新认领。退出退订一次性阻隔迟到来源帧、推进代际并移交同场最终接收游标；独立的本地比赛退出资格仍校验比赛、会话与游标。原生恢复清单记录待确认的同一来源，旧格式仅供升级恢复，不再创建旧票据或旁路账本。
 
 ## OBS 控制
 
