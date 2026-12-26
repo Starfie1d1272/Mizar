@@ -75,6 +75,15 @@ try {
     if (Date.now() >= deadline) throw new Error(`Companion readiness timed out: ${logs}`);
     await delay(100);
   }
+  const shellStyles = await globalThis.fetch(`${url}/product-shell.css`, {
+    signal: globalThis.AbortSignal.timeout(2000),
+  });
+  if (
+    shellStyles.status !== 200 ||
+    !shellStyles.headers.get('content-type')?.startsWith('text/css') ||
+    !/\.product-topbar\s*\{/.test(await shellStyles.text())
+  )
+    throw new Error(`The production shell stylesheet failed (HTTP ${shellStyles.status})`);
   browser = spawn(
     process.env.CHROME_BIN || 'chromium',
     [
@@ -286,5 +295,5 @@ try {
 
 if (failure) throw failure;
 console.log(
-  'Production Companion ready; main page and resource entry verified, Chromium and Companion exited cleanly.',
+  'Production Companion ready; main page, product shell stylesheet and resource entry verified, Chromium and Companion exited cleanly.',
 );

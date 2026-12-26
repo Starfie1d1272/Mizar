@@ -138,6 +138,7 @@ export function registerStaticHost(app: FastifyInstance, options: StaticHostOpti
   app.get('/index.html', async (_request, reply) =>
     sendStaticFile(reply, 'index.html', 'no-store'),
   );
+  app.get('/product-shell.css', servePublicFile);
   app.get('/web-resource-mode.json', servePublicFile);
 
   return true;
