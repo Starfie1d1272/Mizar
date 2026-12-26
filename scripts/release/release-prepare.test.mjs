@@ -12,7 +12,7 @@ async function setupRepo(t, { changelog, currentVersion = '1.13.5' }) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   await mkdir(join(dir, 'apps/desktop/src-tauri'), { recursive: true });
   await mkdir(join(dir, 'apps/desktop/installer'), { recursive: true });
-  await mkdir(join(dir, 'scripts/qualification'), { recursive: true });
+  await mkdir(join(dir, 'scripts/release'), { recursive: true });
   await writeFile(join(dir, 'CHANGELOG.md'), changelog);
   await writeFile(
     join(dir, 'apps/desktop/src-tauri/Cargo.toml'),
@@ -35,7 +35,7 @@ async function setupRepo(t, { changelog, currentVersion = '1.13.5' }) {
     `[[package]]\nname = "mizar-applier"\nversion = "${currentVersion}"\n\n[[package]]\nname = "mizar-common"\nversion = "${currentVersion}"\n\n[[package]]\nname = "mizar-launcher"\nversion = "${currentVersion}"\n\n[[package]]\nname = "serde"\nversion = "1.0.229"\n`,
   );
   await writeFile(
-    join(dir, 'scripts/qualification/update-release.json'),
+    join(dir, 'scripts/release/update-release.json'),
     `{\n  "version": "1.13.5",\n  "minimumVersion": "1.12.0",\n  "maximumVersionExclusive": "2.0.0"\n}\n`,
   );
   return dir;
@@ -57,7 +57,7 @@ test('prepareRelease promotes Unreleased for prerelease without changing update-
   });
   const dry = await prepareRelease('1.14.0-rc.1', { root: dir, dryRun: true, log: () => {} });
   assert.equal(dry.dryRun, true);
-  assert.ok(!dry.changedPaths.includes('scripts/qualification/update-release.json'));
+  assert.ok(!dry.changedPaths.includes('scripts/release/update-release.json'));
   assert.match(
     await readFile(join(dir, 'apps/desktop/src-tauri/Cargo.toml'), 'utf8'),
     /version = "1.13.5"/,
@@ -69,7 +69,7 @@ test('prepareRelease promotes Unreleased for prerelease without changing update-
   const changelog = await readFile(join(dir, 'CHANGELOG.md'), 'utf8');
   assert.match(changelog, /^## \[Unreleased\]\n\n## \[1\.14\.0-rc\.1\]/m);
   const policy = JSON.parse(
-    await readFile(join(dir, 'scripts/qualification/update-release.json'), 'utf8'),
+    await readFile(join(dir, 'scripts/release/update-release.json'), 'utf8'),
   );
   assert.equal(policy.version, '1.13.5');
 });
@@ -83,7 +83,7 @@ test('prepareRelease updates all files including update-release.json and warns w
   await prepareRelease('1.14.0', { root: dir, log: (msg) => logs.push(msg) });
   assert.ok(logs.some((line) => line.includes('预发布章节')));
   const policy = JSON.parse(
-    await readFile(join(dir, 'scripts/qualification/update-release.json'), 'utf8'),
+    await readFile(join(dir, 'scripts/release/update-release.json'), 'utf8'),
   );
   assert.equal(policy.version, '1.14.0');
   assert.equal(policy.minimumVersion, '1.12.0');

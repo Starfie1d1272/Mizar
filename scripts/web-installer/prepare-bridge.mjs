@@ -9,6 +9,6 @@ for (const name of ['install-official-pack.mjs', 'published-bootstrap.mjs', 'can
 await mkdir(join(output, 'resources/scripts'), { recursive: true });
 for (const name of ['product-runtime.mjs', 'product-logs.mjs'])
   await cp(
-    new URL(`../qualification/${name}`, import.meta.url),
+    new URL(`../build/${name}`, import.meta.url),
     join(output, 'resources/scripts', name),
   );

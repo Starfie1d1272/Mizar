@@ -109,7 +109,11 @@ jobs:
             /.cargo/
             /rust-toolchain
             /rust-toolchain.toml
-            /scripts/qualification/
+            /scripts/build/
+            /scripts/release/
+            /scripts/installer/
+            /scripts/smoke/
+            /scripts/ci/
             /scripts/architecture/windows-ipc-acl.mjs
             /scripts/web-installer/
             /config/distribution.json
@@ -194,7 +198,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path .agent-tmp -Force | Out-Null
-          node scripts/qualification/verify-update-recovery.mjs 2>&1 | Tee-Object .agent-tmp/update-recovery.log
+          node scripts/smoke/verify-update-recovery.mjs 2>&1 | Tee-Object .agent-tmp/update-recovery.log
           if ($LASTEXITCODE -ne 0) { throw 'Native update recovery verification failed' }
       - name: Preserve native verification evidence
         if: always()

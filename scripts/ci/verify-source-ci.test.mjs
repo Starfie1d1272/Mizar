@@ -77,7 +77,7 @@ test('verify-source-ci CLI --sha rejects invalid sha without creating manifest',
     () =>
       execFileSync(
         process.execPath,
-        ['scripts/qualification/verify-source-ci.mjs', '--sha', 'bad'],
+        ['scripts/ci/verify-source-ci.mjs', '--sha', 'bad'],
         {
           env: { ...process.env, GH_REPO: 'Starfie1d1272/Mizar' },
           encoding: 'utf8',

@@ -23,7 +23,7 @@ import productionGsiConfig from '../../packages/telemetry-gsi/src/production-con
 import { NODE_WIN_X64_ARCHIVE_SHA256, QUALIFICATION_NODE_VERSION } from './runtime-config.mjs';
 import { copyNodeRuntime, pruneDevelopmentFiles } from './portable-files.mjs';
 import { createBuildTimer } from './build-timings.mjs';
-import { readAppVersion, windowsBundleName } from './app-version.mjs';
+import { readAppVersion, windowsBundleName } from '../release/app-version.mjs';
 import { stageReleasedObserver } from './observer-component.mjs';
 import { stageMulnxBundle } from './mulnx-bundle.mjs';
 
@@ -33,7 +33,7 @@ const scriptDir = resolve(dirname(fileURLToPath(import.meta.url)));
 
 function usage() {
   return [
-    '用法：node scripts/qualification/build.mjs [options]',
+    '用法：node scripts/build/build.mjs [options]',
     '  --output <directory>       输出目录（默认：.agent-tmp/qualification-build）',
     '  --label <RC0|version>      可选报告名称，产品文件名由应用版本生成',
     '  --resource-mode <full|core-only>  Web 资源组装（默认：full；core-only 不可发布）',
@@ -314,7 +314,7 @@ export async function createArchive(bundleDir, outputRoot, bundleName) {
       '-NoProfile',
       '-NonInteractive',
       '-File',
-      join(scriptDir, 'create-windows-archive.ps1'),
+      join(scriptDir, '../installer/create-windows-archive.ps1'),
       '-BundleRoot',
       bundleDir,
       '-ArchivePath',

@@ -66,7 +66,7 @@ pnpm design:tokens:verify
 pnpm local-web:production-smoke
 ```
 
-如需核对便携包结构，先生成产品构建输出，再运行 `pnpm qualification:offline`。该命令复用现有构建输出、跳过 Windows Node 下载，并检查应用文件、元数据和说明。Windows 产物验证 `node scripts/qualification/product-smoke.mjs <解包目录>` 经 `Mizar.exe --gsi`，在独立 `MIZAR_STATE_ROOT` 及合成的 `game/csgo/cfg` 内检查旧配置归档、重试不覆盖备份及退出后恢复，不能证明真实 Steam 安装和运行中 GSI 已通过验收。请在空闲的 Windows 测试机执行，避免与正在使用的 3000 端口制播服务冲突。
+如需核对便携包结构，先生成产品构建输出，再运行 `pnpm qualification:offline`。该命令复用现有构建输出、跳过 Windows Node 下载，并检查应用文件、元数据和说明。Windows 产物验证 `node scripts/smoke/product-smoke.mjs <解包目录>` 经 `Mizar.exe --gsi`，在独立 `MIZAR_STATE_ROOT` 及合成的 `game/csgo/cfg` 内检查旧配置归档、重试不覆盖备份及退出后恢复，不能证明真实 Steam 安装和运行中 GSI 已通过验收。请在空闲的 Windows 测试机执行，避免与正在使用的 3000 端口制播服务冲突。
 
 PR 与 `main` 推送按 [CI 计划](../../scripts/ci/plan.mjs) 的文件差异选择构建任务。纯文档、发布与 PR 元数据工作流、Rust 和 WebInstaller 的独立改动可跳过 JS 构建。跨语言 IPC 和生命周期契约变更同时触发 JS 构建与 Windows Rust 检查。手动运行或无法取得有效差异时执行全量常规检查。`verify-update-recovery.mjs` 通过 `workflow_dispatch`（`update_recovery=true`）显式执行。
 

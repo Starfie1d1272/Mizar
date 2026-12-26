@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "predev": "pnpm -w build:packages",
-    "build": "vite build && node ../../scripts/qualification/verify-web-resources.mjs dist",
+    "build": "vite build && node ../../scripts/build/verify-web-resources.mjs dist",
     "dev": "vite --host 127.0.0.1 --port 4173",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "storybook": "storybook dev --host 127.0.0.1 --port 6006 --no-open --disable-telemetry",

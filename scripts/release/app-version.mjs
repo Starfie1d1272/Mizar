@@ -62,7 +62,7 @@ export async function readAppVersion(root = new URL('../../', import.meta.url)) 
   if (installerVersion !== appVersion) throw new Error('Cargo / Installer 应用版本不一致');
   if (/^\d+\.\d+\.\d+$/.test(appVersion)) {
     const policy = JSON.parse(
-      await readFile(new URL('scripts/qualification/update-release.json', root), 'utf8'),
+      await readFile(new URL('scripts/release/update-release.json', root), 'utf8'),
     );
     if (policy.version !== appVersion) throw new Error('正式版更新发布配置与应用版本不一致');
   }

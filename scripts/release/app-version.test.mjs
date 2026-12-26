@@ -14,7 +14,7 @@ async function createVersionFixture(
   t.after(() => rm(dir, { recursive: true, force: true }));
   await mkdir(join(dir, 'apps/desktop/src-tauri'), { recursive: true });
   await mkdir(join(dir, 'apps/desktop/installer'), { recursive: true });
-  await mkdir(join(dir, 'scripts/qualification'), { recursive: true });
+  await mkdir(join(dir, 'scripts/release'), { recursive: true });
   await writeFile(
     join(dir, 'apps/desktop/src-tauri/Cargo.toml'),
     `[package]\nname = "mizar-desktop"\nversion = "${host}"\n`,
@@ -28,7 +28,7 @@ async function createVersionFixture(
     JSON.stringify({ productName: 'Mizar', version: tauri }),
   );
   await writeFile(
-    join(dir, 'scripts/qualification/update-release.json'),
+    join(dir, 'scripts/release/update-release.json'),
     JSON.stringify({ version: policy, minimumVersion: '1.12.0', maximumVersionExclusive: '2.0.0' }),
   );
   return pathToFileURL(`${dir}/`);

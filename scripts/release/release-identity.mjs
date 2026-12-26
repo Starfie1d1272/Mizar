@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { appendFile, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { safeLogText } from './product-logs.mjs';
+import { safeLogText } from '../build/product-logs.mjs';
 
 const REPOSITORY = 'Starfie1d1272/Mizar';
 const MAIN_REF = 'refs/heads/main';

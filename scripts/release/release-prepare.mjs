@@ -109,7 +109,7 @@ export async function prepareRelease(
     ...(stablePattern.test(version)
       ? [
           {
-            rel: 'scripts/qualification/update-release.json',
+            rel: 'scripts/release/update-release.json',
             transform: (text) => `${JSON.stringify({ ...JSON.parse(text), version }, null, 2)}\n`,
           },
         ]

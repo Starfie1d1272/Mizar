@@ -95,7 +95,7 @@ export async function buildUpdateManifest(product, resourceReportPath) {
   const release = JSON.parse(await readFile(join(product, 'release-manifest.json'), 'utf8'));
   if (!/^\d+\.\d+\.\d+$/.test(release.appVersion)) return null;
   const policy = JSON.parse(
-    await readFile(join(root, 'scripts/qualification/update-release.json'), 'utf8'),
+    await readFile(join(root, 'scripts/release/update-release.json'), 'utf8'),
   );
   const distribution = JSON.parse(
     await readFile(join(product, 'distribution-manifest.json'), 'utf8'),

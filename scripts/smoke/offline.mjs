@@ -3,9 +3,9 @@ import { lstatSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-import { readAppVersion, windowsBundleName } from './app-version.mjs';
-import { isDevelopmentFile } from './portable-files.mjs';
-import { QUALIFICATION_NODE_VERSION } from './runtime-config.mjs';
+import { readAppVersion, windowsBundleName } from '../release/app-version.mjs';
+import { isDevelopmentFile } from '../build/portable-files.mjs';
+import { QUALIFICATION_NODE_VERSION } from '../build/runtime-config.mjs';
 
 const rootDir = resolve(import.meta.dirname, '../..');
 
@@ -109,7 +109,7 @@ try {
   execFileSync(
     process.execPath,
     [
-      'scripts/qualification/build.mjs',
+      'scripts/build/build.mjs',
       '--skip-build',
       '--skip-node-runtime',
       '--allow-dirty',

@@ -2,11 +2,11 @@ import { cp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { contentDigest, writeShaSums, createArchive, sha256File } from './build.mjs';
-import { verifyPayload } from './product-runtime.mjs';
-import { verifyWebResources } from './verify-web-resources.mjs';
-import { assertReleaseIdentity } from './release-identity.mjs';
-import { windowsBundleName } from './app-version.mjs';
+import { contentDigest, writeShaSums, createArchive, sha256File } from '../build/build.mjs';
+import { verifyPayload } from '../build/product-runtime.mjs';
+import { verifyWebResources } from '../build/verify-web-resources.mjs';
+import { assertReleaseIdentity } from '../release/release-identity.mjs';
+import { windowsBundleName } from '../release/app-version.mjs';
 
 async function treeBytes(root) {
   let total = 0;

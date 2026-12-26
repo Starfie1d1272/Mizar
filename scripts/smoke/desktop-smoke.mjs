@@ -8,8 +8,8 @@ import { createInterface } from 'node:readline';
 import { setTimeout, clearTimeout } from 'node:timers';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { sameRuntime, verifyPayload } from './product-runtime.mjs';
-import { PRODUCT_LOG_BYTES } from './product-logs.mjs';
+import { sameRuntime, verifyPayload } from '../build/product-runtime.mjs';
+import { PRODUCT_LOG_BYTES } from '../build/product-logs.mjs';
 
 export function assertNoNodeConsole(snapshot) {
   for (const node of snapshot.processes.filter((process) => process.packagedNode)) {
