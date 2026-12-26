@@ -18,8 +18,6 @@ const MIZAR_GSI_CFG_NAME = 'gamestate_integration_mizar.cfg';
 let active;
 function command(file, args, timeout = 60000) {
   const env = { ...process.env, MIZAR_STATE_ROOT: stateRoot };
-  // Node must not pass PowerShell 7 module search paths into Windows PowerShell 5.1.
-  if (file === 'powershell.exe') delete env.PSModulePath;
   const child = spawn(file, args, {
     cwd: root,
     windowsHide: true,
@@ -90,19 +88,10 @@ async function stop() {
   active = undefined;
   assert.equal(await health(), null);
 }
-async function powershell(script, extra = []) {
-  assert.equal(
-    await command('powershell.exe', [
-      '-NoProfile',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      join(resources, 'scripts', script),
-      ...extra,
-    ]).done,
-    0,
-  );
+async function gsi(action, ...args) {
+  assert.equal(await command(exe, ['--gsi', action, ...args]).done, 0);
 }
+
 try {
   // Use an isolated cfg directory; this does not imply real CS2 acceptance.
   const cfgDirectory = join(stateRoot, 'gsi-migration-test', 'game/csgo/cfg');
@@ -121,7 +110,7 @@ try {
     JSON.stringify({ schemaVersion: 1, cfgPath: legacyCfgPath, cfgFingerprint: 'pre-release' }),
     'utf8',
   );
-  await powershell('install-gsi.ps1', ['-Product', '-Cs2Root', cfgDirectory]);
+  await gsi('install', cfgDirectory);
   const installed = await readFile(installationPath, 'utf8');
   await assert.rejects(access(legacyCfgPath));
   assert.deepEqual(
@@ -133,8 +122,14 @@ try {
   );
   assert.doesNotMatch(installed, /legacy(?:Cfg|Backup)|hadLegacyConfig/i);
   await access(mizarCfgPath);
+  assert.ok(
+    (await readdir(join(stateRoot, 'data/gsi-preserved-originals'))).some(
+      (name) => name.endsWith(LEGACY_GSI_CFG_NAME),
+    ),
+    'legacy sender was not retained before removal',
+  );
   await writeFile(legacyCfgPath, legacyContents, 'utf8');
-  await powershell('install-gsi.ps1', ['-Product']);
+  await gsi('install', cfgDirectory);
   await assert.rejects(access(legacyCfgPath));
   assert.equal(
     await readFile(installationPath, 'utf8'),
@@ -186,19 +181,20 @@ try {
   assert.notEqual(second.product.instanceId, first.product.instanceId);
   assert.equal(await readFile(join(stateRoot, 'data/gsi-token.txt'), 'utf8'), token);
   await stop();
-  await powershell('restore-gsi.ps1', ['-Product']);
+  await gsi('restore');
   await assert.rejects(access(installationPath));
   await assert.rejects(access(legacyCfgPath));
   await assert.rejects(access(mizarCfgPath));
-  await powershell('select-cs2-installation.ps1', ['-Product', '-Cs2Root', cfgDirectory]);
   const preexisting = 'previous contents of the Mizar sender\n';
   await writeFile(mizarCfgPath, preexisting);
-  await powershell('ensure-gsi.ps1', ['-Product']);
+  await gsi('ensure', cfgDirectory);
   const generated = await readFile(mizarCfgPath, 'utf8');
   assert.match(generated, /http:\/\/127\.0\.0\.1:3000\/gsi/);
   const edited = `${generated}\n// Local edit\n`;
   await writeFile(mizarCfgPath, edited);
-  await powershell('ensure-gsi.ps1', ['-Product']);
+  assert.notEqual(await command(exe, ['--gsi', 'restore']).done, 0, 'restore overwrote a user edit');
+  assert.equal(await readFile(mizarCfgPath, 'utf8'), edited);
+  await gsi('ensure', cfgDirectory);
   assert.equal(await readFile(mizarCfgPath, 'utf8'), generated);
   const repairsRoot = join(stateRoot, 'data/gsi-repairs');
   const repairs = await readdir(repairsRoot);
@@ -207,7 +203,7 @@ try {
     await readFile(join(repairsRoot, repairs[0], `${MIZAR_GSI_CFG_NAME}.before-repair`), 'utf8'),
     edited,
   );
-  await powershell('restore-gsi.ps1', ['-Product']);
+  await gsi('restore');
   assert.equal(await readFile(mizarCfgPath, 'utf8'), preexisting);
   await rm(join(stateRoot, 'gsi-migration-test'), { recursive: true, force: true });
   const occupied = createServer((socket) => socket.destroy());

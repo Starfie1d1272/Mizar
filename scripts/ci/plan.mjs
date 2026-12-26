@@ -34,8 +34,6 @@ const NATIVE_RUST_PATHS = [
   ...RUST_BUILD_PATHS,
   'packages/protocol/src/desktop-ipc.generated.ts',
   'apps/companion/src/match-context/lifecycle-contract.json',
-  'scripts/qualification/bundle/gsi-discovery.ps1',
-  'scripts/qualification/gsi-recovery-and-discovery.test.mjs',
   'scripts/qualification/app-version.mjs',
   'scripts/architecture/windows-ipc-acl.mjs',
   '.github/workflows/ci.yml',

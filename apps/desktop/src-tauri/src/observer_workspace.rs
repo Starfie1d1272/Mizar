@@ -252,14 +252,12 @@ pub async fn observer_command(
     let allowed = match window.label() {
         "main" => true,
         "workspace-left" => action == "start-configured",
-        "tool-connection" => {
+        "tool-window" => {
             matches!(
                 action.as_str(),
                 "start-configured" | "connection-mode" | "stop"
-            ) && window
-                .url()
-                .ok()
-                .is_some_and(|url| url.path() == "/workspace/connection" && url.query().is_none())
+            ) && crate::workspace_presentation::tool_page(&window, &["/workspace/connection"])
+                && window.url().ok().is_some_and(|url| url.query().is_none())
         }
         _ => false,
     };

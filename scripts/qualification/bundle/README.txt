@@ -10,7 +10,7 @@ Mizar Windows x64 便携版
 1. 双击 Mizar.exe，进入“总览 / 比赛资料 / 播出画面 / 设置”准备中心。在“比赛”创建或选择本地比赛；连接 RivalHub 时先在“设置”授权，再到“比赛”选择赛程。
 2. 首次准备：在“设置 → 游戏数据”检测并安装 GSI；已打开 CS2 时先退出游戏，自动发现不唯一时明确选择安装目录。启动前必须已安装且无冲突，不要求此时已有新鲜游戏数据。
 3. 配置 OBS 控制连接（WebSocket）：在 OBS“工具 → WebSocket 服务器设置”启用服务器，保留身份验证；在 Mizar“设置 → OBS 连接”填写相同端口与密码，保存并测试，然后检查 / 修复 Mizar 场景。该连接供 Mizar 控制 OBS；直播平台推流地址在 OBS 中配置。Gameplay 地址为 http://127.0.0.1:3000/program。
-4. 点击“启动游戏并打开工作台”。Mizar 备份本账号视频与帧率配置，以无边框窗口、适配工作台的分辨率、默认最高画质和 60 帧／秒启动。游戏数据设置可选最高／高／中／保留原画质，以及 60／30／不限帧；中画质包含 FSR 缩放，不限帧可能导致雷达或播出卡顿。启动脚本的直接 fps_max 赋值临时采用本次上限，退出后恢复；动态脚本或 Steam 帧率冲突会提示处理。本次 Steam 启动追加 -console -allow_third_party_software -worldwide 与帧率上限，不改写已保存的 Steam 启动项或键位；第三方兼容选项可能影响信任系数。受管理期间请勿编辑启动配置。游戏已启动时入口为“打开直播工作台”；窗口失败保留游戏和准备中心，可重试。
+4. 点击“启动游戏并打开工作台”。Mizar 备份本账号视频与帧率配置，以无边框窗口、适配工作台的分辨率、默认最高画质和 60 帧／秒启动。游戏数据设置可选最高／高／中／保留原画质，以及 60／30／不限帧；中画质包含 FSR 缩放，不限帧可能导致雷达或播出卡顿。帧率上限随本次 Steam 启动传入，个人 autoexec.cfg 及引用的 CFG 保持原样；若游戏内有效上限与设定不同，可在 CS2 确认。本次 Steam 启动追加 -console -allow_third_party_software -worldwide 与帧率上限，不改写已保存的 Steam 启动项或键位；第三方兼容选项可能影响信任系数。受管理期间请勿编辑启动配置。游戏已启动时入口为“打开直播工作台”；窗口失败保留游戏和准备中心，可重试。
 5. 在 CS2 控制台输入赛事方提供的 connect <GOTV 地址>，进入观战；核对游戏数据、名单与地图。工作台“复制隐藏命令”后，在 CS2 控制台粘贴并回车，再核对 OBS 实际游戏画面、HUD 与声音，最后在 OBS 开始推流。退出工作台按钮会先安全切场、释放数据源，再关闭本次游戏并恢复配置；托盘“退出 Mizar”按同样顺序收尾并停止服务。收尾失败保留程序与游戏，可修复后重试。隐藏工作区保留制作与游戏。
 6. 反馈问题时，进入“设置 → 高级 → 运行诊断 / 导出诊断包”，点击“导出诊断包”，在原生另存为窗口保存 .json 文件。取消或保存失败可重试。包只含有界安全摘要，原始错误留在本机，不包含原始 GSI、选手资料或凭据。GSI/CS2 探测无响应时仍可导出，对应状态保持不可用。
 
@@ -28,9 +28,9 @@ HUD 与节目：
 
 备用脚本（先停止服务，再安装或恢复 GSI）：
   停止服务：powershell -ExecutionPolicy Bypass -File .\resources\scripts\stop-product.ps1
-  安装 GSI：powershell -ExecutionPolicy Bypass -File .\resources\scripts\install-gsi.ps1 -Product
-  多个 CS2 安装目录时，在安装命令后加 -Cs2Root "CS2 安装目录"。
-  恢复 GSI：powershell -ExecutionPolicy Bypass -File .\resources\scripts\restore-gsi.ps1 -Product
+  安装 GSI：.\Mizar.exe --gsi install
+  多个 CS2 安装目录时，在安装命令后加 "CS2 安装目录"。
+  恢复 GSI：.\Mizar.exe --gsi restore
 
 resources 是程序资源，不能保存运行数据。设置保存在 state\data，日志在 state\logs。
 游戏配置备份保存在 state\data\cs2-session。正常运行时“已备份”是普通状态；启动不确定或恢复失败时显示警告。异常退出后在“设置 → 游戏数据”使用“恢复配置备份”或“打开备份目录”；GSI 自身备份另由 GSI 设置管理。Steam 启动超时后保留配置备份：先取消 Steam 启动请求并确认 CS2 已关闭，再勾选确认恢复。保留未完成备份，勿手工覆盖正在运行的游戏配置。

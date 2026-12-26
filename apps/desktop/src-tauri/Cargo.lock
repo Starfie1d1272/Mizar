@@ -1886,6 +1886,7 @@ name = "mizar-desktop"
 version = "1.17.2"
 dependencies = [
  "chrono",
+ "getrandom 0.4.3",
  "regex",
  "serde",
  "serde_json",
@@ -1895,6 +1896,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "webview2-com",
  "windows",
+ "winreg",
 ]
 
 [[package]]

@@ -1,5 +1,5 @@
 //! Windows process discovery and held identity. Session transitions belong to ManagedCs2.
-use serde_json::json;
+use crate::steam_installation;
 use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
@@ -16,54 +16,6 @@ const LAUNCH_ARGS: &[&str] = &[
     "-allow_third_party_software",
     "-worldwide",
 ];
-const DISCOVERY: &str = include_str!("../../../../scripts/qualification/bundle/gsi-discovery.ps1");
-
-// Fixed scripts only: no paths supplied by the webview are interpolated as code.
-fn powershell(
-    body: &str,
-    steam: &SteamProcess,
-    expected_account: Option<u32>,
-    log: &crate::startup_log::DesktopLog,
-) -> Result<String, String> {
-    steam.validate(log)?;
-    let discovery = DISCOVERY.trim_start_matches('\u{feff}');
-    let script = format!(
-        r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
-{discovery}
-trap {{
-  [Console]::Error.WriteLine(($_ | Format-List * -Force | Out-String))
-  $code = [string]$_.Exception.Data['MizarCode']
-  if (-not $code) {{ $code = 'operation-failed' }}
-  @{{error=@{{code=$code;stage='launch'}}}} | ConvertTo-Json -Compress
-  exit 1
-}}
-$nativeSteam = $env:MIZAR_NATIVE_STEAM | ConvertFrom-Json
-{body}
-"#
-    );
-    let system = std::env::var_os("SystemRoot").ok_or("Windows 系统目录不可用。")?;
-    let executable = PathBuf::from(system).join("System32/WindowsPowerShell/v1.0/powershell.exe");
-    let mut command = Command::new(executable);
-    command
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &script,
-        ])
-        .creation_flags(0x08000000);
-    // Paths are data in a private child environment, never PowerShell source.
-    command.env(
-        "MIZAR_NATIVE_STEAM",
-        json!({"pid": steam.pid, "executable": steam.executable, "account": expected_account})
-            .to_string(),
-    );
-    let output = crate::powershell::run(command, log, "CS2 启动配置检测", Duration::from_secs(15))?;
-    steam.validate(log)?;
-    Ok(output)
-}
-
 pub(crate) fn any_cs2_running(log: &crate::startup_log::DesktopLog) -> Result<bool, String> {
     Ok(!cs2_pids(log)?.is_empty())
 }
@@ -74,14 +26,8 @@ pub(crate) struct SteamLaunch {
 }
 impl SteamLaunch {
     pub(crate) fn validate(&self, log: &crate::startup_log::DesktopLog) -> Result<(), String> {
-        let output = powershell(
-            "$context = Get-SteamLaunchContext -NativeIdentity $nativeSteam; $context | ConvertTo-Json -Compress",
-            &self.process,
-            Some(self.account),
-            log,
-        )?;
-        let value = crate::powershell::parse(log, "Steam 启动身份复核", &output)?;
-        if value["account"].as_u64() != Some(u64::from(self.account)) {
+        self.process.validate(log)?;
+        if steam_installation::active_account() != Some(self.account) {
             return Err(steam_failure(log, "steam-account-unavailable"));
         }
         Ok(())
@@ -95,48 +41,14 @@ impl SteamLaunch {
         protect_previous_console: bool,
         log: &crate::startup_log::DesktopLog,
     ) -> Result<(), String> {
-        let output = powershell(
-            r#"
-$context = Get-SteamLaunchContext -NativeIdentity $nativeSteam
-$path = Join-Path (Split-Path -Parent $context.executable) ('userdata\' + $context.account + '\config\localconfig.vdf')
-$options = ''
-if (Test-Path -LiteralPath $path -ErrorAction Stop) {
-  $file = Get-Item -LiteralPath $path -ErrorAction Stop
-  if (!$file.PSIsContainer -and $file.Length -le 8MB) {
-    $text = Get-Content -LiteralPath $path -Raw -Encoding UTF8 -ErrorAction Stop
-    $tokens = @([regex]::Matches($text, '"(?:\\.|[^"\\])*"|[{}]|//[^\r\n]*|[^\s{}"]+') | ForEach-Object { $_.Value } | Where-Object { -not $_.StartsWith('//') })
-    $data = Read-SteamVdfObject $tokens @{ Index = 0 }
-    foreach ($key in @('UserLocalConfigStore','Software','Valve','Steam','apps','730')) {
-      if ($null -eq $data) { break }
-      if ($data -isnot [hashtable]) { throw 'steam-launch-options-invalid' }
-      $data = $data[$key]
-    }
-    if ($null -ne $data) {
-      if ($data -isnot [hashtable]) { throw 'steam-launch-options-invalid' }
-      if ($data.ContainsKey('LaunchOptions')) {
-        if ($data.LaunchOptions -isnot [string] -or $data.LaunchOptions.Length -gt 65536) { throw 'steam-launch-options-invalid' }
-        $options = $data.LaunchOptions
-      }
-    }
-  } else { throw 'steam-launch-options-invalid' }
-}
-@{account=$context.account; options=$options} | ConvertTo-Json -Compress
-"#,
-            &self.process,
-            Some(self.account),
-            log,
-        )?;
-        let value = crate::powershell::parse(log, "Steam 窗口启动参数核验", &output)?;
-        if value["account"].as_u64() != Some(u64::from(self.account)) {
-            return Err(steam_failure(log, "steam-account-unavailable"));
-        }
-        check_steam_window_options(
-            value["options"]
-                .as_str()
-                .ok_or("无法核实 Steam 启动参数。")?,
-            size,
-            protect_previous_console,
-        )
+        self.validate(log)?;
+        let options = steam_installation::launch_options(&self.process.executable, self.account)
+            .map_err(|code| {
+                log.event("cs2_launch", "failure", Some(code));
+                "无法核实 Steam 启动参数，请检查 Steam 客户端后重试。".to_string()
+            })?;
+        self.validate(log)?;
+        check_steam_window_options(&options, size, protect_previous_console)
     }
 }
 
@@ -251,47 +163,22 @@ pub(crate) fn discover(
     log: &crate::startup_log::DesktopLog,
 ) -> Result<(PathBuf, PathBuf, SteamLaunch), String> {
     let steam = SteamProcess::discover(log)?;
-    let script = r#"
-$cfg = Resolve-CfgDirectory
-$game = Split-Path (Split-Path $cfg -Parent) -Parent
-$exe = Join-Path $game 'bin\win64\cs2.exe'
-if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { Stop-Cs2Discovery 'selected-path-invalid' }
-$steamContext = Get-SteamLaunchContext -NativeIdentity $nativeSteam
-$steamExe = $steamContext.executable
-$account = $steamContext.account
-$videos = @()
-foreach ($root in @(Get-UniqueSteamPaths (@((Split-Path -Parent $steamExe)) + @(Get-SteamInstallRoots)))) {
-  $candidate = Join-Path $root ('userdata\' + $account + '\730\local\cfg\cs2_video.txt')
-  if (Test-Path -LiteralPath $candidate -PathType Leaf) { $videos += (Resolve-Path -LiteralPath $candidate).Path }
-}
-$videos = @($videos | Select-Object -Unique)
-if ($videos.Count -eq 0) { Stop-Cs2Discovery 'video-config-missing' }
-if ($videos.Count -ne 1) { Stop-Cs2Discovery 'video-config-ambiguous' }
-$confirmed = Get-SteamLaunchContext -NativeIdentity $nativeSteam
-if ($confirmed.account -ne $account) { Stop-Cs2Discovery 'steam-account-unavailable' }
-@{executable=(Resolve-Path -LiteralPath $exe).Path; video=$videos[0]; account=$account} | ConvertTo-Json -Compress
-"#;
-    let output = powershell(script, &steam, None, log)?;
-    let value = crate::powershell::parse(log, "CS2 启动配置检测", &output)?;
-    let path = |key: &str| {
-        value[key]
-            .as_str()
-            .map(PathBuf::from)
-            .ok_or_else(|| "CS2 配置路径缺失。".to_string())
-    };
-    let account = value["account"]
-        .as_u64()
-        .and_then(|account| u32::try_from(account).ok())
-        .filter(|account| *account != 0)
+    let account = steam_installation::active_account()
         .ok_or_else(|| steam_failure(log, "steam-account-unavailable"))?;
-    Ok((
-        path("executable")?,
-        path("video")?,
-        SteamLaunch {
-            process: steam,
-            account,
-        },
-    ))
+    let installation = steam_installation::resolve(log, None, None).map_err(|error| {
+        log.event("cs2_launch", "failure", Some(error.code));
+        error.message()
+    })?;
+    let video = steam_installation::user_video(&steam.executable, account).map_err(|code| {
+        log.event("cs2_launch", "failure", Some(code));
+        crate::cs2_diagnostics::message(code).to_owned()
+    })?;
+    let launch = SteamLaunch {
+        process: steam,
+        account,
+    };
+    launch.validate(log)?;
+    Ok((installation.executable, video, launch))
 }
 
 #[repr(C)]

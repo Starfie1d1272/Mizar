@@ -1,7 +1,7 @@
 //! The native host selects the installation and opens the managed upstream launcher.
 use crate::companion_http::{request_with_identity, runtime_token};
 use crate::{
-    cs2_activity, gsi_host::gsi_script, managed_cs2, powershell, production_exit,
+    cs2_activity, gsi_host::native_status, managed_cs2, powershell, production_exit,
     startup_log::DesktopLog, updates,
 };
 use serde_json::{json, Value};
@@ -496,8 +496,7 @@ fn launch_operation(
     }
     let activity = app.state::<cs2_activity::Activity>();
     let _activity = activity.begin(3);
-    let output = gsi_script("gsi-status.ps1", None, Duration::from_secs(20), log)?;
-    let gsi = powershell::parse(log, "MulNX 游戏安装位置", &output)?;
+    let gsi = native_status(log)?;
     if gsi["detected"] != true
         || gsi["installed"] != true
         || gsi["conflict"] != false

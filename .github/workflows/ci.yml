@@ -132,9 +132,6 @@ jobs:
         if: needs.plan.outputs.run_native_rust == 'true'
         with:
           node-version: 26.14.0
-      - name: Verify GSI recovery and discovery regressions
-        if: needs.plan.outputs.run_native_rust == 'true'
-        run: node --test scripts/qualification/gsi-recovery-and-discovery.test.mjs
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: needs.plan.outputs.run_native_rust == 'true'
         with:

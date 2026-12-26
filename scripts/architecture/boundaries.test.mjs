@@ -12,18 +12,17 @@ test('the generated IPC capability check rejects wrong-window and missing-window
     remote: { urls: ['http://127.0.0.1:3000/*'] },
   });
   const capabilities = {
-    read: capability('preparation-status', ['main', 'workspace-dock', 'tool-connection']),
+    read: capability('preparation-status', ['main', 'workspace-dock', 'tool-window']),
     exit: capability('finish-workspace', ['main', 'workspace-dock', 'workspace-left']),
     save: capability('save-support-bundle', [
       'main',
-      'tool-diagnostics',
-      'tool-review',
+        'tool-window',
       'workspace-left',
       'workspace-dock',
     ]),
   };
   checkWindowsIpcAcl(capabilities);
-  capabilities.exit.windows.push('tool-connection');
+  capabilities.exit.windows.push('tool-window');
   assert.throws(() => checkWindowsIpcAcl(capabilities), /Unexpected windows for finish-workspace/);
   capabilities.exit.windows.pop();
   capabilities.read.windows.pop();

@@ -502,13 +502,6 @@ async function assemble({
     for (const name of [
       'start-product.ps1',
       'stop-product.ps1',
-      'common.ps1',
-      'gsi-discovery.ps1',
-      'gsi-status.ps1',
-      'select-cs2-installation.ps1',
-      'install-gsi.ps1',
-      'ensure-gsi.ps1',
-      'restore-gsi.ps1',
       'README.txt',
     ]) {
       await cp(

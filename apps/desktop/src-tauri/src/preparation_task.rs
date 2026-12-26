@@ -1234,7 +1234,12 @@ pub(crate) fn waiting_for_game() -> Result<bool, String> {
         task.entered() && task.running && !task.game && !task.cancelled() && !task.retire_requested
     }))
 }
-pub(crate) fn status() -> Result<Option<PreparationStatus>, String> {
+pub(crate) fn status(window: tauri::WebviewWindow) -> Result<Option<PreparationStatus>, String> {
+    if window.label() == "tool-window"
+        && !crate::workspace_presentation::tool_page(&window, &["/workspace/connection"])
+    {
+        return Err("请在连接页面核对准备状态。".into());
+    }
     Ok(snapshot()?.map(|task| PreparationStatus {
         cancelled: task.cancelled(),
         entered: task.entered(),

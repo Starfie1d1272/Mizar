@@ -35,13 +35,6 @@ async function assertBundleSmoke(outputRoot) {
   for (const path of [
     'resources/app/package.json',
     'resources/app/dist/server.js',
-    'resources/scripts/common.ps1',
-    'resources/scripts/gsi-discovery.ps1',
-    'resources/scripts/gsi-status.ps1',
-    'resources/scripts/select-cs2-installation.ps1',
-    'resources/scripts/install-gsi.ps1',
-    'resources/scripts/ensure-gsi.ps1',
-    'resources/scripts/restore-gsi.ps1',
     'resources/scripts/start-product.ps1',
     'resources/scripts/stop-product.ps1',
     'resources/config/gamestate_integration_mizar.cfg.template',
@@ -61,6 +54,13 @@ async function assertBundleSmoke(outputRoot) {
     'resources/scripts/verify-evidence.mjs',
     'resources/scripts/evidence',
     'resources/scripts/qualification-supervisor.mjs',
+    'resources/scripts/common.ps1',
+    'resources/scripts/gsi-discovery.ps1',
+    'resources/scripts/gsi-status.ps1',
+    'resources/scripts/select-cs2-installation.ps1',
+    'resources/scripts/install-gsi.ps1',
+    'resources/scripts/ensure-gsi.ps1',
+    'resources/scripts/restore-gsi.ps1',
   ]) {
     const entry = lstatSync(join(bundleDir, path), { throwIfNoEntry: false });
     if (entry) throw new Error('便携包仍包含已退役的入口：' + path);

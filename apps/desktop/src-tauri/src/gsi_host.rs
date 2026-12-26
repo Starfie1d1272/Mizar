@@ -1,73 +1,28 @@
-//! Host ownership of GSI script execution and preparation guards.
+//! Native GSI operations and preparation guards.
 use crate::{
-    cs2_diagnostics, managed_cs2, powershell, preparation_gate, production_exit,
+    cs2_diagnostics, gsi_installation::Gsi, managed_cs2, preparation_gate, production_exit,
     startup_log::DesktopLog,
 };
 use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Mutex,
-    time::Duration,
 };
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
 pub(crate) static GSI_OPERATION_LOCK: Mutex<()> = Mutex::new(());
 
-fn running_cs2_executable(log: &DesktopLog) -> Option<PathBuf> {
-    if let Ok(Some(record)) = crate::cs2_session::SessionStore::new(log.state_root.clone()).load() {
-        if let Some(expected) = record.process_identity() {
-            if let Ok(Some(process)) = crate::cs2_process::verified_process(Some(&expected), log) {
-                return Some(process.executable);
-            }
-        }
-    }
-    None
-}
-
-pub(crate) fn gsi_script(
-    name: &str,
-    root: Option<&Path>,
-    timeout: Duration,
-    log: &DesktopLog,
-) -> Result<String, String> {
-    let bundle = crate::host_runtime::bundle_root()?;
-    let mut command = powershell::background();
-    command
-        .args(["-ExecutionPolicy", "Bypass", "-File"])
-        .arg(bundle.join("resources/scripts").join(name))
-        .current_dir(&bundle);
-    if name != "gsi-status.ps1" {
-        command.arg("-Product");
-    }
-    if let Some(path) = root {
-        command.arg("-Cs2Root").arg(powershell::provider_path(path));
-    } else if name != "restore-gsi.ps1" {
-        if let Some(executable) = running_cs2_executable(log) {
-            command.env(
-                "MIZAR_RUNNING_CS2_EXE",
-                powershell::provider_path(&executable),
-            );
-        }
-    }
-    let operation = match name {
-        "gsi-status.ps1" => "CS2 与 GSI 检测",
-        "install-gsi.ps1" | "ensure-gsi.ps1" => "安装 GSI",
-        "restore-gsi.ps1" => "恢复 GSI",
-        "select-cs2-installation.ps1" => "保存 CS2 安装位置",
-        _ => "CS2 配置",
-    };
-    powershell::run(command, log, operation, timeout)
+pub(crate) fn native_status(log: &DesktopLog) -> Result<serde_json::Value, String> {
+    let _guard = GSI_OPERATION_LOCK
+        .lock()
+        .map_err(|_| "GSI 操作状态不可用。")?;
+    Ok(Gsi::new(log).status())
 }
 
 pub(crate) async fn status(log: DesktopLog) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = GSI_OPERATION_LOCK
-            .lock()
-            .map_err(|_| "GSI 操作状态不可用。")?;
-        let output = gsi_script("gsi-status.ps1", None, Duration::from_secs(20), &log)?;
-        let result = powershell::parse(&log, "GSI 检测", &output)?;
-        Ok(cs2_diagnostics::gsi_status(&result))
+        native_status(&log).map(|value| cs2_diagnostics::gsi_status(&value))
     })
     .await
     .map_err(|_| "GSI 状态读取失败。".to_string())?
@@ -119,16 +74,13 @@ pub(crate) async fn ensure(
                         )
                     }),
                 };
+                let gsi = Gsi::new(&log);
                 if preparation_id.is_some() {
-                    guard.commit(|| {
-                        gsi_script("ensure-gsi.ps1", None, Duration::from_secs(45), &log)
-                            .map(|_| ())
-                    })?;
+                    guard.commit(|| gsi.install(None, true))?;
                 } else {
-                    gsi_script("ensure-gsi.ps1", None, Duration::from_secs(45), &log)?;
+                    gsi.install(None, true)?;
                 }
-                let output = gsi_script("gsi-status.ps1", None, Duration::from_secs(20), &log)?;
-                let result = powershell::parse(&log, "GSI 检测", &output)?;
+                let result = gsi.status();
                 if preparation_id.is_some() {
                     guard.check()?;
                 }
@@ -191,17 +143,13 @@ pub(crate) async fn configure(
                 } else {
                     None
                 };
-                gsi_script(
-                    if restore {
-                        "restore-gsi.ps1"
-                    } else {
-                        "install-gsi.ps1"
-                    },
-                    root.as_deref(),
-                    Duration::from_secs(45),
-                    &app.state::<DesktopLog>(),
-                )?;
-                Ok(())
+                let log = app.state::<DesktopLog>();
+                let gsi = Gsi::new(&log);
+                if restore {
+                    gsi.restore()
+                } else {
+                    gsi.install(root.as_deref(), false)
+                }
             }
         })
         .await
@@ -273,20 +221,14 @@ pub(crate) async fn select_installation(
                         "安装位置无效。",
                     )
                 })?;
-                gsi_script(
-                    "select-cs2-installation.ps1",
-                    Some(&path),
-                    Duration::from_secs(20),
-                    &command_log,
-                )?;
-                // The installer migrates the recorded sender before writing the new one.
-                gsi_script(
-                    "ensure-gsi.ps1",
-                    Some(&path),
-                    Duration::from_secs(45),
-                    &command_log,
-                )
-                .map_err(|error| format!("已保存 CS2 安装位置，自动安装 GSI 未完成。{error}"))?;
+                let found = crate::steam_installation::from_input(&path)
+                    .map_err(|error| error.message())?;
+                crate::steam_installation::save_selection(&command_log, &found.root)?;
+                Gsi::new(&command_log)
+                    .install(Some(&found.root), true)
+                    .map_err(|error| {
+                        format!("已保存 CS2 安装位置，自动安装 GSI 未完成。{error}")
+                    })?;
                 Ok(true)
             }
         })
@@ -330,8 +272,7 @@ pub(crate) async fn open_config_directory(
                         "GSI 操作状态不可用。",
                     )
                 })?;
-                let output = gsi_script("gsi-status.ps1", None, Duration::from_secs(20), &log)?;
-                let result = powershell::parse(&log, "GSI 检测", &output)?;
+                let result = Gsi::new(&log).status();
                 let path = result["cfgPath"]
                     .as_str()
                     .map(PathBuf::from)

@@ -588,8 +588,7 @@ impl SessionStore {
         if bytes.len() > 1024 * 1024 - 16384 {
             return Err("观战恢复记录过大，未应用观战配置。".into());
         }
-        atomic_write(&self.spectator_path(), &bytes)?;
-        crate::cs2_spectator::startup_files(record, crate::cs2_spectator::StartupFiles::Apply)
+        atomic_write(&self.spectator_path(), &bytes)
     }
     pub(crate) fn mulnx_observer_unconfirmed(&self) -> Result<bool, String> {
         Ok(self.spectator_record()?.is_some_and(|record| {
@@ -658,9 +657,7 @@ impl SessionStore {
     }
     pub fn validate_spectator_launch(&self) -> Result<(), String> {
         let record = self.spectator_record()?.ok_or("观战原值备份缺失。")?;
-        crate::cs2_spectator::validate_prepared(&record)?;
-        crate::cs2_spectator::startup_files(&record, crate::cs2_spectator::StartupFiles::Validate)?;
-        Ok(())
+        crate::cs2_spectator::validate_prepared(&record)
     }
     pub fn spectator_hud_identity(&self) -> Result<Option<String>, String> {
         let record = self.spectator_record()?.ok_or("观战原值备份缺失。")?;
@@ -721,10 +718,7 @@ impl SessionStore {
                 return Err("观战恢复路径无效。".into());
             }
             // CFGs may already have been applied before Steam was submitted.
-            let startup_result = crate::cs2_spectator::startup_files(
-                &record,
-                crate::cs2_spectator::StartupFiles::Restore,
-            );
+            let startup_result = crate::cs2_spectator::restore_legacy_startup_files(&record);
             if record["version"] != 1 {
                 match record["loadAttempted"].as_bool() {
                     Some(false) => {
@@ -1274,7 +1268,7 @@ impl SessionStore {
     ) -> Result<Value, String> {
         self.check_start_recovery()?;
         let preferences = self.preferences()?;
-        let frames = cs2_frame_rate::prepare(video, executable, preferences.frame_rate_limit)?;
+        let frames = cs2_frame_rate::prepare(video, preferences.frame_rate_limit)?;
         // Video/FPS validation must finish before spectator::prepare can install a CFG.
         let mut journal = self.plan_files(video, executable, size, Some(frames.clone()))?;
         let spectator = crate::cs2_spectator::prepare(&frames, video, executable);
@@ -1282,14 +1276,6 @@ impl SessionStore {
         let result = (|| {
             match spectator {
                 Ok(record) => {
-                    let frames = cs2_frame_rate::prepare_with_observer(
-                        video,
-                        executable,
-                        preferences.frame_rate_limit,
-                        true,
-                    )?;
-                    journal["frameRateFiles"] = json!(frames);
-                    frame_files(&journal, video, executable)?;
                     // Save key originals before any startup CFG can execute our bindings.
                     self.save_new_spectator_record(&record)?;
                     journal["spectatorCfg"] = json!(true);

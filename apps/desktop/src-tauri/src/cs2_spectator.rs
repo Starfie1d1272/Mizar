@@ -651,7 +651,7 @@ pub fn check_archive(video: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Preserve FPS/video values; startup CFGs only receive a temporary final exec.
+/// Preserve FPS/video and personal startup files; use the dedicated observer CFG.
 pub(crate) fn prepare_standalone(video: &Path, executable: &Path) -> Result<Value, String> {
     let original = (|| {
         let path = video
@@ -669,25 +669,15 @@ pub(crate) fn prepare_standalone(video: &Path, executable: &Path) -> Result<Valu
         }
         Ok(original)
     })();
-    let mut record = prepare_original(
+    prepare_original(
         original.as_deref().map_err(String::clone),
         video,
         executable,
-    )?;
-    record["startupFiles"] = json!(crate::cs2_frame_rate::prepare_observer_scripts(
-        video, executable
-    )?);
-    Ok(record)
-}
-
-pub(crate) enum StartupFiles {
-    Apply,
-    Validate,
-    Restore,
+    )
 }
 
 /// Uses the spectator journal's original bytes; no additional recovery owner.
-pub(crate) fn startup_files(record: &Value, action: StartupFiles) -> Result<(), String> {
+pub(crate) fn restore_legacy_startup_files(record: &Value) -> Result<(), String> {
     let Some(files) = record.get("startupFiles") else {
         return Ok(());
     };
@@ -719,13 +709,10 @@ pub(crate) fn startup_files(record: &Value, action: StartupFiles) -> Result<(), 
         }
         let current =
             fs::read_to_string(path).map_err(|e| io_error("观战启动配置无法读取。", &e))?;
-        let target = match action {
-            StartupFiles::Apply if current == original => applied,
-            StartupFiles::Validate if current == applied => applied,
-            StartupFiles::Restore if current == original || current == applied => original,
-            _ => return Err("观战启动配置已被修改，原文件备份仍保留，请检查后重试。".into()),
-        };
-        plan.push((path, current, target));
+        if current != original && current != applied {
+            return Err("观战启动配置已被修改，原文件备份仍保留，请检查后重试。".into());
+        }
+        plan.push((path, current, original));
     }
     for (path, current, target) in plan {
         if fs::read_to_string(path).map_err(|e| io_error("观战启动配置无法复核。", &e))? != current

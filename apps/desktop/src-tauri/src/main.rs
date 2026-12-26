@@ -25,6 +25,7 @@ mod desktop_worker;
 mod entry_intent;
 mod geometry;
 mod gsi_host;
+mod gsi_installation;
 mod host_runtime;
 mod host_state;
 #[path = "../ipc_contract.rs"]
@@ -50,6 +51,7 @@ mod spectator_snapshot;
 mod startup_log;
 mod startup_recovery;
 mod startup_wait;
+mod steam_installation;
 mod support_export;
 mod updates;
 mod window_frame;
@@ -832,7 +834,6 @@ fn run_desktop(
                     window.state::<EntryIntent>().cancel_all();
                 }
                 match window.label() {
-                    "tool-review" => { let _ = window.destroy(); }
                     "main" | "workspace-left" | "workspace-dock" => window.app_handle().exit(0),
                     _ => {
                         let _ = window.hide();
@@ -1216,6 +1217,41 @@ fn main() {
         })();
         if let Err(error) = result {
             failure_dialog(&error, None);
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.first().is_some_and(|arg| arg == "--gsi") {
+        let outcome = (|| -> Result<(), String> {
+            let _owner = DesktopMutex::acquire()
+                .map_err(|error| error.to_string())?
+                .ok_or("请先关闭 Mizar，再运行 GSI 命令。")?;
+            let root = host_runtime::bundle_root()?;
+            let log = DesktopLog::new(
+                &root,
+                std::env::var_os("MIZAR_STATE_ROOT").map(PathBuf::from),
+            )
+            .map_err(|error| error.to_string())?;
+            let gsi = gsi_installation::Gsi::new(&log);
+            match args.as_slice() {
+                [_, action] if action == "install" => gsi.install(None, false),
+                [_, action, path] if action == "install" => {
+                    gsi.install(Some(Path::new(path)), false)
+                }
+                [_, action] if action == "ensure" => gsi.install(None, true),
+                [_, action, path] if action == "ensure" => gsi.install(Some(Path::new(path)), true),
+                [_, action] if action == "restore" => gsi.restore(),
+                [_, action] if action == "status" => {
+                    println!("{}", cs2_diagnostics::gsi_status(&gsi.status()));
+                    Ok(())
+                }
+                _ => {
+                    Err("用法：Mizar.exe --gsi install|ensure [CS2 路径] | restore | status".into())
+                }
+            }
+        })();
+        if let Err(error) = outcome {
+            eprintln!("{error}");
             std::process::exit(1);
         }
         return;
