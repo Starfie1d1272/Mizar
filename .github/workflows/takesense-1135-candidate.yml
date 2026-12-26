@@ -1,0 +1,40 @@
+name: TakeSense offline candidate
+on:
+  push:
+    branches: [test/takesense-1135-portable]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: db9cdda8f51373d7fe92ab123f3233da085309b8
+          persist-credentials: false
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          runtime: node@26.14.0
+          install: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: |
+            apps/desktop/src-tauri
+            apps/desktop/installer
+          key: ci
+          save-if: false
+      - run: pnpm install --frozen-lockfile
+      - name: Build isolated Core portable test package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm qualification:build --resource-mode core-only --desktop-profile ci --label TakeSenseTest --output .agent-tmp/candidate-1135
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mizar-takesense-1135-core-candidate
+          path: |
+            .agent-tmp/candidate-1135/*.zip
+            .agent-tmp/candidate-1135/*.sha256
+            .agent-tmp/candidate-1135/release-manifest.json
+          retention-days: 3
+          if-no-files-found: error
