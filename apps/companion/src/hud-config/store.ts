@@ -21,8 +21,8 @@ import {
   type HudResolvedPreset,
   type HudTheme,
 } from '@mizar/hud-config';
-import { replaceDurableJson } from '../match-context/durable-json.js';
-import { SerialCommitQueue } from '../match-context/serial-commit.js';
+import { replaceDurableJson } from '../infrastructure/durable-json.js';
+import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
 
 export type HudResourceKind = 'preset' | 'layout' | 'theme';
 export type HudResource = HudPreset | HudLayout | HudTheme;

@@ -8,8 +8,8 @@ import {
   parseScheduleWindowV1,
 } from '@mizar/protocol/context';
 
-import { durableJsonByteLength, replaceDurableJson } from './durable-json.js';
-import { SerialCommitQueue } from './serial-commit.js';
+import { durableJsonByteLength, replaceDurableJson } from '../infrastructure/durable-json.js';
+import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
 import { isPlayedMap } from './manifest-plan.js';
 import type { LocalBo3BpRules } from '@mizar/protocol/bp';
 

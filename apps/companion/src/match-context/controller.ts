@@ -14,7 +14,7 @@ import { localDocumentBindingManifest } from './local-document-adapter.js';
 import type { LocalTournamentStore } from './local-tournament-store.js';
 import type { LocalBo3BpRules } from '@mizar/protocol/bp';
 
-import { SerialCommitQueue } from './serial-commit.js';
+import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
 import type { MatchSelection, MatchSelectionStore } from './selection-store.js';
 import { isPlayedMap, sameManifestPlan } from './manifest-plan.js';
 import { SourceLoadError, sourceErrorEvidence, type SourceFailureCode } from './source-error.js';

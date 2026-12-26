@@ -5,7 +5,7 @@ import {
   type ContractDiagnostic,
 } from '@mizar/rivalhub';
 
-import { SerialCommitQueue } from './serial-commit.js';
+import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
 import { SourceLoadError } from './source-error.js';
 import {
   scheduleMatchesRequest,

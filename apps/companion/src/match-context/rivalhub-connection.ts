@@ -12,7 +12,7 @@ import {
   readReliableBody,
 } from './rivalhub-http-errors.js';
 import type { ReliableDeliveryResult } from '../output/reliable-delivery.js';
-import { SerialCommitQueue } from './serial-commit.js';
+import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
 import {
   RivalHubEventTransport,
   type RivalHubTransportSource,

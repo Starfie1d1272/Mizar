@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { FastifyInstance } from 'fastify';
 import { HUD_WIDGET_IDS } from '@mizar/hud-config';
-import { replaceDurableJson } from '../match-context/durable-json.js';
+import { replaceDurableJson } from '../infrastructure/durable-json.js';
 import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 
 export async function registerDesktopOverlayRoutes(

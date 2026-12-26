@@ -1,4 +1,4 @@
-import { SerialCommitQueue } from '../match-context/serial-commit.js';
+import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
 
 /**
  * Shared by configuration commits and resource providers. A provider must check

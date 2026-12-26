@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { PACK_LIMITS, readPackArchive } from '@mizar/broadcast-pack';
 import type { AssetRef, ResourceRef } from '@mizar/broadcast-config';
-import { SerialCommitQueue } from '../match-context/serial-commit.js';
+import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
 import { ensureDirectory, safePath } from '../resource-store/files.js';
 import { audioBytes } from '../music/archive.js';
 import type { MusicStore } from '../music/store.js';

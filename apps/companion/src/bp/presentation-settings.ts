@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, readFile } from 'node:fs/promises';
 import type { FastifyInstance } from 'fastify';
-import { replaceDurableJson } from '../match-context/durable-json.js';
+import { replaceDurableJson } from '../infrastructure/durable-json.js';
 import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 
 export type BpPresentationMode = 'full' | 'compact';

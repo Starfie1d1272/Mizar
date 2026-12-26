@@ -6,7 +6,7 @@ import { readFile, unlink } from 'node:fs/promises';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { parseMatchDocumentV1 } from '@mizar/protocol/context';
-import { replaceDurableJson } from '../match-context/durable-json.js';
+import { replaceDurableJson } from '../infrastructure/durable-json.js';
 import type { MatchContextController } from '../match-context/controller.js';
 import type { ProgramRuntime } from '../runtime/program-runtime.js';
 import type { ProgramSceneController } from '../program-scenes/controller.js';

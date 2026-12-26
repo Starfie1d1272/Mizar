@@ -32,8 +32,8 @@ import {
   type PortableMusicConfigV1,
   type HudModule,
 } from '@mizar/broadcast-config';
-import { durableJsonByteLength, replaceDurableJson } from '../match-context/durable-json.js';
-import { SerialCommitQueue } from '../match-context/serial-commit.js';
+import { durableJsonByteLength, replaceDurableJson } from '../infrastructure/durable-json.js';
+import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
 import {
   addMissingBuiltinModules,
   BUILTIN_MODULE_IDS,
