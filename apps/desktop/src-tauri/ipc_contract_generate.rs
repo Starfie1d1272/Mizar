@@ -140,7 +140,16 @@ pub fn frontend_contract() -> String {
             } else {
                 writeln!(commands, "  {name}: {{").unwrap();
                 if stringify!($mode) == "optional" {
-                    writeln!(commands, "    args: z.strictObject({{ {} }}).optional(),", fields.join(", ")).unwrap();
+                    let inline = format!("    args: z.strictObject({{ {} }}).optional(),", fields.join(", "));
+                    if inline.len() <= 100 {
+                        writeln!(commands, "{inline}").unwrap();
+                    } else {
+                        commands.push_str("    args: z\n      .strictObject({\n");
+                        for field in fields {
+                            writeln!(commands, "        {field},").unwrap();
+                        }
+                        commands.push_str("      })\n      .optional(),\n");
+                    }
                 } else if fields.len() == 1 {
                     writeln!(commands, "    args: z.strictObject({{ {} }}),", fields[0]).unwrap();
                 } else {
