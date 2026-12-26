@@ -1,4 +1,4 @@
-import { SessionJournal, diagnosticValue } from './support/session-journal.js';
+import { SessionJournal, diagnosticValue } from './infrastructure/logging/session-journal.js';
 import { randomUUID } from 'node:crypto';
 import { SteamAvatars } from './media/steam-avatars.js';
 import { existsSync } from 'node:fs';
@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { buildApp } from './app.js';
 import { UpdateManager } from './updates/manager.js';
 import { configuredHttpOutputs } from './output/http-sink.js';
-import { RivalHubConnection } from './match-context/rivalhub-connection.js';
+import { RivalHubConnection } from './rivalhub/rivalhub-connection.js';
 import { createProgramRuntime } from './runtime/program-runtime.js';
 import { JsonSeriesProgressCheckpointStore } from './series-progress/checkpoint-store.js';
 import {
@@ -229,7 +229,23 @@ if (gsiToken === undefined || gsiToken.trim().length === 0) {
           process.env.MIZAR_OBSERVER_JOB,
         )
       : undefined;
+  const nativeAddress = process.env.MIZAR_NATIVE_CONTROL_ADDRESS;
+  const nativeToken = process.env.MIZAR_NATIVE_CONTROL_TOKEN;
+  delete process.env.MIZAR_NATIVE_CONTROL_ADDRESS;
+  delete process.env.MIZAR_NATIVE_CONTROL_TOKEN;
+  const nativePort = Number(nativeAddress?.split(':')[1]);
+  const desktopControl =
+    /^127\.0\.0\.1:\d{1,5}$/.test(nativeAddress ?? '') &&
+    nativePort > 0 &&
+    nativePort <= 65535 &&
+    /^[a-f0-9]{64}$/.test(nativeToken ?? '') &&
+    productInstance !== undefined &&
+    host === '127.0.0.1' &&
+    !localWebLanMode
+      ? { address: nativeAddress!, token: nativeToken! }
+      : undefined;
   const app = buildApp({
+    ...(desktopControl ? { desktopControl } : {}),
     observerSettingsPath: join(captureDir, '../observer-assist.json'),
     ...(workspaceObserver ? { workspaceObserver } : {}),
     ...(supportJournal ? { supportJournal } : {}),

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { URL, fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import { checkProgramBoundary } from './program-boundary.mjs';
@@ -12,18 +12,17 @@ test('the generated IPC capability check rejects wrong-window and missing-window
     remote: { urls: ['http://127.0.0.1:3000/*'] },
   });
   const capabilities = {
-    read: capability('preparation-status', ['main', 'workspace-dock', 'tool-connection']),
+    read: capability('preparation-status', ['main', 'workspace-dock', 'tool-window']),
     exit: capability('finish-workspace', ['main', 'workspace-dock', 'workspace-left']),
     save: capability('save-support-bundle', [
       'main',
-      'tool-diagnostics',
-      'tool-review',
+      'tool-window',
       'workspace-left',
       'workspace-dock',
     ]),
   };
   checkWindowsIpcAcl(capabilities);
-  capabilities.exit.windows.push('tool-connection');
+  capabilities.exit.windows.push('tool-window');
   assert.throws(() => checkWindowsIpcAcl(capabilities), /Unexpected windows for finish-workspace/);
   capabilities.exit.windows.pop();
   capabilities.read.windows.pop();
@@ -110,7 +109,7 @@ for (const [filePath, source, ruleId] of [
     'no-restricted-imports',
   ],
   ['apps/companion/src/boundary-probe.ts', "import 'cs2parser/parser';", 'no-restricted-imports'],
-  ['packages/telemetry-cstv/src/boundary-probe.ts', "import 'cs2parser';", null],
+  ['apps/companion/src/telemetry/cstv/boundary-probe.ts', "import 'cs2parser';", null],
   ['apps/web/src/boundary-probe.ts', "void import('node:fs/promises');", 'no-restricted-syntax'],
   [
     'apps/web/src/boundary-probe.ts',
@@ -127,11 +126,7 @@ for (const [filePath, source, ruleId] of [
     'export const getTauri = (window) => window.__TAURI_INTERNALS__;',
     'no-restricted-syntax',
   ],
-  [
-    'apps/web/src/workspace/desktop-transport.ts',
-    "window.__TAURI_INTERNALS__.invoke('prepare');",
-    null,
-  ],
+  ['apps/web/src/api/desktop-transport.ts', "window.__TAURI_INTERNALS__.invoke('prepare');", null],
 ]) {
   test(`ESLint ${ruleId === null ? 'allows' : 'rejects'} ${source} in ${filePath}`, async () => {
     const [result] = await eslint.lintText(source, { filePath });

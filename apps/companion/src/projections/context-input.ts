@@ -1,4 +1,4 @@
-import type { ContractDiagnostic } from '@mizar/rivalhub';
+import type { ContractDiagnostic } from '../rivalhub/contract/index.js';
 import type { MatchContext } from '@mizar/core/match-context';
 
 import {

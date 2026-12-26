@@ -3,7 +3,10 @@ use std::{collections::HashMap, sync::Mutex};
 use tauri::Manager;
 
 #[derive(Default)]
-pub struct PreparationGate(Mutex<HashMap<String, bool>>);
+pub struct PreparationGate {
+    attempts: Mutex<HashMap<String, bool>>,
+    submission: Mutex<()>,
+}
 
 impl PreparationGate {
     pub fn register_with(
@@ -11,7 +14,7 @@ impl PreparationGate {
         id: String,
         accept: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
-        let mut attempts = self.0.lock().map_err(|_| "启动取消状态不可用。")?;
+        let mut attempts = self.attempts.lock().map_err(|_| "启动取消状态不可用。")?;
         if attempts.get(&id).copied() == Some(true) {
             return Err("本次启动已取消，请重新启动工作台。".into());
         }
@@ -21,7 +24,7 @@ impl PreparationGate {
     }
 
     pub fn cancel(&self, id: &str) -> Result<(), String> {
-        let mut attempts = self.0.lock().map_err(|_| "启动取消状态不可用。")?;
+        let mut attempts = self.attempts.lock().map_err(|_| "启动取消状态不可用。")?;
         if let Some(cancelled) = attempts.get_mut(id) {
             *cancelled = true;
         }
@@ -29,7 +32,7 @@ impl PreparationGate {
     }
 
     pub fn retire(&self, id: &str) {
-        if let Ok(mut attempts) = self.0.lock() {
+        if let Ok(mut attempts) = self.attempts.lock() {
             attempts.remove(id);
         }
     }
@@ -43,7 +46,8 @@ impl PreparationGate {
         id: Option<&str>,
         action: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
-        let attempts = self.0.lock().map_err(|_| "启动取消状态不可用。")?;
+        let _submission = self.submission.lock().map_err(|_| "启动提交状态不可用。")?;
+        let attempts = self.attempts.lock().map_err(|_| "启动取消状态不可用。")?;
         if let Some(id) = id {
             match attempts.get(id).copied() {
                 Some(false) => {}
@@ -51,7 +55,10 @@ impl PreparationGate {
                 None => return Err("本次启动已失效，请重新进入工作台。".into()),
             }
         }
-        // Cancellation cannot return while this submission is in progress.
+        // The decision to submit has been made under the cancellation lock.
+        // A cancellation records the fence at once while the observed native
+        // operation settles. A subsequent submission cannot cross that fence.
+        drop(attempts);
         action()
     }
 }
@@ -145,6 +152,35 @@ pub(crate) fn preparation_ticket(app: &tauri::AppHandle, id: &str) -> Result<u64
 #[cfg(test)]
 mod tests {
     use super::PreparationGate;
+
+    #[test]
+    fn cancellation_records_a_fence_without_waiting_for_native_submission() {
+        let gate = PreparationGate::default();
+        gate.register_with("id".into(), || Ok(())).unwrap();
+        std::thread::scope(|scope| {
+            let (started, running) = std::sync::mpsc::channel();
+            let (release, unlocked) = std::sync::mpsc::channel();
+            let borrowed = &gate;
+            let native = scope.spawn(move || {
+                borrowed.commit(Some("id"), || {
+                    started.send(()).unwrap();
+                    unlocked
+                        .recv_timeout(std::time::Duration::from_secs(4))
+                        .unwrap();
+                    Ok(())
+                })
+            });
+            running
+                .recv_timeout(std::time::Duration::from_secs(4))
+                .unwrap();
+            gate.cancel("id").unwrap();
+            release.send(()).unwrap();
+            native.join().unwrap().unwrap();
+        });
+        assert!(gate
+            .commit::<()>(Some("id"), || panic!("retired submission"))
+            .is_err());
+    }
 
     #[test]
     fn cancelled_or_retired_attempts_cannot_commit_after_many_subsequent_cancels() {

@@ -1,5 +1,4 @@
 import { audioDeviceCommandSchema } from './audio-device-settings.js';
-import { preparationCancelled } from '../program-scenes/preparation-cancellation.js';
 import { z } from 'zod';
 import { createObsCaptureDiagnosticReader } from './capture-diagnostic.js';
 import {
@@ -32,7 +31,7 @@ import type { ObsRpc } from './reconcile.js';
 import { ObsCaptureWarmupError } from './capture-warmup.js';
 import { obsSceneName } from './desired-state.js';
 import { obsFindingReadiness } from './prepare-readiness.js';
-import { obsReadiness } from '../program-scenes/readiness.js';
+import { obsReadiness } from './readiness-view.js';
 
 const outputMessages: Record<ObsOutputError['code'], string> = {
   obs_output_busy: 'OBS 正在处理操作，请等待状态确认后重试。',
@@ -55,6 +54,7 @@ export function registerObsRoutes(
     readonly configStore: ObsConfigStore;
     readonly originPolicy: LocalWebOriginPolicy;
     readonly activeScene: () => ProgramSceneId;
+    readonly preparationCancelled?: (id: string) => boolean;
     readonly preparationValid: (revision: unknown) => () => boolean;
     readonly outputStartValidity?: () => () => boolean;
     readonly gameAudio?: GameAudioController;
@@ -452,7 +452,8 @@ export function registerObsRoutes(
         }
         const parsed = z.string().uuid().safeParse(body?.preparationId);
         if (!parsed.success) return reply.code(400).send({ error: 'capture_warmup_invalid' });
-        const current = () => valid() && connected() && !preparationCancelled(parsed.data);
+        const current = () =>
+          valid() && connected() && !options.preparationCancelled?.(parsed.data);
         if (!current())
           return reply
             .code(409)
@@ -657,7 +658,8 @@ export function registerObsRoutes(
       const entry = z.string().uuid().optional().safeParse(body?.preparationId);
       if (!entry.success) return reply.code(400).send({ error: 'preparation_invalid' });
       const productionValid = options.preparationValid(body?.expectedRevision);
-      const valid = () => productionValid() && (!entry.data || !preparationCancelled(entry.data));
+      const valid = () =>
+        productionValid() && (!entry.data || !options.preparationCancelled?.(entry.data));
       if (!valid())
         return reply
           .code(409)
@@ -742,7 +744,8 @@ export function registerObsRoutes(
             return reply.code(400).send({ error: 'preparation_invalid' });
           const productionValid = options.preparationValid(body?.expectedRevision);
           const valid = () =>
-            productionValid() && !(entryId?.success && preparationCancelled(entryId.data));
+            productionValid() &&
+            !(entryId?.success && options.preparationCancelled?.(entryId.data));
           const connected = () => !request.raw.aborted && !reply.raw.destroyed;
           if (action !== 'check' && (!valid() || !connected()))
             return reply.code(409).send({ message: '制作状态已变化，请刷新后重试。' });

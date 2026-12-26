@@ -9,14 +9,8 @@ import {
   type ResourceStatus,
   type StoreOptions,
 } from './contract.js';
-import {
-  assertRangeFile,
-  atomicJson,
-  ensureDirectory,
-  readJson,
-  readRangeFile,
-  safePath,
-} from './files.js';
+import { assertRangeFile, atomicJson, ensureDirectory, readJson, readRangeFile } from './files.js';
+import { safePath } from '../infrastructure/safe-path.js';
 
 interface CurrentPointer {
   version: string;

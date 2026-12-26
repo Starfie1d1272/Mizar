@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test, type TestContext } from 'node:test';
+import { test, type TestContext } from 'vitest';
 import { ObsAudioCoordinator } from '../src/obs/audio-coordinator.js';
 import { ObsAudioRouting } from '../src/obs/audio-routing.js';
 import { ObsConfigStore } from '../src/obs/config.js';
@@ -132,9 +132,9 @@ function audioGraph(captureKind = 'game_capture') {
 
 async function audioCoordinator(t: TestContext, obs: ObsRpc) {
   const directory = await mkdtemp(join(tmpdir(), 'mizar-mode-switch-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const configStore = new ObsConfigStore(join(directory, 'obs.json'));
-  t.after(() => configStore.connection.close());
+  t.onTestFinished(() => configStore.connection.close());
   const path = join(directory, 'obs.json.audio-routing.json');
   const routing = new ObsAudioRouting(path);
   let recoveryRequests = 0;
@@ -335,7 +335,7 @@ test('a restarted coordinator recovers desktop mixing from disk with no in-memor
 
 test('merges the old commentary preference once and saves only current preference fields', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-obs-audio-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'obs.json.audio-routing.json');
   const commentaryPath = join(dir, 'obs.json.commentary.json');
   const revision = randomUUID();

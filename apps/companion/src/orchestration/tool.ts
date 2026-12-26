@@ -15,7 +15,8 @@ import {
 import { join, win32 } from 'node:path';
 import { fetchJson, type FetchLike } from '../distribution/http.js';
 import { fetchVerifiedMetadata } from '../distribution/transfer.js';
-import { atomicJson, ensureDirectory, readJson, safePath } from '../resource-store/files.js';
+import { atomicJson, ensureDirectory, readJson } from '../resource-store/files.js';
+import { safePath } from '../infrastructure/safe-path.js';
 import { prepareIsolatedPack } from './prepare-pack.js';
 import { cameraSourceTreeSha256, verifyCameraConversion } from './camera-source.js';
 import { verifyIsolatedPack } from './isolated-pack.js';

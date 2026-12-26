@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { boundedBytes, fetchHttps } from '../src/distribution/http.js';
 import { getDistributionConfig, sourceOrder } from '../src/distribution/sources.js';
 import { downloadVerifiedAsset, fetchVerifiedMetadata } from '../src/distribution/transfer.js';
-import { diagnosticValue } from '../src/support/diagnostic-value.js';
+import { diagnosticValue } from '../src/infrastructure/logging/diagnostic-value.js';
 
 test('sourceOrder supports >3 sources, filters text/html, and falls back on corrupt winner', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mizar-source-order-'));
@@ -199,7 +199,10 @@ test('fetchVerifiedMetadata races proxies on official timeout and aborts slower 
 });
 
 test('fetchVerifiedMetadata decouples 8s transport timeout from verify(bytes, signal) lifetime', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  t.onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const outer = new AbortController();
   const fetcher: typeof fetch = async () =>
     new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -231,12 +234,12 @@ test('fetchVerifiedMetadata decouples 8s transport timeout from verify(bytes, si
     });
 
     await verifyEntered;
-    t.mock.timers.tick(8_500);
+    vi.advanceTimersByTime(8_500);
     assert.equal(verifyAborted, false);
-    t.mock.timers.tick(2_000);
+    vi.advanceTimersByTime(2_000);
     assert.equal(await pending, true);
   } finally {
-    t.mock.timers.reset();
+    vi.useRealTimers();
   }
 });
 

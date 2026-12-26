@@ -4,15 +4,9 @@ import { URL, pathToFileURL } from 'node:url';
 
 // Independent expectations for commands with distinct read, shutdown and filesystem grants.
 const requiredWindows = {
-  'preparation-status': ['main', 'tool-connection', 'workspace-dock'],
+  'preparation-status': ['main', 'tool-window', 'workspace-dock'],
   'finish-workspace': ['main', 'workspace-dock', 'workspace-left'],
-  'save-support-bundle': [
-    'main',
-    'tool-diagnostics',
-    'tool-review',
-    'workspace-dock',
-    'workspace-left',
-  ],
+  'save-support-bundle': ['main', 'tool-window', 'workspace-dock', 'workspace-left'],
 };
 
 export function checkWindowsIpcAcl(capabilities) {

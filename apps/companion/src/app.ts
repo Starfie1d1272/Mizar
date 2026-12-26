@@ -15,7 +15,7 @@ import { createHudConfigRuntime, registerHudRuntimeRoutes } from './hud-config/r
 import { createLocalHttpHost } from './local-web/http-host.js';
 import { registerLocalWebRuntime } from './local-web/runtime.js';
 import { defaultWebRoot } from './local-web/static-host.js';
-import { registerMatchRehearsal } from './match-context/rivals-rehearsal.js';
+import { registerMatchRehearsal } from './rivalhub/rivals-rehearsal.js';
 import { subscribeRuntimeMatchBinding } from './match-context/runtime-binding.js';
 import {
   createMatchContext,
@@ -43,6 +43,8 @@ import { ProgramDirector } from './program-scenes/director.js';
 import { connectProgramScenes, createProgramScenes } from './program-scenes/obs-scenes.js';
 import { registerProgramPresentation } from './program-scenes/presentation-routes.js';
 import { createProduction, registerProductionRoutes } from './program-scenes/production.js';
+import { registerDesktopFinishRoutes } from './program-scenes/workspace-exit.js';
+import { registerDesktopPreparationRoutes } from './program-scenes/desktop-preparation.js';
 import { registerProductionReadiness } from './program-scenes/readiness.js';
 import { ProgramChat } from './projections/program-chat.js';
 import { createProgramCueCoordinator } from './projections/program-cue-coordinator.js';
@@ -72,7 +74,7 @@ import {
   createRuntimeEvidenceStore,
 } from './support/runtime-evidence.js';
 import { registerSupportRuntime } from './support/runtime.js';
-import { diagnosticValue } from './support/session-journal.js';
+import { diagnosticValue } from './infrastructure/logging/session-journal.js';
 import { createOffRecorder } from './telemetry/capture-recorder.js';
 import { selectCstvSources } from './telemetry/cstv-source-manager.js';
 import { createObserverRuntime } from './telemetry/observer-runtime.js';
@@ -233,8 +235,6 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     httpOrigin: `http://${options.host ?? '127.0.0.1'}:${options.port ?? 3000}`,
     appVersion: options.productRuntime?.appVersion ?? 'development',
   });
-  if (options.productRuntime && confirmObsStartup)
-    registerProductStartupConfirmation(app, options.productRuntime, confirmObsStartup);
   const bpPresentationSettings = registerBpPresentationRuntime(
     app,
     options.obsConfigPath,
@@ -368,6 +368,19 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     production,
   });
   registerProductionRoutes(app, { originPolicy, production });
+  if (options.desktopControl && controlToken && originPolicy.mode === 'loopback') {
+    registerDesktopFinishRoutes(app, {
+      desktop: options.desktopControl,
+      runtimeToken: controlToken,
+      production,
+    });
+    registerDesktopPreparationRoutes(app, {
+      ...(sessionJournal ? { journal: sessionJournal } : {}),
+      desktop: options.desktopControl,
+      runtimeToken: controlToken,
+      production,
+    });
+  }
   const { localMatchExit, managedSource } = registerMatchControl(app, {
     controller: matchContextController,
     store: localTournamentStore,
@@ -456,6 +469,11 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
           record: (stage, evidence) => sessionJournal?.record(stage, evidence),
         })
       : undefined;
+  if (options.productRuntime && (confirmObsStartup || media)) {
+    registerProductStartupConfirmation(app, options.productRuntime, async () => {
+      await Promise.all([confirmObsStartup?.(), media?.broadcast.confirmStartup()]);
+    });
+  }
   registerResourceLibrary(app, {
     originPolicy: () => originPolicy,
     resources: readResources,
@@ -702,7 +720,7 @@ export function buildApp(options: CompanionAppOptions = {}): FastifyInstance {
     closeRuntime: () => programRuntime.close(),
     closeTransport: () => localWebTransport.close(),
     hudConfigStore,
-    flushBroadcastReceipts: () => media?.broadcast?.flushConsumerReceipts(),
+    flushBroadcastConfiguration: () => media?.broadcast?.waitForApply(),
     recorder,
     readBusinessJournal: () => businessJournal,
     closeSupport: support.close,

@@ -49,19 +49,10 @@ const packageBoundaries = {
     [...ui, ...server, 'zod', ...database],
     ['protocol', ...adapters, ...applications],
   ],
-  'packages/telemetry-cstv': [
-    [...ui, ...server, 'zod', ...database],
-    ['protocol', 'telemetry-gsi', ...adapters, ...applications],
-  ],
   'apps/web': [server, ['telemetry-gsi', 'rivalhub']],
-  'packages/rivalhub': [
-    ['@supabase/', ...database],
-    [],
-    { regex: String.raw`(?:^|[/\\])RivalHub[/\\]`, message: 'Use the RivalHub public contract.' },
-  ],
 };
 
-const desktopTransport = 'apps/web/src/workspace/desktop-transport.ts';
+const desktopTransport = 'apps/web/src/api/desktop-transport.ts';
 const desktopIpc = {
   selector: 'Identifier[name="__TAURI_INTERNALS__"], Literal[value="__TAURI_INTERNALS__"]',
   message: 'Call Desktop IPC through workspace/desktop-transport.ts.',
@@ -98,19 +89,14 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...recommendedTypeScriptConfigs,
   importBoundary(workspaceSources, [publicEntry, cstvParser]),
+  importBoundary(['apps/companion/src/telemetry/cstv/**/*.{ts,js}'], [publicEntry]),
   ...Object.entries(packageBoundaries).map(([directory, [external, workspaces, path]]) => {
     const packages = [...external, ...workspaces.map((name) => `@mizar/${name}`)];
     const packagePattern = {
       regex: `^(?:${packages.map((name) => (name.endsWith('/') ? name : `${name}(?:/|$)`)).join('|')})`,
       message: `Keep those dependencies outside ${directory}.`,
     };
-    const patterns = [
-      publicEntry,
-      ...(directory === 'packages/telemetry-cstv' ? [] : [cstvParser]),
-      ...(directory === 'packages/rivalhub' ? [] : [nodeOnly]),
-      packagePattern,
-      ...(path ? [path] : []),
-    ];
+    const patterns = [publicEntry, cstvParser, nodeOnly, packagePattern, ...(path ? [path] : [])];
     const boundary = importBoundary([`${directory}/${sourceFiles}`], patterns);
     return directory === 'apps/web'
       ? [
@@ -119,6 +105,61 @@ export default tseslint.config(
         ]
       : boundary;
   }),
+  importBoundary(
+    ['apps/companion/src/infrastructure/logging/**/*.{ts,js}'],
+    [
+      publicEntry,
+      {
+        regex: String.raw`^\.\./`,
+        message: 'Logging imports only its own primitives and shared protocol.',
+      },
+    ],
+  ),
+  importBoundary(
+    ['apps/companion/src/infrastructure/*.{ts,js}'],
+    [
+      publicEntry,
+      { regex: String.raw`^\.\./`, message: 'Infrastructure must not depend on business domains.' },
+    ],
+  ),
+  importBoundary(
+    ['apps/companion/src/obs/**/*.{ts,js}'],
+    [
+      publicEntry,
+      cstvParser,
+      {
+        regex: String.raw`^\.\./program-scenes(?:/|$)`,
+        message: 'OBS implements device control, not production lifecycle.',
+      },
+    ],
+  ),
+  importBoundary(
+    ['apps/web/src/api/**/*.{ts,tsx,js,jsx}'],
+    [
+      publicEntry,
+      cstvParser,
+      nodeOnly,
+      {
+        regex: String.raw`(?:^|/)(?:features|pages)(?:/|$)`,
+        message: 'API must not depend on product features or page composition.',
+      },
+    ],
+    [desktopIpc],
+    [desktopTransport],
+  ),
+  importBoundary(
+    ['apps/web/src/pages/**/*.{ts,tsx,js,jsx}'],
+    [
+      publicEntry,
+      cstvParser,
+      nodeOnly,
+      {
+        regex: String.raw`^(?:\./|\.\./pages/)[^/]+`,
+        message: 'Pages compose features, not other pages.',
+      },
+    ],
+    [desktopIpc],
+  ),
   {
     files: ['apps/web/**/*.{ts,tsx}', 'packages/hud-view/src/**/*.{ts,tsx}'],
     plugins: {

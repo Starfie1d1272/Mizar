@@ -1,14 +1,7 @@
-import { getLossBonus, resolveSnapshot } from '@cs2-toolkit/game-data';
+import { getLossBonus, getLatestSnapshot } from '@cs2-toolkit/game-data';
 import type { BombState, ObservedWeapon, RoundPhase } from '../telemetry/index.js';
 
-const gameDataResolution = resolveSnapshot({
-  mode: 'realtime',
-  allowRealtimeFallback: true,
-});
-if (gameDataResolution.snapshot === null) {
-  throw new Error('Failed to resolve @cs2-toolkit/game-data snapshot for equipment');
-}
-const gameDataSnapshot = gameDataResolution.snapshot;
+const gameDataSnapshot = getLatestSnapshot();
 
 /** Semantic catalog only. The adapter supplies these facts without asset paths. */
 export interface EquipmentMetadata {

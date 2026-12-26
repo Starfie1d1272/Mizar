@@ -296,6 +296,154 @@ it('coalesces repeated OBS connection failures in the diagnostic window', async 
   ]);
 });
 
+it('requires reconfirming changed OBS outputs and stops only the confirmed output in the production exit transaction', async () => {
+  const { ObsAdapter } = await import('../src/obs/adapter.js');
+  const { createServer } = await import('node:http');
+  const { registerDesktopFinishRoutes } = await import('../src/program-scenes/workspace-exit.js');
+  const { createProduction, registerProductionRoutes } =
+    await import('../src/program-scenes/production.js');
+  const server = await obsServer();
+  const config = await configAt(server.port);
+  const adapter = new ObsAdapter(config, browserBaseUrl);
+  const app = Fastify();
+  const runtimeToken = 'a'.repeat(64);
+  const desktopToken = 'b'.repeat(64);
+  let nativeCalls = 0;
+  let finishNative: (() => void) | undefined;
+  const desktop = createServer((request, response) => {
+    expect(request.url).toBe('/workspace/finish');
+    expect(request.headers['x-mizar-native-control']).toBe(desktopToken);
+    nativeCalls++;
+    finishNative = () => {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ finishProduction: true, message: null }));
+    };
+  });
+  await new Promise<void>((resolve) => desktop.listen(0, '127.0.0.1', resolve));
+  cleanup.push(
+    () =>
+      new Promise<void>((resolve) => {
+        desktop.closeAllConnections();
+        desktop.close(() => resolve());
+      }),
+  );
+  cleanup.push(
+    () => adapter.close(),
+    () => app.close(),
+  );
+  const production = createProduction({
+    scenes: {
+      holdAutomatic: () => {},
+      selectWaitingForExit: async () => ({ ok: true }),
+      controlValid: () => () => true,
+      get: () => ({ active: 'waiting', preparing: undefined, revision: 's' }),
+      setResourceActivationPending: () => {},
+    } as unknown as Parameters<typeof createProduction>[0]['scenes'],
+    obs: {
+      outputStatus: adapter.outputStatus.bind(adapter),
+      outputCommand: adapter.outputCommand.bind(adapter),
+      clearOutputOwnership: () => {},
+      pauseAutomatic: () => {},
+      resumeAutomatic: () => {},
+      settleAutomatic: async () => {},
+      restoreVideo: async () => {},
+      restoreProgram: async () => {},
+      startRecovery: () => {},
+    } as unknown as Parameters<typeof createProduction>[0]['obs'],
+    camera: () => undefined,
+    demo: () => undefined,
+    observer: { endProduction: () => {} } as Parameters<typeof createProduction>[0]['observer'],
+    binding: () => undefined,
+    waitForBroadcast: async () => {},
+    obsExit: { previousUnconfirmed: false, record: async () => {}, wait: async () => {} },
+    warn: () => {},
+    error: () => {},
+  });
+  await production.change({
+    action: 'enter',
+    expectedRevision: production.get().revision,
+    preparationId: null,
+  });
+  registerProductionRoutes(app, {
+    production,
+    originPolicy: { mode: 'loopback', bindHost: '127.0.0.1', allowedOrigins: [] },
+  });
+  const address = desktop.address();
+  if (!address || typeof address === 'string') throw new Error('missing test listener');
+  registerDesktopFinishRoutes(app, {
+    runtimeToken,
+    desktop: { address: '127.0.0.1:' + address.port, token: desktopToken },
+    production,
+  });
+  const outputs = await adapter.outputStatus(false);
+  const intent = {
+    expectedRevision: production.get().revision,
+    stream: { stop: true, revision: outputs.stream.revision },
+    record: { stop: false, revision: outputs.record.revision },
+  };
+  const submit = (payload: typeof intent) =>
+    app.inject({
+      method: 'POST',
+      url: '/operator/production',
+      headers: { origin: browserBaseUrl },
+      payload: {
+        action: 'finish',
+        expectedRevision: intent.expectedRevision,
+        outputIntent: payload,
+      },
+    });
+  const stale = await submit({ ...intent, record: { ...intent.record, revision: 'stale' } });
+  expect(stale.statusCode).toBe(409);
+  expect(production.get().mode).toBe('live');
+  expect(server.requests.some(({ type }) => ['StopStream', 'StopRecord'].includes(type))).toBe(
+    false,
+  );
+
+  const exit = {
+    method: 'POST' as const,
+    url: '/runtime/desktop-finish',
+    payload: {
+      expectedRevision: intent.expectedRevision,
+      ticket: 1,
+      confirmSteamCancelled: false,
+      diagnosticTaskId: null,
+      diagnosticOperationId: null,
+      diagnosticTrigger: null,
+      outputIntent: intent,
+    },
+  };
+  expect((await app.inject(exit)).statusCode).toBe(403);
+  const acceptedRequest = app
+    .inject({ ...exit, headers: { 'x-runtime-token': runtimeToken } })
+    .then((result) => result);
+  // Await the actual native HTTP receipt; completion remains blocked until its response.
+  await vi.waitFor(() => expect(nativeCalls).toBe(1));
+  expect(production.get().canEnter).toBe(false);
+  expect(production.get().mode).toBe('live');
+  expect(production.outputStartValidity()()).toBe(false);
+  expect(
+    (await app.inject({ ...exit, headers: { 'x-runtime-token': runtimeToken } })).statusCode,
+  ).toBe(409);
+  expect(
+    (
+      await production.change({
+        action: 'enter',
+        expectedRevision: intent.expectedRevision,
+        preparationId: null,
+      })
+    ).ok,
+  ).toBe(false);
+  finishNative?.();
+  const accepted = await acceptedRequest;
+  expect(accepted.statusCode).toBe(200);
+  expect(nativeCalls).toBe(1);
+  expect(production.get().mode).toBe('preparation');
+  expect(production.get().canEnter).toBe(true);
+  expect(server.requests.filter(({ type }) => ['StopStream', 'StopRecord'].includes(type))).toEqual(
+    [{ socket: 1, type: 'StopStream' }],
+  );
+});
+
 it.each(['stream', 'record'] as const)(
   'stops %s on the shared socket while preparation is waiting for an RPC',
   async (output) => {

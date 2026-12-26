@@ -136,6 +136,23 @@ fn original_files(video: &Path) -> Result<Vec<(PathBuf, Option<Vec<u8>>)>, Strin
     Ok(files)
 }
 
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RecoveryManifest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    core: Option<SessionRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spectator: Option<Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    demo_cleanup: BTreeMap<String, Value>,
+}
+
+impl RecoveryManifest {
+    fn empty(&self) -> bool {
+        self.core.is_none() && self.spectator.is_none() && self.demo_cleanup.is_empty()
+    }
+}
+
 struct StoreGuard {
     _file: fs::File,
 }
@@ -153,29 +170,6 @@ impl SessionStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err("游戏配置恢复记录不可读。请重新打开 Mizar。".into()),
         }
-    }
-
-    pub(crate) fn remember_source_retire(&self, record: &Value) -> Result<(), String> {
-        if let Some(previous) = self.pending_source_retire()? {
-            if previous["sourceId"] != record["sourceId"] {
-                return Err("已有其他游戏配置恢复待处理。请重新打开 Mizar。".into());
-            }
-            if previous["ticket"].is_string() {
-                if record["ticket"].is_null() {
-                    return Ok(());
-                }
-                if previous["ticket"] != record["ticket"]
-                    && previous["runtimeInstanceId"] == record["runtimeInstanceId"]
-                {
-                    return Err("游戏配置恢复状态已经变化。请重新打开 Mizar。".into());
-                }
-            }
-        }
-        atomic_write(
-            &self.root.join("gsi-source-retire.json"),
-            &serde_json::to_vec(record)
-                .map_err(|_| "游戏配置恢复记录无法保存。请重新打开 Mizar。")?,
-        )
     }
 
     pub(crate) fn clear_source_retire(&self) -> Result<(), String> {
@@ -238,20 +232,6 @@ impl SessionStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err("游戏配置恢复记录不可读。请重新打开 Mizar。".into()),
         }
-    }
-
-    pub(crate) fn remember_source_cancel(&self, request: &Value) -> Result<(), String> {
-        if let Some(previous) = self.pending_source_cancel()? {
-            if previous != *request {
-                return Err("已有其他游戏配置恢复待处理。请重新打开 Mizar。".into());
-            }
-            return Ok(());
-        }
-        atomic_write(
-            &self.root.join("gsi-source-cancel.json"),
-            &serde_json::to_vec(request)
-                .map_err(|_| "游戏配置恢复记录无法保存。请重新打开 Mizar。")?,
-        )
     }
 
     pub(crate) fn clear_source_cancel(&self) -> Result<(), String> {
@@ -430,9 +410,21 @@ impl SessionStore {
         }
     }
     fn acquire_write_guard(&self) -> Result<StoreGuard, String> {
-        Ok(StoreGuard {
+        let guard = StoreGuard {
             _file: crate::spectator_snapshot::acquire(&self.root)?,
-        })
+        };
+        let (manifest, legacy) = self.read_manifest()?;
+        if !legacy.is_empty() {
+            // Publish a complete manifest before retiring old sidecars. If cleanup
+            // is interrupted, the next read accepts only identical evidence.
+            self.write_manifest(&manifest)?;
+            for path in legacy {
+                fs::remove_file(path).map_err(|e| io_error("旧恢复记录未能清理，请重试。", &e))?;
+            }
+            // Best effort only: a nonempty directory retains failed old records.
+            let _ = fs::remove_dir(self.root.join("demo-playback-cleanup"));
+        }
+        Ok(guard)
     }
     pub(crate) fn full_spectator_pending(&self) -> bool {
         !fs::symlink_metadata(self.root.join("spectator-full-pending.json"))
@@ -491,24 +483,112 @@ impl SessionStore {
     fn journal_path(&self) -> PathBuf {
         self.root.join("pending.json")
     }
-    pub fn load(&self) -> Result<Option<SessionRecord>, String> {
-        match fs::File::open(self.journal_path()) {
-            Ok(file) => {
-                const MAX_JOURNAL_BYTES: usize = 4 * 1024 * 1024;
-                let mut bytes = Vec::new();
-                file.take(MAX_JOURNAL_BYTES as u64 + 1)
-                    .read_to_end(&mut bytes)
-                    .map_err(|error| io_error("无法读取 CS2 恢复记录。", &error))?;
-                if bytes.len() > MAX_JOURNAL_BYTES {
-                    return Err("CS2 恢复记录过大，请检查原配置备份。".into());
-                }
-                let value: Value = serde_json::from_slice(&bytes)
-                    .map_err(|_| "CS2 恢复记录损坏，请检查原配置备份。")?;
-                SessionRecord::from_value(value).map(Some)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(_) => Err("无法读取 CS2 恢复记录。".into()),
+    fn read_record(path: &Path, limit: usize) -> Result<Option<Value>, String> {
+        let metadata = match fs::symlink_metadata(path) {
+            Ok(value) => value,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io_error("CS2 恢复记录无法读取。", &error)),
+        };
+        crate::spectator_snapshot::check_path(path, false)?;
+        if !metadata.is_file() || metadata.len() > limit as u64 {
+            return Err("CS2 恢复记录格式或大小异常，原记录仍保留。".into());
         }
+        let bytes = read_config_bytes(path, limit)?;
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|error| json_error("CS2 恢复记录损坏，原记录仍保留。", &error))
+    }
+
+    fn manifest(&self) -> Result<RecoveryManifest, String> {
+        const MANIFEST_LIMIT: usize = 16 * 1024 * 1024;
+        Ok(
+            match Self::read_record(&self.journal_path(), MANIFEST_LIMIT)? {
+                Some(mut value) if value["schemaVersion"] == 1 => {
+                    value
+                        .as_object_mut()
+                        .ok_or("恢复清单无效。")?
+                        .remove("schemaVersion");
+                    // Validate the raw core, including explicit nulls rejected by
+                    // the old recovery reader, before serde normalizes Options.
+                    if let Some(core) = value.get("core") {
+                        SessionRecord::from_value(core.clone())?;
+                    }
+                    if value.get("spectator").is_some_and(Value::is_null) {
+                        return Err("观战恢复记录无效，原记录仍保留。".into());
+                    }
+                    serde_json::from_value(value)
+                        .map_err(|error| json_error("CS2 恢复清单损坏，原记录仍保留。", &error))?
+                }
+                Some(value) => RecoveryManifest {
+                    core: Some(SessionRecord::from_value(value)?),
+                    ..Default::default()
+                },
+                None => RecoveryManifest::default(),
+            },
+        )
+    }
+    fn read_manifest(&self) -> Result<(RecoveryManifest, Vec<PathBuf>), String> {
+        let mut manifest = self.manifest()?;
+        let mut legacy = Vec::new();
+        let spectator_path = self.root.join("spectator-recovery.json");
+        if let Ok(Some(record)) = Self::read_record(&spectator_path, 1024 * 1024) {
+            if manifest
+                .spectator
+                .as_ref()
+                .is_none_or(|value| *value == record)
+            {
+                manifest.spectator = Some(record);
+                legacy.push(spectator_path);
+            }
+        }
+        let directory = self.root.join("demo-playback-cleanup");
+        match fs::read_dir(&directory) {
+            Ok(entries) if crate::spectator_snapshot::check_path(&directory, false).is_ok() => {
+                for entry in entries.take(128).flatten() {
+                    let path = entry.path();
+                    let Ok(Some(record)) = Self::read_record(&path, 256 * 1024) else {
+                        continue;
+                    };
+                    let Ok(id) = crate::demo_test::playback_cleanup_id(&record["journal"]) else {
+                        continue;
+                    };
+                    if record["version"] == 1
+                        && path.file_name() == Some(std::ffi::OsStr::new(&format!("{id}.json")))
+                        && manifest
+                            .demo_cleanup
+                            .get(id)
+                            .is_none_or(|value| value["journal"] == record["journal"])
+                        && manifest.demo_cleanup.len() < 128
+                    {
+                        manifest.demo_cleanup.entry(id.to_owned()).or_insert(record);
+                        legacy.push(path);
+                    }
+                }
+            }
+            _ => (), // Unreadable or conflicting old entries retain their own evidence.
+        }
+        Ok((manifest, legacy))
+    }
+
+    fn write_manifest(&self, manifest: &RecoveryManifest) -> Result<(), String> {
+        if manifest.empty() {
+            match fs::remove_file(self.journal_path()) {
+                Ok(()) => return Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(io_error("恢复记录未能清理，请重试。", &error)),
+            }
+        }
+        let mut value = serde_json::to_value(manifest).map_err(|_| "CS2 恢复清单无法保存。")?;
+        value["schemaVersion"] = json!(1);
+        let bytes = serde_json::to_vec_pretty(&value).map_err(|_| "CS2 恢复清单无法保存。")?;
+        if bytes.len() > 16 * 1024 * 1024 {
+            return Err("CS2 恢复清单过大，原记录仍保留。".into());
+        }
+        atomic_write(&self.journal_path(), &bytes)
+    }
+
+    pub fn load(&self) -> Result<Option<SessionRecord>, String> {
+        Ok(self.manifest()?.core)
     }
     pub fn save(&self, value: &SessionRecord) -> Result<(), String> {
         let guard = self.acquire_write_guard()?;
@@ -516,7 +596,8 @@ impl SessionStore {
     }
     fn save_locked(&self, _guard: &StoreGuard, record: &SessionRecord) -> Result<(), String> {
         record.validate()?;
-        let previous = self.load()?;
+        let mut manifest = self.manifest()?;
+        let previous = &manifest.core;
         let full_pending = self.full_spectator_pending();
         // Ordinary sessions may continue, but cannot take over a pending full snapshot.
         if (previous.as_ref().is_some_and(|core| core.full_snapshot) && !record.full_snapshot)
@@ -526,7 +607,7 @@ impl SessionStore {
             return Err("snapshot_pending".into());
         }
         if record.full_snapshot {
-            let previous = previous.ok_or("snapshot_pending")?;
+            let previous = previous.as_ref().ok_or("snapshot_pending")?;
             let session = record
                 .session_identity()
                 .map_err(str::to_string)?
@@ -548,48 +629,47 @@ impl SessionStore {
         if bytes.len() > 4 * 1024 * 1024 {
             return Err("CS2 恢复记录过大，未修改游戏设置。".into());
         }
-        atomic_write(&self.journal_path(), &bytes)
-    }
-    fn spectator_path(&self) -> PathBuf {
-        self.root.join("spectator-recovery.json")
+        manifest.core = Some(record.clone());
+        self.write_manifest(&manifest)
     }
     pub fn spectator_pending(&self) -> bool {
-        !fs::symlink_metadata(self.spectator_path())
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        self.spectator_record()
+            .map_or(true, |record| record.is_some())
     }
     fn spectator_record(&self) -> Result<Option<Value>, String> {
-        let metadata = match fs::symlink_metadata(self.spectator_path()) {
-            Ok(value) => value,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => {
-                return Err(io_error(
-                    "观战恢复记录无法读取，请打开备份目录检查。",
-                    &error,
-                ))
-            }
-        };
-        if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 1024 * 1024
+        let legacy = Self::read_record(&self.root.join("spectator-recovery.json"), 1024 * 1024)?;
+        let current = self.manifest()?.spectator;
+        if current
+            .as_ref()
+            .zip(legacy.as_ref())
+            .is_some_and(|(current, legacy)| current != legacy)
         {
-            return Err("观战恢复记录格式或大小异常，请打开备份目录检查。".into());
+            return Err("观战恢复记录冲突，原记录仍保留。".into());
         }
-        let bytes = fs::read(self.spectator_path())
-            .map_err(|error| io_error("观战恢复记录无法读取。", &error))?;
-        if bytes.len() > 1024 * 1024 {
-            return Err("观战恢复记录过大。".into());
+        Ok(current.or(legacy))
+    }
+    fn save_spectator_record(&self, record: Option<Value>) -> Result<(), String> {
+        let mut manifest = self.manifest()?;
+        manifest.spectator = record;
+        if let Some(record) = &manifest.spectator {
+            let bytes = serde_json::to_vec_pretty(record)
+                .map_err(|e| json_error("观战备份无法保存。", &e))?;
+            if bytes.len() > 1024 * 1024 {
+                return Err("观战恢复记录过大，原记录仍保留。".into());
+            }
         }
-        serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|error| json_error("观战恢复记录损坏，请打开备份目录检查。", &error))
+        self.write_manifest(&manifest)
     }
     // Reserve space for subsequent identity and warning fields before the first write.
     fn save_new_spectator_record(&self, record: &Value) -> Result<(), String> {
-        let bytes =
-            serde_json::to_vec_pretty(record).map_err(|e| json_error("观战备份无法保存。", &e))?;
-        if bytes.len() > 1024 * 1024 - 16384 {
+        if serde_json::to_vec_pretty(record)
+            .map_err(|e| json_error("观战备份无法保存。", &e))?
+            .len()
+            > 1024 * 1024 - 16384
+        {
             return Err("观战恢复记录过大，未应用观战配置。".into());
         }
-        atomic_write(&self.spectator_path(), &bytes)?;
-        crate::cs2_spectator::startup_files(record, crate::cs2_spectator::StartupFiles::Apply)
+        self.save_spectator_record(Some(record.clone()))
     }
     pub(crate) fn mulnx_observer_unconfirmed(&self) -> Result<bool, String> {
         Ok(self.spectator_record()?.is_some_and(|record| {
@@ -606,11 +686,7 @@ impl SessionStore {
             return Err("MulNX 观战记录缺失。".into());
         }
         record["mulnx"]["optionsClean"] = json!(true);
-        atomic_write(
-            &self.spectator_path(),
-            &serde_json::to_vec_pretty(&record)
-                .map_err(|e| json_error("观战状态无法保存。", &e))?,
-        )
+        self.save_spectator_record(Some(record))
     }
     pub(crate) fn mulnx_observer_matches(
         &self,
@@ -658,9 +734,7 @@ impl SessionStore {
     }
     pub fn validate_spectator_launch(&self) -> Result<(), String> {
         let record = self.spectator_record()?.ok_or("观战原值备份缺失。")?;
-        crate::cs2_spectator::validate_prepared(&record)?;
-        crate::cs2_spectator::startup_files(&record, crate::cs2_spectator::StartupFiles::Validate)?;
-        Ok(())
+        crate::cs2_spectator::validate_prepared(&record)
     }
     pub fn spectator_hud_identity(&self) -> Result<Option<String>, String> {
         let record = self.spectator_record()?.ok_or("观战原值备份缺失。")?;
@@ -692,14 +766,9 @@ impl SessionStore {
             return Err("观战原绑定备份版本无法核实。".into());
         }
         record["loadAttempted"] = json!(attempted);
-        atomic_write(
-            &self.spectator_path(),
-            &serde_json::to_vec_pretty(&record)
-                .map_err(|e| json_error("观战加载记录无法保存。", &e))?,
-        )
+        self.save_spectator_record(Some(record))
     }
-    /// Same owner, separate durable optional-field record. No core transaction
-    /// or settings gate depends on this file. Caller must confirm CS2 has exited.
+    /// Optional-field cleanup shares the session manifest. Caller must confirm CS2 has exited.
     pub fn restore_spectator(&self) -> Result<(), String> {
         let guard = self.acquire_write_guard()?;
         self.restore_spectator_locked(&guard)
@@ -721,16 +790,12 @@ impl SessionStore {
                 return Err("观战恢复路径无效。".into());
             }
             // CFGs may already have been applied before Steam was submitted.
-            let startup_result = crate::cs2_spectator::startup_files(
-                &record,
-                crate::cs2_spectator::StartupFiles::Restore,
-            );
+            let startup_result = crate::cs2_spectator::restore_legacy_startup_files(&record);
             if record["version"] != 1 {
                 match record["loadAttempted"].as_bool() {
                     Some(false) => {
                         startup_result?;
-                        return fs::remove_file(self.spectator_path())
-                            .map_err(|e| io_error("未加载的观战备份记录未能清理，请重试。", &e));
+                        return self.save_spectator_record(None);
                     }
                     Some(true) => (),
                     None => return Err("观战加载记录无法核实，原值备份仍保留。".into()),
@@ -793,80 +858,26 @@ impl SessionStore {
             if !errors.is_empty() {
                 return Err(errors.join(" "));
             }
-            fs::remove_file(self.spectator_path())
-                .map_err(|error| io_error("观战原值已恢复，但记录未清理，请重试。", &error))
+            self.save_spectator_record(None)
         })();
         if let Err(error) = result {
             let warning = format!("观战原值尚未恢复：{error} 帧率与画质恢复不受影响；退出游戏后可重试或打开备份目录检查。");
             record["warning"] = json!(warning);
-            atomic_write(
-                &self.spectator_path(),
-                &serde_json::to_vec_pretty(&record)
-                    .map_err(|error| json_error("观战恢复诊断无法保存。", &error))?,
-            )
-            .map_err(|error| format!("{warning} 恢复诊断未能更新，原值记录仍保留：{error}"))?;
+            self.save_spectator_record(Some(record))
+                .map_err(|error| format!("{warning} 恢复诊断未能更新，原值记录仍保留：{error}"))?;
             return Err(warning);
         }
         Ok(())
     }
-    fn playback_cleanup_directory(&self) -> PathBuf {
-        self.root.join("demo-playback-cleanup")
-    }
-    // Handoff ownership before clearing the core journal. Legacy journals are
-    // supported too; if persistence fails, core restoration still proceeds and
-    // the original journal remains the durable ownership evidence.
-    fn preserve_playback_cleanup_locked(
-        &self,
-        _guard: &StoreGuard,
-        value: &Value,
-    ) -> Result<(), String> {
-        if value.get("demoPlaybackCfg").is_none() {
-            return Ok(());
-        }
-        let id = crate::demo_test::playback_cleanup_id(value)?;
-        let path = self.playback_cleanup_directory().join(format!("{id}.json"));
-        let journal = json!({"executable":value["executable"],
-            "demoTestRequestId":value["demoTestRequestId"], "demoPlaybackCfg":value["demoPlaybackCfg"], "demoPlaybackCfgError":value["demoPlaybackCfgError"]});
-        match fs::symlink_metadata(&path) {
-            Ok(_) => {
-                let previous = self.read_playback_cleanup(&path)?;
-                if previous["journal"] != journal {
-                    return Err("试播文件清理记录冲突，原记录仍保留。".into());
-                }
-                return Ok(());
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-            Err(error) => return Err(io_error("试播文件清理记录无法核实，原记录仍保留。", &error)),
-        }
-        let record = json!({"version":1,"journal":journal});
-        atomic_write(
-            &path,
-            &serde_json::to_vec_pretty(&record)
-                .map_err(|e| json_error("试播文件清理记录无法保存。", &e))?,
-        )
-    }
-    fn read_playback_cleanup(&self, path: &Path) -> Result<Value, String> {
-        let metadata =
-            fs::symlink_metadata(path).map_err(|e| io_error("试播文件清理记录无法读取。", &e))?;
-        if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 256 * 1024 {
-            return Err("试播文件清理记录格式或大小异常，原记录仍保留。".into());
-        }
-        let record: Value = serde_json::from_slice(
-            &fs::read(path).map_err(|e| io_error("试播文件清理记录无法读取。", &e))?,
-        )
-        .map_err(|e| json_error("试播文件清理记录无法解析。", &e))?;
-        let id = crate::demo_test::playback_cleanup_id(&record["journal"])?;
-        if record["version"] != 1
-            || path.file_name() != Some(std::ffi::OsStr::new(&format!("{id}.json")))
-        {
-            return Err("试播文件清理记录身份无效，原记录仍保留。".into());
-        }
-        Ok(record)
-    }
     pub fn playback_cleanup_pending(&self) -> bool {
-        match fs::read_dir(self.playback_cleanup_directory()) {
+        self.manifest()
+            .map_or(true, |manifest| !manifest.demo_cleanup.is_empty())
+            || self.legacy_playback_pending()
+    }
+    fn legacy_playback_pending(&self) -> bool {
+        match fs::read_dir(self.root.join("demo-playback-cleanup")) {
             Ok(mut entries) => entries.next().is_some(),
-            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
         }
     }
     /// Explicit retry only, after caller independently confirms no CS2 runs.
@@ -875,38 +886,31 @@ impl SessionStore {
         self.restore_playback_cleanup_locked(&guard)
     }
     fn restore_playback_cleanup_locked(&self, _guard: &StoreGuard) -> Result<(), String> {
-        let entries = match fs::read_dir(self.playback_cleanup_directory()) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(io_error("试播文件清理目录无法读取。", &e)),
-        };
+        let mut manifest = self.manifest()?;
         let mut errors = Vec::new();
-        for (index, entry) in entries.enumerate() {
-            if index >= 128 {
-                errors.push("试播文件清理记录过多，请打开备份目录检查。".into());
-                break;
-            }
-            let result = (|| {
-                let path = entry
-                    .map_err(|e| io_error("试播文件清理记录无法枚举。", &e))?
-                    .path();
-                let mut record = self.read_playback_cleanup(&path)?;
-                if let Err(error) = crate::demo_test::cleanup_playback_cfg(&record["journal"]) {
-                    record["warning"] = json!(error);
-                    atomic_write(
-                        &path,
-                        &serde_json::to_vec_pretty(&record)
-                            .map_err(|e| json_error("试播文件清理诊断无法保存。", &e))?,
-                    )
-                    .map_err(|e| format!("{error} 诊断未更新，原记录仍保留：{e}"))?;
-                    return Err(error);
+        manifest.demo_cleanup.retain(|id, record| {
+            let result = crate::demo_test::playback_cleanup_id(&record["journal"])
+                .and_then(|actual| {
+                    if actual != id.as_str() || record["version"] != 1 {
+                        return Err("试播文件清理记录身份无效，原记录仍保留。".into());
+                    }
+                    Ok(())
+                })
+                .and_then(|()| crate::demo_test::cleanup_playback_cfg(&record["journal"]));
+            match result {
+                Ok(()) => false,
+                Err(error) => {
+                    errors.push(error.clone());
+                    if record.is_object() {
+                        record["warning"] = json!(error);
+                    }
+                    true
                 }
-                fs::remove_file(path)
-                    .map_err(|e| io_error("试播文件已清理，清理记录仍待重试。", &e))
-            })();
-            if let Err(error) = result {
-                errors.push(error);
             }
+        });
+        self.write_manifest(&manifest)?;
+        if self.legacy_playback_pending() {
+            errors.push("旧试播清理记录未能核实，原记录仍保留。".into());
         }
         if errors.is_empty() {
             Ok(())
@@ -920,19 +924,38 @@ impl SessionStore {
     fn finish_core_restore_locked(
         &self,
         guard: &StoreGuard,
-        handoff: Result<(), String>,
+        value: &Value,
         spectator_error: Option<String>,
     ) -> Result<Option<String>, String> {
-        let playback_error = match handoff {
-            Ok(()) => {
-                fs::remove_file(self.journal_path())
-                    .map_err(|_| "原配置已恢复，但恢复记录尚未清理，请重试。".to_string())?;
-                self.restore_playback_cleanup_locked(guard).err()
+        let mut manifest = self.manifest()?;
+        // No cross-file handoff: retire the core and retain any unfinished Demo
+        // cleanup atomically, even if the cleanup must be retried independently.
+        if value.get("demoPlaybackCfg").is_some() {
+            let id = crate::demo_test::playback_cleanup_id(value)?;
+            let journal = json!({"executable":value["executable"],
+                "demoTestRequestId":value["demoTestRequestId"], "demoPlaybackCfg":value["demoPlaybackCfg"], "demoPlaybackCfgError":value["demoPlaybackCfgError"]});
+            if !manifest.demo_cleanup.contains_key(id) && manifest.demo_cleanup.len() >= 128 {
+                return Err("试播文件清理记录过多，请打开备份目录检查。".into());
             }
-            Err(error) => Some(format!(
-                "原画质和帧率已恢复；清理证据转存失败，原启动记录仍保留：{error}"
-            )),
-        };
+            if let Some(previous) = manifest.demo_cleanup.get(id) {
+                if previous["journal"] != journal {
+                    return Err("试播清理记录冲突，原记录仍保留。".into());
+                }
+            } else {
+                manifest
+                    .demo_cleanup
+                    .insert(id.to_owned(), json!({"version":1,"journal":journal}));
+            }
+        }
+        if !manifest
+            .core
+            .as_ref()
+            .is_some_and(|record| record.pending_source_detach.is_some())
+        {
+            manifest.core = None;
+        }
+        self.write_manifest(&manifest)?;
+        let playback_error = self.restore_playback_cleanup_locked(guard).err();
         let warnings: Vec<_> = spectator_error.into_iter().chain(playback_error).collect();
         Ok((!warnings.is_empty()).then(|| warnings.join(" ")))
     }
@@ -1178,8 +1201,9 @@ impl SessionStore {
             &self.root.join("last-selected-recovery.json"),
             &serde_json::to_vec_pretty(record).map_err(|_| "恢复记录无法保存。")?,
         )?;
-        fs::remove_file(self.journal_path())
-            .map_err(|e| io_error("设置已恢复，记录清理失败，请重试。", &e))
+        let mut manifest = self.manifest()?;
+        manifest.core = None;
+        self.write_manifest(&manifest)
     }
     pub fn prepare_preserved(
         &self,
@@ -1274,7 +1298,7 @@ impl SessionStore {
     ) -> Result<Value, String> {
         self.check_start_recovery()?;
         let preferences = self.preferences()?;
-        let frames = cs2_frame_rate::prepare(video, executable, preferences.frame_rate_limit)?;
+        let frames = cs2_frame_rate::prepare(video, preferences.frame_rate_limit)?;
         // Video/FPS validation must finish before spectator::prepare can install a CFG.
         let mut journal = self.plan_files(video, executable, size, Some(frames.clone()))?;
         let spectator = crate::cs2_spectator::prepare(&frames, video, executable);
@@ -1282,14 +1306,6 @@ impl SessionStore {
         let result = (|| {
             match spectator {
                 Ok(record) => {
-                    let frames = cs2_frame_rate::prepare_with_observer(
-                        video,
-                        executable,
-                        preferences.frame_rate_limit,
-                        true,
-                    )?;
-                    journal["frameRateFiles"] = json!(frames);
-                    frame_files(&journal, video, executable)?;
                     // Save key originals before any startup CFG can execute our bindings.
                     self.save_new_spectator_record(&record)?;
                     journal["spectatorCfg"] = json!(true);
@@ -1412,8 +1428,7 @@ impl SessionStore {
                 atomic_write,
             )?;
             if crate::spectator_snapshot::handed_off_unwritten(&self.root, &core)? {
-                let playback = self.preserve_playback_cleanup_locked(&guard, &core);
-                if let Some(warning) = self.finish_core_restore_locked(&guard, playback, None)? {
+                if let Some(warning) = self.finish_core_restore_locked(&guard, &core, None)? {
                     return Ok(Some(warning));
                 }
                 if !crate::spectator_snapshot::finish_unwritten_preparation(
@@ -1488,7 +1503,6 @@ impl SessionStore {
             self.restore_selected_backup_locked(guard, &value)?;
             return Ok(None);
         }
-        let playback_handoff = self.preserve_playback_cleanup_locked(guard, &value);
         if value["version"] == 3 {
             if value["preserveSettings"] != true
                 || [
@@ -1515,7 +1529,7 @@ impl SessionStore {
             // Video and frame settings remain untouched; spectator keys are an
             // independent bounded owner and may still need restoration.
             let spectator_error = self.restore_core_spectator_locked(guard);
-            return self.finish_core_restore_locked(guard, playback_handoff, spectator_error);
+            return self.finish_core_restore_locked(guard, &value, spectator_error);
         }
         let path = Path::new(value["video"].as_str().ok_or("CS2 恢复路径缺失。")?);
         if path.file_name().and_then(|n| n.to_str()) != Some("cs2_video.txt") || !path.is_absolute()
@@ -1605,7 +1619,7 @@ impl SessionStore {
                 None => notice.into(),
             });
         }
-        self.finish_core_restore_locked(guard, playback_handoff, warning)
+        self.finish_core_restore_locked(guard, &value, warning)
     }
 }
 
@@ -1646,4 +1660,103 @@ fn frame_files<'a>(
             Ok(validated)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "mizar-session-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            fs::create_dir_all(&root).unwrap();
+            Self(fs::canonicalize(root).unwrap())
+        }
+        fn store(&self) -> SessionStore {
+            SessionStore::new(self.0.clone())
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn legacy_sidecars_migrate_once_and_core_retirement_preserves_optional_evidence() {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        let core = json!({"version":3,"video":fixture.0.join("cs2_video.txt"),
+            "executable":fixture.0.join("game/bin/win64/cs2.exe"),"preserveSettings":true,
+            "launchAttempted":false,"unknownRecovery":"keep"});
+        atomic_write(&store.journal_path(), &serde_json::to_vec(&core).unwrap()).unwrap();
+        let legacy_spectator = store.root.join("spectator-recovery.json");
+        let spectator = json!({"version":4,"video":core["video"],"loadAttempted":false});
+        atomic_write(&legacy_spectator, &serde_json::to_vec(&spectator).unwrap()).unwrap();
+        let id = "5cb57818-96e1-4cbc-9db2-e4dd915b2b65";
+        let name = format!("mizar_demo_{id}.cfg");
+        let demo = json!({"version":1,"journal":{"executable":core["executable"],
+            "demoTestRequestId":id,"demoPlaybackCfg":{"name":name,"content":"playdemo old.dem\n"}},
+            "warning":"keep old warning"});
+        let legacy_demo = store
+            .root
+            .join("demo-playback-cleanup")
+            .join(format!("{id}.json"));
+        atomic_write(&legacy_demo, &serde_json::to_vec(&demo).unwrap()).unwrap();
+        assert_eq!(store.spectator_record().unwrap(), Some(spectator.clone()));
+        let guard = store.acquire_write_guard().unwrap();
+        assert!(!legacy_spectator.exists() && !legacy_demo.exists());
+        assert_eq!(store.manifest().unwrap().demo_cleanup[id], demo);
+        assert_eq!(
+            store.load().unwrap().unwrap().value()["unknownRecovery"],
+            "keep"
+        );
+        store.save_spectator_record(None).unwrap();
+        assert!(store.load().unwrap().is_some());
+        let user_cfg = fixture.0.join("game/csgo/cfg").join(name);
+        atomic_write(&user_cfg, b"user changed the file").unwrap();
+        let warning = store
+            .finish_core_restore_locked(&guard, &core, None)
+            .unwrap();
+        assert!(warning.unwrap().contains("试播文件清理待重试"));
+        assert_eq!(fs::read(&user_cfg).unwrap(), b"user changed the file");
+        drop(guard);
+        let reopened = fixture.store();
+        assert!(reopened.load().unwrap().is_none());
+        assert!(reopened.playback_cleanup_pending());
+        let retry = reopened.manifest().unwrap().demo_cleanup[id].clone();
+        assert_eq!(retry["journal"], demo["journal"]);
+        assert!(retry["warning"].is_string());
+        atomic_write(&user_cfg, b"playdemo old.dem\n").unwrap();
+        reopened.restore_playback_cleanup().unwrap();
+        assert!(!user_cfg.exists());
+        assert!(!reopened.playback_cleanup_pending());
+        assert!(!reopened.journal_path().exists());
+    }
+
+    #[test]
+    fn invalid_legacy_optional_record_and_core_survive_failed_migration() {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        let legacy = store.root.join("spectator-recovery.json");
+        atomic_write(&legacy, b"{invalid JSON").unwrap();
+        let damaged = br#"{"version":3,"video":"unknown"}"#;
+        atomic_write(&store.journal_path(), damaged).unwrap();
+        assert!(store.acquire_write_guard().is_err());
+        assert_eq!(fs::read(&store.journal_path()).unwrap(), damaged);
+        assert_eq!(fs::read(&legacy).unwrap(), b"{invalid JSON");
+        fs::remove_file(store.journal_path()).unwrap();
+        let _guard = store.acquire_write_guard().unwrap();
+        assert!(store.load().unwrap().is_none());
+        assert!(store.spectator_record().is_err());
+        assert_eq!(fs::read(&legacy).unwrap(), b"{invalid JSON");
+    }
 }

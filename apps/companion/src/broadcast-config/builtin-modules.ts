@@ -1,5 +1,4 @@
 import {
-  canonicalJson,
   getBuiltinLayouts,
   getBuiltinPresets,
   getBuiltinThemes,
@@ -8,12 +7,7 @@ import {
   type HudWidgetSettings,
 } from '@mizar/hud-config';
 import { BUILTIN_MUSIC_MODULE_ID } from '@mizar/broadcast-config';
-import type {
-  BroadcastConfigDocument,
-  HudModule,
-  ModuleRecord,
-  ProgramVisualConfigV1,
-} from '@mizar/broadcast-config';
+import type { HudModule, ModuleRecord, ProgramVisualConfigV1 } from '@mizar/broadcast-config';
 
 /** Stable identities are reserved for the application-provided modules. */
 export const BUILTIN_MODULE_IDS = {
@@ -26,11 +20,6 @@ export const BUILTIN_MODULE_IDS = {
   music: BUILTIN_MUSIC_MODULE_ID,
 } as const;
 export const BUILTIN_REVISION = 'fb81f5a0-9e35-4ae5-8f15-000000000007';
-const ids = new Set<string>(Object.values(BUILTIN_MODULE_IDS));
-export function isBuiltinModuleId(id: string): boolean {
-  return ids.has(id);
-}
-
 /** Preserve the old pause and chat rules until the user selects fixed placement. */
 export function legacyOverlays(
   layout: HudLayout,
@@ -98,49 +87,4 @@ export function createBuiltinModules(): ModuleRecord[] {
       origin: null,
     },
   ];
-}
-
-/** Claim unchanged legacy built-ins before adding any missing identities. */
-export function addMissingBuiltinModules(
-  document: BroadcastConfigDocument,
-  claimLegacy = true,
-): boolean {
-  const present = new Set(document.modules.map((item) => item.id));
-  let changed = false;
-  for (const registered of createBuiltinModules()) {
-    const builtin = document.modules.find((item) => item.id === registered.id) ?? registered;
-    const legacyItems = claimLegacy
-      ? document.modules.filter(
-          (item) =>
-            !isBuiltinModuleId(item.id) &&
-            item.origin === null &&
-            item.kind === builtin.kind &&
-            item.name === builtin.name &&
-            item.schemaVersion === builtin.schemaVersion &&
-            canonicalJson(item.value) === canonicalJson(builtin.value),
-        )
-      : [];
-    // Multiple identical records are ambiguous; preserve them rather than deleting copies.
-    for (const legacy of legacyItems.length === 1 ? legacyItems : []) {
-      for (const preset of document.presets)
-        for (const binding of preset.bindings)
-          if (binding.mode === 'use' && binding.moduleId === legacy.id)
-            binding.moduleId = builtin.id;
-      for (const snapshot of [document.active, document.previousActive]) {
-        if (snapshot?.sourceModuleIds?.[builtin.kind] === legacy.id) {
-          snapshot.sourceModuleIds[builtin.kind] = builtin.id;
-          if (snapshot.sourceModuleRevisions?.[builtin.kind] === legacy.revision)
-            snapshot.sourceModuleRevisions[builtin.kind] = builtin.revision;
-        }
-      }
-      document.modules.splice(document.modules.indexOf(legacy), 1);
-      changed = true;
-    }
-    if (!present.has(builtin.id)) {
-      document.modules.push(builtin);
-      present.add(builtin.id);
-      changed = true;
-    }
-  }
-  return changed;
 }

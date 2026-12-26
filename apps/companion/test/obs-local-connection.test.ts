@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { parseLocalWebSocketSettings } from '../src/obs/local-connection.js';
 
 test('reads only enabled OBS WebSocket settings and treats missing authentication data as unknown', () => {

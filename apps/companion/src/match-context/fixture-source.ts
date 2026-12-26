@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import { SourceLoadError } from './source-error.js';
-import type { ScheduleWindowRequest } from './schedule-window-request.js';
+import type { ScheduleWindowRequest } from '../rivalhub/schedule-window-request.js';
 
 export type FixtureSourceKind = 'fixture';
 

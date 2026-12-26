@@ -3,7 +3,7 @@ import { registerBroadcastMigrationStatus } from '../broadcast-config/migration-
 import type { registerBroadcastOwners } from '../broadcast-config/live-owners.js';
 import type { LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 import { defaultWebRoot } from '../local-web/static-host.js';
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import { registerHudConfigRoutes } from './controller.js';
 import { HudConfigStore } from './store.js';
 

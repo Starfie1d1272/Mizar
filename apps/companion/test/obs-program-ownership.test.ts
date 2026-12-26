@@ -696,7 +696,7 @@ it.each([false, true])(
     const real = JSON.parse(
       await readFile(
         new URL(
-          '../../web/src/program/fixtures/generated/real-program-fixtures.generated.json',
+          '../../web/src/features/program/fixtures/generated/real-program-fixtures.generated.json',
           import.meta.url,
         ),
         'utf8',

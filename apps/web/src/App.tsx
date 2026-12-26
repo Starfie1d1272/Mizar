@@ -5,70 +5,74 @@ import {
   PREPARATION_PATHS,
   PUBLIC_PROGRAM_PATHS,
 } from '@mizar/protocol/local-pages';
-import { OperatorShell } from './operator/OperatorShell';
-import { ProgramVisualFixtureNotFound } from './program/testing/ProgramVisualFixtureNotFound';
+import { OperatorShell } from './features/operator/OperatorShell';
+import { ProgramVisualFixtureNotFound } from './features/program/testing/ProgramVisualFixtureNotFound';
 
-const BpPage = lazy(() => import('./bp/BpPage').then(({ BpPage }) => ({ default: BpPage })));
+const BpPage = lazy(() => import('./pages/BpPage').then(({ BpPage }) => ({ default: BpPage })));
 const DebugPage = lazy(() =>
-  import('./debug/DebugPage').then(({ DebugPage }) => ({ default: DebugPage })),
+  import('./pages/DebugPage').then(({ DebugPage }) => ({ default: DebugPage })),
 );
 const HudConsolePage = lazy(() =>
-  import('./operator/HudConsolePage').then(({ HudConsolePage }) => ({ default: HudConsolePage })),
+  import('./pages/HudConsolePage').then(({ HudConsolePage }) => ({ default: HudConsolePage })),
 );
 const PreparationPage = lazy(() =>
-  import('./preparation/PreparationPage').then(({ PreparationPage }) => ({
+  import('./pages/PreparationPage').then(({ PreparationPage }) => ({
     default: PreparationPage,
   })),
 );
 const MatchConnectionDialog = lazy(() =>
-  import('./preparation/MatchConnectionDialog').then(({ MatchConnectionDialog }) => ({
+  import('./features/preparation/MatchConnectionDialog').then(({ MatchConnectionDialog }) => ({
     default: MatchConnectionDialog,
   })),
 );
 const ProgramRoute = lazy(() =>
-  import('./program/ProgramRoute').then(({ ProgramRoute }) => ({ default: ProgramRoute })),
+  import('./pages/ProgramRoute').then(({ ProgramRoute }) => ({ default: ProgramRoute })),
 );
 const ProgramScenePage = lazy(() =>
-  import('./program/ProgramScenePage').then(({ ProgramScenePage }) => ({
+  import('./features/program/ProgramScenePage').then(({ ProgramScenePage }) => ({
     default: ProgramScenePage,
   })),
 );
 const StatsInsertPage = lazy(() =>
-  import('./program/StatsInsertPage').then(({ StatsInsertPage }) => ({ default: StatsInsertPage })),
+  import('./pages/StatsInsertPage').then(({ StatsInsertPage }) => ({ default: StatsInsertPage })),
 );
 const ProgramVisualFixturePage = lazy(() =>
-  import('./program/testing/ProgramVisualFixturePage').then(({ ProgramVisualFixturePage }) => ({
-    default: ProgramVisualFixturePage,
-  })),
+  import('./features/program/testing/ProgramVisualFixturePage').then(
+    ({ ProgramVisualFixturePage }) => ({
+      default: ProgramVisualFixturePage,
+    }),
+  ),
 );
 const RadarVisualFixturePage = lazy(() =>
-  import('./program/testing/RadarVisualFixturePage').then(({ RadarVisualFixturePage }) => ({
-    default: RadarVisualFixturePage,
-  })),
+  import('./features/program/testing/RadarVisualFixturePage').then(
+    ({ RadarVisualFixturePage }) => ({
+      default: RadarVisualFixturePage,
+    }),
+  ),
 );
 const ResourceLibraryPage = lazy(() =>
-  import('./resource-library/ResourceLibraryPage').then(({ ResourceLibraryPage }) => ({
+  import('./pages/ResourceLibraryPage').then(({ ResourceLibraryPage }) => ({
     default: ResourceLibraryPage,
   })),
 );
 const GamePictureTool = lazy(() =>
-  import('./workspace/GamePictureTool').then(({ GamePictureTool }) => ({
+  import('./features/workspace/GamePictureTool').then(({ GamePictureTool }) => ({
     default: GamePictureTool,
   })),
 );
 const WorkspacePreview = lazy(() =>
-  import('./workspace/WorkspacePage').then(({ WorkspacePreview }) => ({
+  import('./pages/WorkspacePage').then(({ WorkspacePreview }) => ({
     default: WorkspacePreview,
   })),
 );
 const WorkspaceReview = lazy(() =>
-  import('./workspace/WorkspacePage').then(({ WorkspaceReview }) => ({ default: WorkspaceReview })),
+  import('./pages/WorkspacePage').then(({ WorkspaceReview }) => ({ default: WorkspaceReview })),
 );
 const WorkspaceLeft = lazy(() =>
-  import('./workspace/WorkspacePage').then(({ WorkspaceLeft }) => ({ default: WorkspaceLeft })),
+  import('./pages/WorkspacePage').then(({ WorkspaceLeft }) => ({ default: WorkspaceLeft })),
 );
 const WorkspaceDock = lazy(() =>
-  import('./workspace/WorkspacePage').then(({ WorkspaceDock }) => ({ default: WorkspaceDock })),
+  import('./pages/WorkspacePage').then(({ WorkspaceDock }) => ({ default: WorkspaceDock })),
 );
 
 export function App() {

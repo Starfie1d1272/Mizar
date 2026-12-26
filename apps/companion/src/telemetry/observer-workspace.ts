@@ -2,7 +2,7 @@ import { readFile, lstat, mkdir, access } from 'node:fs/promises';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { constants } from 'node:fs';
-import { safePath } from '../resource-store/files.js';
+import { safePath } from '../infrastructure/safe-path.js';
 import { performance } from 'node:perf_hooks';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -16,7 +16,7 @@ import type { ObserverSettingsStore } from './observer-settings.js';
 import { sendObserverGameCommand, observerConnectCommand } from './observer-game-control.js';
 import { MatchNameSync, matchNames } from './match-names.js';
 import { reserveObserverConnect } from './observer-connect-intent.js';
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import type { MatchContextBinding } from '../match-context/lkg-store.js';
 import observerComponent from './observer-component.json' with { type: 'json' };
 

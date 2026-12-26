@@ -9,7 +9,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
@@ -153,27 +153,10 @@ pub fn launch(path: &str, session: Option<(&str, &str)>, log: &DesktopLog) -> Re
     if !obs_executable_allowed(path) || !path.is_file() {
         return Err("未找到 OBS，请在设置中选择 obs64.exe。".into());
     }
-    let already_running = if state.child.is_some() {
-        true
-    } else {
-        let mut probe = crate::powershell::background();
-        probe.args([
-            "-Command",
-            "@(Get-Process -Name obs64 -ErrorAction SilentlyContinue).Count",
-        ]);
-        crate::powershell::run(probe, log, "OBS 进程检测", Duration::from_secs(10))?
-            .trim()
-            .parse::<u32>()
-            .map_err(|error| {
-                log.event(
-                    "obs_configuration",
-                    "process_count_parse_failed",
-                    Some(&error.to_string()),
-                );
-                "无法检查 OBS 进程。"
-            })?
-            > 0
-    };
+    let already_running = state.child.is_some()
+        || !crate::cs2_process::process_pids("obs64.exe", log)
+            .map_err(|_| "无法检查 OBS 进程。")?
+            .is_empty();
     synchronize_request(&mut state, session, log)?;
     if !already_running {
         // Keep the original handle; never infer ownership from a subsequently reused PID.
@@ -274,24 +257,14 @@ pub fn finish(session: &str, log: &DesktopLog) -> Result<Value, String> {
         if state.child.is_none() {
             return Ok(outcome("not_owned"));
         }
-        let mut probe = crate::powershell::background();
-        probe.args(["-Command", "$ErrorActionPreference='Stop'; $p=Invoke-RestMethod -Uri 'http://127.0.0.1:3000/local/v1/production' -TimeoutSec 3; $o=Invoke-RestMethod -Uri 'http://127.0.0.1:3000/local/v1/obs/outputs' -TimeoutSec 3; @{production=$p;outputs=$o}|ConvertTo-Json -Depth 6 -Compress"]);
-        let reason =
-            match crate::powershell::run(probe, log, "OBS 配置状态检测", Duration::from_secs(8))
-            {
-                Ok(text) => match serde_json::from_str::<Value>(&text) {
-                    Ok(value) => preservation_reason(&value["production"], &value["outputs"]),
-                    Err(error) => {
-                        log.event(
-                            "obs_configuration",
-                            "status_parse_failed",
-                            Some(&error.to_string()),
-                        );
-                        "unconfirmed"
-                    }
-                },
-                Err(_) => "unconfirmed",
-            };
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let get = |path| crate::companion_http::request(log, "GET", path, "", deadline);
+        let reason = match (get("/local/v1/production"), get("/local/v1/obs/outputs")) {
+            (Ok((200, production)), Ok((200, outputs))) => {
+                preservation_reason(&production, &outputs)
+            }
+            _ => "unconfirmed",
+        };
         log.event("obs_configuration", "preserved", Some(reason));
         Ok(outcome(reason))
     })();

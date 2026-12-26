@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GsiSource {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ticket: String,
     pub source_id: String,
     pub cfg_path: String,
@@ -106,6 +107,8 @@ pub(crate) struct SessionRecord {
     pub managed_source_request_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_cancel_ticket: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_source_detach: Option<String>,
     // Retain version-specific recovery evidence and extensions across launch updates.
     #[serde(flatten)]
     recovery: Map<String, Value>,

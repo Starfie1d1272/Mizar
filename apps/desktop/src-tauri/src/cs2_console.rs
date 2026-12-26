@@ -74,7 +74,6 @@ fn read_state(path: &Path) -> Result<Option<Value>, String> {
     serde_json::from_slice(&bytes).map(Some).map_err(failure)
 }
 static SETTINGS_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
-static CHAT_MIGRATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static DISABLED_ROOTS: std::sync::Mutex<std::collections::BTreeMap<PathBuf, String>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 fn disabled_marker(log: &DesktopLog) -> PathBuf {
@@ -104,7 +103,6 @@ fn marker_generation(log: &DesktopLog) -> Result<Option<String>, String> {
     String::from_utf8(bytes).map(Some).map_err(failure)
 }
 pub fn settings(log: &DesktopLog) -> Result<Value, String> {
-    migrate_chat_default(log)?;
     let memory_fence = DISABLED_ROOTS
         .lock()
         .map_err(failure)?
@@ -141,45 +139,47 @@ pub fn settings(log: &DesktopLog) -> Result<Value, String> {
     value["revocationPending"] = json!(pending);
     Ok(value)
 }
-fn migrate_chat_default(log: &DesktopLog) -> Result<(), String> {
-    let _guard = CHAT_MIGRATION.lock().map_err(failure)?;
-    let marker = log.state_root.join("chat-setting-v1.flag");
-    match checked(&marker) {
-        Ok(_) => return Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-        Err(error) => return Err(failure(error)),
-    }
-    let directory = state_directory(log);
-    fs::create_dir_all(&directory).map_err(failure)?;
-
-    // Keep the existing file and disable fence subject to the same path checks
-    // as normal reads before replacing either during the one-time migration.
-    read_state(&directory.join(SETTINGS)).map_err(failure)?;
-    marker_generation(log)?;
-    let value = json!({"version":1,"enabled":true,"generation":generation(),"changedAt":utc()});
-    crate::cs2_session::atomic_write(
-        &directory.join(SETTINGS),
-        &serde_json::to_vec(&value).map_err(failure)?,
-    )?;
-    match fs::remove_file(disabled_marker(log)) {
-        Ok(()) => (),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-        Err(error) => return Err(failure(error)),
-    }
-    DISABLED_ROOTS
-        .lock()
-        .map_err(failure)?
-        .remove(&log.state_root);
-
-    crate::cs2_session::atomic_write(&marker, b"1")?;
-    Ok(())
+#[test]
+fn existing_disabled_capture_stays_disabled_without_obsolete_marker() {
+    let root = std::env::temp_dir().join(format!(
+        "mizar-console-preference-{}-{}",
+        std::process::id(),
+        Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    ));
+    fs::create_dir_all(root.join("diagnostics")).unwrap();
+    let log = DesktopLog::new(&root, Some(root.clone())).unwrap();
+    let config_path = state_directory(&log).join(SETTINGS);
+    let old = serde_json::to_vec(&json!({
+        "version": 1, "enabled": false, "generation": "a".repeat(64)
+    }))
+    .unwrap();
+    fs::write(&config_path, &old).unwrap();
+    assert_eq!(settings(&log).unwrap()["enabled"], false);
+    assert_eq!(fs::read(&config_path).unwrap(), old);
+    let fence = "b".repeat(64);
+    fs::write(disabled_marker(&log), &fence).unwrap();
+    fs::write(
+        &config_path,
+        serde_json::to_vec(&json!({
+            "version": 1, "enabled": true, "generation": "a".repeat(64)
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let protected = settings(&log).unwrap();
+    assert_eq!(protected["enabled"], false);
+    assert_eq!(protected["generation"], fence);
+    assert_eq!(fs::read_to_string(disabled_marker(&log)).unwrap(), fence);
+    assert!(!root.join("chat-setting-v1.flag").exists());
+    drop(log);
+    fs::remove_dir_all(root).unwrap();
 }
+
 pub fn set_enabled(
     log: &DesktopLog,
     enabled: bool,
     expected_generation: Option<&str>,
 ) -> Result<Value, String> {
-    migrate_chat_default(log)?;
     let _guard = SETTINGS_WRITER.lock().map_err(failure)?;
     if !enabled {
         // A separate durable fence wins over an old enable document and over

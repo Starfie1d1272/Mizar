@@ -10,7 +10,7 @@ import {
   type ProgramPresentation,
 } from '@mizar/protocol/program-scenes';
 import type { BpSession } from '../bp/controller.js';
-import { replaceDurableJson } from '../match-context/durable-json.js';
+import { replaceDurableJson } from '../infrastructure/durable-json.js';
 import {
   sceneExecutionScope,
   sceneMatchScope,

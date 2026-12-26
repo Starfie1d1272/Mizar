@@ -33,6 +33,15 @@ macro_rules! desktop_ipc {
             message: String,
             steps: PreparationSteps,
         });
+        $object!(ExitOutputChoice {
+            stop: bool,
+            revision: Nullable(String),
+        });
+        $object!(ExitOutputIntent {
+            expected_revision: String,
+            stream: ExitOutputChoice,
+            record: ExitOutputChoice,
+        });
         $object!(WorkspaceExitStatus {
             busy: bool,
             stage: WorkspaceExitStage,
@@ -119,20 +128,20 @@ macro_rules! desktop_ipc {
                 preparation_id: String, document: String, expected_revision: Nullable(String),
                 expected_demo_request: Nullable(String), manual: bool, preserve_settings: bool,
                 external_pid: Nullable(u32), external_created: Nullable(String),
-            ] () -> Unit = crate::preparation_task::enter);
+            ] () -> Unit = crate::workspace_entry::enter);
         $command!(sync cancel_entry_intent MAIN
             (window: tauri::WebviewWindow, app: tauri::AppHandle) required [intent_id: String] ()
             -> Unit = crate::desktop_commands::cancel_entry_intent);
-        $command!(sync preparation_status PREPARATION_STATUS_WINDOWS () required [] ()
-            -> Nullable(PreparationStatus) = crate::preparation_task::status);
+        $command!(async preparation_status PREPARATION_STATUS_WINDOWS (window: tauri::WebviewWindow) required [] ()
+            -> Nullable(PreparationStatus) = crate::workspace_entry::status);
         $command!(async cancel_workspace_entry MAIN_AND_DOCK
             (app: tauri::AppHandle) required [entry_id: Nullable(String)] ()
-            -> Unit = crate::preparation_task::cancel_entry);
-        $command!(sync retry_workspace_entry MAIN_AND_DOCK (app: tauri::AppHandle) required [] ()
-            -> Unit = crate::preparation_task::retry_entry);
+            -> Unit = crate::workspace_entry::cancel_entry);
+        $command!(async retry_workspace_entry MAIN_AND_DOCK (app: tauri::AppHandle) required [] ()
+            -> Unit = crate::workspace_entry::retry_entry);
         $command!(async finish_workspace MAIN_AND_WORKSPACE
             (window: tauri::WebviewWindow, app: tauri::AppHandle)
-            optional [confirm_steam_cancelled: Optional(bool)] (
+            optional [confirm_steam_cancelled: Optional(bool), output_intent: Optional(ExitOutputIntent)] (
                 diagnostic_operation_id: Option<String>, diagnostic_task_id: Option<String>,
                 diagnostic_trigger: Option<String>,
             ) -> Unit = crate::desktop_commands::finish_workspace);
@@ -194,13 +203,13 @@ macro_rules! desktop_ipc {
             (window: tauri::WebviewWindow, app: tauri::AppHandle) optional [request_id: OptionalNullable(String)]
             (diagnostic_operation_id: Option<String>, diagnostic_task_id: Option<String>, diagnostic_trigger: Option<String>) -> Unit = crate::desktop_commands::finish_demo_test);
         $command!(async cs2_console_status SUPPORT_WINDOWS
-            (app: tauri::AppHandle) required []
+            (window: tauri::WebviewWindow, app: tauri::AppHandle) required []
             (diagnostic_operation_id: Option<String>, diagnostic_task_id: Option<String>, diagnostic_trigger: Option<String>) -> ConsoleStatus = crate::desktop_commands::cs2_console_status);
         $command!(async set_cs2_console_capture MAIN
             (app: tauri::AppHandle) required [enabled: bool, expected_generation: OptionalNullable(String)]
             (diagnostic_operation_id: Option<String>, diagnostic_task_id: Option<String>, diagnostic_trigger: Option<String>) -> ConsoleStatus = crate::desktop_commands::set_cs2_console_capture);
         $command!(async set_cs2_preferences GAME_PREFERENCES_WINDOWS
-            (app: tauri::AppHandle) required [quality_preset: QualityPreset, frame_rate_limit: FrameRateLimit, prefer_mulnx: OptionalNullable(bool)]
+            (window: tauri::WebviewWindow, app: tauri::AppHandle) required [quality_preset: QualityPreset, frame_rate_limit: FrameRateLimit, prefer_mulnx: OptionalNullable(bool)]
             (diagnostic_operation_id: Option<String>) -> Unit = crate::desktop_commands::set_cs2_preferences);
         $command!(async open_cs2_backup MAIN
             (app: tauri::AppHandle) required []
@@ -251,16 +260,16 @@ macro_rules! desktop_ipc {
             (log: tauri::State<'_, DesktopLog>) required []
             () -> GsiStatus = crate::desktop_commands::gsi_status);
         $command!(async control_cs2_frame_rate GAME_PICTURE
-            (app: tauri::AppHandle) required [action: FrameRateAction, frame_rate_limit: OptionalNullable(FrameRateLimit)]
+            (window: tauri::WebviewWindow, app: tauri::AppHandle) required [action: FrameRateAction, frame_rate_limit: OptionalNullable(FrameRateLimit)]
             (diagnostic_operation_id: Option<String>, diagnostic_task_id: Option<String>, diagnostic_trigger: Option<String>) -> FrameRateReading = crate::desktop_commands::control_cs2_frame_rate);
         $command!(async persist_diagnostic_events PRODUCT_WINDOWS
             (log: tauri::State<'_, DesktopLog>) required [events: Array(JsonValue)]
             () -> DiagnosticReceipt = crate::desktop_commands::persist_diagnostic_events);
         $command!(async save_support_bundle SUPPORT_WINDOWS
-            (app: tauri::AppHandle) required [export_id: String]
+            (window: tauri::WebviewWindow, app: tauri::AppHandle) required [export_id: String]
             (diagnostic_operation_id: Option<String>) -> bool = crate::desktop_commands::save_support_bundle);
         $command!(async save_local_logs SUPPORT_WINDOWS
-            (app: tauri::AppHandle) required []
+            (window: tauri::WebviewWindow, app: tauri::AppHandle) required []
             () -> bool = crate::desktop_commands::save_local_logs);
         $command!(async select_cs2_installation MAIN
             (app: tauri::AppHandle) required [executable: bool]

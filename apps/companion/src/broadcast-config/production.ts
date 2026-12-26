@@ -17,6 +17,9 @@ import type { CameraConfigResolver } from './camera.js';
 import type { MusicPackResources } from './music-pack-resources.js';
 import { assertSupportedProgram } from './resolver.js';
 
+const isLocalBroadcastAsset = (id: string) =>
+  id.startsWith('local:mizar-pack:') || id.startsWith('local:broadcast:');
+
 /** Built-in providers support native HUD, Pulse, local music and verified camera resources. */
 export function createProductionBroadcastDependencies(
   directory: string,
@@ -28,18 +31,17 @@ export function createProductionBroadcastDependencies(
   const references = new BroadcastReferenceQueue();
   const asset = async (ref: AssetRef) => {
     if (ref.resource.id.startsWith('local:music:')) await musicAssetPath(music, ref);
-    else if (ref.resource.id.startsWith('local:mizar-pack:') && musicPacks)
-      await musicPacks.readAsset(ref);
+    else if (isLocalBroadcastAsset(ref.resource.id) && musicPacks) await musicPacks.readAsset(ref);
     else await readAdditionalAsset(ref);
   };
   const localTrackId = async (ref: AssetRef) => {
-    if (ref.resource.id.startsWith('local:mizar-pack:') && musicPacks)
+    if (isLocalBroadcastAsset(ref.resource.id) && musicPacks)
       return musicPacks.materialize(ref, music);
     await musicAssetPath(music, ref);
     return ref.fileId;
   };
   const image = async (ref: AssetRef) => {
-    if (!ref.resource.id.startsWith('local:mizar-pack:') || !musicPacks)
+    if (!isLocalBroadcastAsset(ref.resource.id) || !musicPacks)
       throw new Error('dependency_missing');
     const owner = musicPacks as MusicPackResources & {
       readAsset?: (asset: AssetRef) => Promise<{ mediaType: string }>;
@@ -85,7 +87,7 @@ export function createProductionBroadcastDependencies(
     musicAutomaticEnabled: true,
     references,
     isDeleting: (ref) =>
-      ref.id.startsWith('local:music:') || (ref.id.startsWith('local:mizar-pack:') && musicPacks)
+      ref.id.startsWith('local:music:') || (isLocalBroadcastAsset(ref.id) && musicPacks)
         ? Promise.resolve(false)
         : Promise.reject(new Error('provider_unavailable')),
     resolve: {
@@ -115,7 +117,6 @@ export function createProductionBroadcastDependencies(
                 maps: [],
                 automaticEnabled,
               }),
-      lock: (value, active) => lockForActive({ ...active.resolved, camera: value }),
     },
     localTrackId,
     lockForActive,

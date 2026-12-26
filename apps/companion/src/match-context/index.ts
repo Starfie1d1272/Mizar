@@ -46,7 +46,7 @@ export {
   type ScheduleWindowStoreResult,
   type ScheduleWindowStoreSuccess,
   type ScheduleWindowSaveOptions,
-} from './schedule-window-store.js';
+} from '../rivalhub/schedule-window-store.js';
 export {
   createScheduleWindowController,
   ScheduleWindowController,
@@ -57,7 +57,7 @@ export {
   type ScheduleWindowRefreshResult,
   type ScheduleWindowRefreshSuccess,
   type ScheduleWindowSource,
-} from './schedule-window-controller.js';
+} from '../rivalhub/schedule-window-controller.js';
 export { SourceLoadError } from './source-error.js';
 export { createOnlineManifestSource, type OnlineManifestConfig } from './http-source.js';
-export type { ScheduleWindowRequest } from './schedule-window-request.js';
+export type { ScheduleWindowRequest } from '../rivalhub/schedule-window-request.js';

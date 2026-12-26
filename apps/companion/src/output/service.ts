@@ -1,7 +1,7 @@
 import type { RuntimeReduceResult } from '@mizar/core/runtime';
 import type { LiveSnapshotV1 } from '@mizar/protocol/output';
 import type { MatchContextBinding } from '../match-context/index.js';
-import type { ExactSource } from '../match-context/rivalhub-source.js';
+import type { ExactSource } from '../rivalhub/rivalhub-source.js';
 import type { ProgramCommitResult } from '../runtime/program-runtime.js';
 import type { ProjectionBundle } from '../projections/projection-coordinator.js';
 import { createLatestWinsConsumer, type LatestWinsConsumer } from '../runtime/latest-wins.js';
@@ -320,6 +320,10 @@ export class OutputService {
   }
 
   currentStatus(includeRadar = false): LiveSnapshotStatus {
+    return this.projectCurrent(includeRadar, this.now().toISOString());
+  }
+
+  private projectCurrent(includeRadar: boolean, producedAt: string): LiveSnapshotStatus {
     if (this.closed) return { snapshot: null, blockedReason: 'output_unavailable' };
     if (this.trialQuarantined) return { snapshot: null, blockedReason: 'output_quarantined' };
     if (!this.bundle) return { snapshot: null, blockedReason: 'projection_unavailable' };
@@ -329,7 +333,7 @@ export class OutputService {
       const snapshot = projectLiveSnapshotV1({
         bundle: this.bundle,
         binding: this.binding,
-        producedAt: this.now().toISOString(),
+        producedAt,
         includeRadar,
       });
       return snapshot
@@ -361,8 +365,13 @@ export class OutputService {
 
   private offerLive(): void {
     if (this.closed || this.trialQuarantined || !this.consumers.size) return;
+    const producedAt = this.now().toISOString();
+    const snapshots = new Map<boolean, LiveSnapshotV1 | null>();
     for (const [consumer, includeRadar] of this.consumers) {
-      const snapshot = this.current(includeRadar);
+      if (!snapshots.has(includeRadar)) {
+        snapshots.set(includeRadar, this.projectCurrent(includeRadar, producedAt).snapshot);
+      }
+      const snapshot = snapshots.get(includeRadar);
       if (snapshot) consumer.offer(snapshot);
       else consumer.discardPending();
     }
