@@ -1,7 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import type { ProgramRuntime } from '../runtime/program-runtime.js';
 import type { ObsConfigStore } from '../obs/config.js';
-import { diagnosticValue } from './session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import type { FastifyBaseLogger } from 'fastify';
 import type { FastifyInstance } from 'fastify';
 import type { LocalWebHostDiagnostics } from '../local-web/websocket-transport.js';
@@ -11,9 +11,9 @@ import type { LatestWinsConsumerHealth } from '../runtime/latest-wins.js';
 import type { createObservationDriver } from '../runtime/observation-driver.js';
 import type { CaptureRecorder } from '../telemetry/capture-recorder.js';
 import type { CstvSourceManagers } from '../telemetry/cstv-source-manager.js';
-import type { PerformanceWindow } from './performance-window.js';
+import type { PerformanceWindow } from '../infrastructure/logging/performance-window.js';
 import { observeRuntime } from './runtime-observation.js';
-import type { SessionJournal } from './session-journal.js';
+import type { SessionJournal } from '../infrastructure/logging/session-journal.js';
 
 export function registerRuntimeEvidence(
   app: FastifyInstance,

@@ -1,4 +1,4 @@
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { replaceDurableFile } from './durable-json.js';

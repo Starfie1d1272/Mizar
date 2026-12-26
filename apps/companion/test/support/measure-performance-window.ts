@@ -2,8 +2,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as yieldIO } from 'node:timers/promises';
-import { SessionJournal } from '../../src/support/session-journal.js';
-import { PerformanceWindow, selectedGsiContext } from '../../src/support/performance-window.js';
+import { SessionJournal } from '../../src/infrastructure/logging/session-journal.js';
+import {
+  PerformanceWindow,
+  selectedGsiContext,
+} from '../../src/infrastructure/logging/performance-window.js';
 const directory = await mkdtemp(join(tmpdir(), 'mizar-context-cost-'));
 const journal = new SessionJournal(directory);
 let now = 0;

@@ -16,7 +16,7 @@ import type { ObserverSettingsStore } from './observer-settings.js';
 import { sendObserverGameCommand, observerConnectCommand } from './observer-game-control.js';
 import { MatchNameSync, matchNames } from './match-names.js';
 import { reserveObserverConnect } from './observer-connect-intent.js';
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import type { MatchContextBinding } from '../match-context/lkg-store.js';
 import observerComponent from './observer-component.json' with { type: 'json' };
 

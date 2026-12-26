@@ -5,7 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import type { LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 import { registerStaticHost } from '../local-web/static-host.js';
 import type { ProductRuntime } from '../runtime/product-runtime.js';
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import { isOfficialWebResource, prepareCurrentResource } from './recovery.js';
 import { registerResourceRoutes } from './routes.js';
 import { ResourceStore } from './store.js';

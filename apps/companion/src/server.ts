@@ -1,4 +1,4 @@
-import { SessionJournal, diagnosticValue } from './support/session-journal.js';
+import { SessionJournal, diagnosticValue } from './infrastructure/logging/session-journal.js';
 import { randomUUID } from 'node:crypto';
 import { SteamAvatars } from './media/steam-avatars.js';
 import { existsSync } from 'node:fs';

@@ -72,7 +72,7 @@ import {
   createRuntimeEvidenceStore,
 } from './support/runtime-evidence.js';
 import { registerSupportRuntime } from './support/runtime.js';
-import { diagnosticValue } from './support/session-journal.js';
+import { diagnosticValue } from './infrastructure/logging/session-journal.js';
 import { createOffRecorder } from './telemetry/capture-recorder.js';
 import { selectCstvSources } from './telemetry/cstv-source-manager.js';
 import { createObserverRuntime } from './telemetry/observer-runtime.js';

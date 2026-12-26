@@ -6,9 +6,12 @@ import type { ProjectionCoordinator } from '../projections/projection-coordinato
 import type { DebugEvidenceStore } from '../runtime/debug-state.js';
 import type { createObservationDriver } from '../runtime/observation-driver.js';
 import type { ProgramRuntime } from '../runtime/program-runtime.js';
-import { selectedGsiContext, type PerformanceWindow } from '../support/performance-window.js';
+import {
+  selectedGsiContext,
+  type PerformanceWindow,
+} from '../infrastructure/logging/performance-window.js';
 import type { observeRuntime } from '../support/runtime-observation.js';
-import { diagnosticValue, type SessionJournal } from '../support/session-journal.js';
+import { diagnosticValue, type SessionJournal } from '../infrastructure/logging/session-journal.js';
 import type { CaptureRecorder } from './capture-recorder.js';
 import { registerGsiIngress, type GsiIngressOptions } from './gsi-ingress.js';
 

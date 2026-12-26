@@ -5,11 +5,11 @@ import type { ProgramChatNativeInput } from '../program-chat/native-input.js';
 import type { ProjectionBundle } from '../projections/projection-coordinator.js';
 import type { ProductRuntime } from '../runtime/product-runtime.js';
 import type { WorkspaceObserver } from '../telemetry/observer-workspace.js';
-import type { PerformanceWindow } from './performance-window.js';
+import type { PerformanceWindow } from '../infrastructure/logging/performance-window.js';
 import { registerRuntimeEvidence } from './runtime-evidence.js';
 import type { BusinessJournal } from './business-journal.js';
 import { registerSupportRoutes } from './routes.js';
-import type { SessionJournal } from './session-journal.js';
+import type { SessionJournal } from '../infrastructure/logging/session-journal.js';
 import { closeSupportEvidence } from './shutdown.js';
 
 export function registerSupportRuntime(

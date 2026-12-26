@@ -1,4 +1,4 @@
-import { diagnosticValue } from '../support/diagnostic-value.js';
+import { diagnosticValue } from '../infrastructure/logging/diagnostic-value.js';
 import type { ObsFinding, ObsRpc } from './reconcile.js';
 
 export function guardedObs(obs: ObsRpc, valid: () => boolean): ObsRpc {

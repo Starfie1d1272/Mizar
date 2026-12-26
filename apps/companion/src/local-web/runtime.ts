@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import type { SessionJournal } from '../support/session-journal.js';
+import type { SessionJournal } from '../infrastructure/logging/session-journal.js';
 import { registerLocalWebAccess } from './access-policy.js';
 import {
   createLocalWebSocketTransport,

@@ -1,4 +1,5 @@
-import { redactDiagnosticText, diagnosticNetworkCode } from '../updates/diagnostics.js';
+import { diagnosticNetworkCode } from '../updates/diagnostics.js';
+import { redactDiagnosticText } from '../infrastructure/logging/redact-diagnostic-text.js';
 
 export type LiveErrorEvidence = { name: string; code?: string | number; cause?: LiveErrorEvidence };
 

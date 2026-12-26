@@ -9,7 +9,7 @@ import { broadcastStatsSchema, type BroadcastStats } from '@mizar/protocol/broad
 import { createOnlineManifestSource, readOnlineManifestResponse } from './http-source.js';
 import { RivalHubLibrary } from './rivalhub-library.js';
 import { SourceLoadError, sourceErrorEvidence } from './source-error.js';
-import { RepeatedDiagnostic } from '../support/repeated-diagnostic.js';
+import { RepeatedDiagnostic } from '../infrastructure/logging/repeated-diagnostic.js';
 import { CONTROL_TIMEOUT_MS, type Installation } from './rivalhub-authorization.js';
 
 export type StatsTarget = {

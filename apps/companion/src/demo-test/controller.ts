@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path';
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile, unlink } from 'node:fs/promises';

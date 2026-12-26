@@ -1,7 +1,7 @@
 import { resolveHudPreset } from '@mizar/hud-config';
 import type { BroadcastConfigDocument } from '@mizar/broadcast-config';
 import { exportLhmHud } from '../hud-export/lhm.js';
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 
 import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';

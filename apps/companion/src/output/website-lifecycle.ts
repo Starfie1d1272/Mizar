@@ -3,7 +3,7 @@ import type { MatchContextBinding, MatchContextController } from '../match-conte
 import type { ProgramRuntime } from '../runtime/program-runtime.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
 import type { createProduction } from '../program-scenes/production.js';
-import { diagnosticValue, type SessionJournal } from '../support/session-journal.js';
+import { diagnosticValue, type SessionJournal } from '../infrastructure/logging/session-journal.js';
 import type { BusinessJournal } from '../support/business-journal.js';
 import { registerOutputRoutes } from './routes.js';
 import { ReliableOutbox, outboxLocalError } from './reliable-outbox.js';

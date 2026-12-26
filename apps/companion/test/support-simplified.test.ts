@@ -19,12 +19,12 @@ import Fastify from 'fastify';
 import { unzipSync } from 'fflate';
 import { createDemoMutationGuard } from '../src/demo-test/mutation-guard.js';
 import { createLocalWebOriginPolicy } from '../src/local-web/origin-policy.js';
-import { PerformanceWindow } from '../src/support/performance-window.js';
+import { PerformanceWindow } from '../src/infrastructure/logging/performance-window.js';
 import { registerSupportRoutes } from '../src/support/routes.js';
 import { projectObsCaptureDiagnostic } from '../src/obs/capture-diagnostic.js';
 import { collectObsNativeEvidence, redactObsNativeText } from '../src/obs/native-evidence.js';
 import { ProgramChatNativeInput } from '../src/program-chat/native-input.js';
-import { SESSION_LIMITS, SessionJournal } from '../src/support/session-journal.js';
+import { SESSION_LIMITS, SessionJournal } from '../src/infrastructure/logging/session-journal.js';
 import { registerOperationDiagnostics } from '../src/support/operation-diagnostics.js';
 import { createSupportBundle } from '../src/support/support-bundle.js';
 
