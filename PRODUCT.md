@@ -55,7 +55,7 @@ Mizar 运行在 **Windows x64** 现场制播环境（Tauri 桌面宿主 `apps/de
 
 ### 表面 B：OBS 16:9 播出层与多套局内 HUD（播出面）
 
-- **代码与路由范围**：`apps/web/src/program/`、`apps/web/src/bp/BpPage.tsx`、`packages/hud-view/`、`packages/hud-config/`、`packages/radar-view/`、`apps/lhm-export/`；覆盖八个注册节目场景（`/program/waiting`、`/program/matchup`、`/program/bp`、`/program`、`/program/halftime`、`/program/map-result`、`/program/intermap`、`/program/match-result`）、紧凑 BP 底栏（`/program/bp-compact`）与低频数据插页（`/program/stats`），由 OBS 固定 1920×1080 Browser Source 加载，同时也复用于桌面本机 CS2 上方的缩放 HUD 覆盖层（`?host=desktop`）与 HUD 编辑器预览。
+- **代码与路由范围**：`apps/web/src/program/`、`apps/web/src/pages/BpPage.tsx`、`packages/hud-view/`、`packages/hud-config/`、`packages/radar-view/`、`apps/lhm-export/`；覆盖八个注册节目场景（`/program/waiting`、`/program/matchup`、`/program/bp`、`/program`、`/program/halftime`、`/program/map-result`、`/program/intermap`、`/program/match-result`）、紧凑 BP 底栏（`/program/bp-compact`）与低频数据插页（`/program/stats`），由 OBS 固定 1920×1080 Browser Source 加载，同时也复用于桌面本机 CS2 上方的缩放 HUD 覆盖层（`?host=desktop`）与 HUD 编辑器预览。
 - **内置播出范围**：默认 **Mizar Pulse** 提供贯通赛前、BP、对阵、局内、半场、图间与赛果的完整节目包装；另有四套参考主流电竞转播视觉语言的局内 HUD 预设（**EWC**、**IEM**、**Perfect World**、**ESL**）。
 - **核心使用诉求与硬约束**：
   - **高速 CS2 画面上的瞬间可读性**：局内 HUD 直接透明叠加在高速移动、光影与烟火剧烈变化的 CS2 实时画面之上，面向桌面与移动端直播观众。核心战斗读数（比分、回合计时、生命、当前观察选手、手持武器与弹匣比例、C4 目标状态与雷达）必须具备极高的一眼可读性；阵营身份与物理左右解耦（换边不混淆双方队伍）；死亡、头像缺失、长中英文队名／昵称与满装备状态均不得挤动五人槽位或造成布局跳动。

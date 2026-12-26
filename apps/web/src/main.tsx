@@ -1,5 +1,5 @@
-import { installPerformanceJournal } from './debug/performance-journal';
-import { installControlJournal } from './debug/control-journal';
+import { installPerformanceJournal } from './api/performance-journal';
+import { installControlJournal } from './api/control-journal';
 import '@mizar/design-tokens/tokens.css';
 import { StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';

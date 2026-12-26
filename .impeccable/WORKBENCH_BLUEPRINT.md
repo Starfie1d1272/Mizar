@@ -17,7 +17,7 @@
 7. **决策 5A**：常驻「结束本次制作」使用红字描边，危险确认框的结束按钮使用深红实底。
 
 ### 0.2 不可破坏的架构与安全红线
-- **零触碰边界**：严禁修改 `apps/companion/`、`apps/desktop/`、`packages/protocol/`、`packages/core/` 及表面 B 播出层（`apps/web/src/program/`、`apps/web/src/bp/BpPage.tsx`、`packages/hud-view/`、`packages/hud-config/`、`packages/radar-view/`）。
+- **零触碰边界**：严禁修改 `apps/companion/`、`apps/desktop/`、`packages/protocol/`、`packages/core/` 及表面 B 播出层（`apps/web/src/program/`、`apps/web/src/pages/BpPage.tsx`、`packages/hud-view/`、`packages/hud-config/`、`packages/radar-view/`）。
 - **设计令牌红线**：遵守 `scripts/architecture/design.mjs`，业务与 UI CSS 严禁手写原始色值，一律引用现有 `--mizar-*` 用途/语义令牌；不增加 `design-legacy.json` 白名单额度。
 - **状态与安全红线**：
   - 多维状态保持独立，不得合并为模糊的「就绪 / 异常」；
@@ -26,7 +26,7 @@
   - 现场工作台底栏八个常驻切场按钮、推流/录像输出状态与退出操作一屏直达，底栏及各分区禁止滚动条。
 
 ### 0.3 桌面视口与缩放画布验收口径
-代码基线（`apps/web/src/patterns/ScaledCanvas.tsx` 与纯 CSS 视口壳层）：
+代码基线（`apps/web/src/ui/patterns/ScaledCanvas.tsx` 与纯 CSS 视口壳层）：
 - **原生 1:1 视口填充类**：准备中心（`OperatorShell`）、独立工具（`ToolShell`）与独立左栏（`/workspace/left`）均采用纯 CSS 视口填充与原生 1:1 CSS 像素，DPI 交由系统/WebView 处理；阅读/配置页居中限宽，工作区/编辑器页铺满窗口。
   - **验收口径**：在 1280×720、1920×1080、2560×1440 等视口下验证布局自适应、无横向溢出、共享控件逻辑高 ≥ 32px；左栏按真实原生窗口 CSS 尺寸（2K 下 `640×1440`、1080p 100% 下 `480×1080`、1080p 150% 下 `320×720`）验证弹性布局、无滚动条溢出、雷达高度 ≥ 160px。
 - **按需缩放画布类**：独立底栏（`/workspace/dock`）使用 `MinBudgetCanvas`（`1280×240` 最小逻辑预算，空间充足时原生铺满无 `zoom`，不足时向下缩放并撑满两个维度）；组合工作台预览（`/workspace`）使用 `AspectRatioCanvas`（`1920×1080` 等比缩放）。

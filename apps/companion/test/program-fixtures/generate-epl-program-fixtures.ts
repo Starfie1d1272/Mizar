@@ -86,7 +86,7 @@ export async function runEplGenerator(mode: '--write' | '--check') {
   const bytes = await format(JSON.stringify(artifact), { parser: 'json', printWidth: 100 });
   const output = resolve(
     REPOSITORY_ROOT,
-    'apps/web/src/program/fixtures/generated/epl-program-fixtures.generated.json',
+    'apps/web/src/features/program/fixtures/generated/epl-program-fixtures.generated.json',
   );
   if (mode === '--write') await writeFile(output, bytes);
   else if ((await readFile(output, 'utf8')) !== bytes) throw new Error('EPL fixture drift');

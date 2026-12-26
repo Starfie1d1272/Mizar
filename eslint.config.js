@@ -52,7 +52,7 @@ const packageBoundaries = {
   'apps/web': [server, ['telemetry-gsi', 'rivalhub']],
 };
 
-const desktopTransport = 'apps/web/src/workspace/desktop-transport.ts';
+const desktopTransport = 'apps/web/src/api/desktop-transport.ts';
 const desktopIpc = {
   selector: 'Identifier[name="__TAURI_INTERNALS__"], Literal[value="__TAURI_INTERNALS__"]',
   message: 'Call Desktop IPC through workspace/desktop-transport.ts.',

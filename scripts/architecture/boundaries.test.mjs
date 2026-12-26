@@ -127,7 +127,7 @@ for (const [filePath, source, ruleId] of [
     'no-restricted-syntax',
   ],
   [
-    'apps/web/src/workspace/desktop-transport.ts',
+    'apps/web/src/api/desktop-transport.ts',
     "window.__TAURI_INTERNALS__.invoke('prepare');",
     null,
   ],
