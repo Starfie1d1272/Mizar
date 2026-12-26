@@ -244,7 +244,7 @@ export function DemoTestPanel({ forceExpanded = false }: { forceExpanded?: boole
             onChange={(event) => setCameraTrial(event.target.value === 'camera')}
           >
             <option value="hud">HUD 试播</option>
-            <option value="camera">运镜筛选（MulNX）</option>
+            <option value="camera">运镜筛选（TakeSense）</option>
           </Select>
           <p>默认沿用当前 HUD，使用“队伍 A / 队伍 B”作为试播队名。</p>
           <details>

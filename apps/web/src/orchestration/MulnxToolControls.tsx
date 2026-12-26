@@ -35,7 +35,7 @@ export function MulnxToolControls({
     try {
       if (action === 'update') {
         await desktopInvoke('mulnx_control', { action: 'update' });
-        setMessage('MulNX 版本准备已完成；确认支持自动启动后，从 Mizar 启动工作台。');
+        setMessage('TakeSense 已准备，可以从 Mizar 启动工作台。');
       } else if (action === 'stop') {
         if (!production) throw new Error('制作状态尚未读取，请稍后重试。');
         const result = await productionAction('finish', production);
@@ -51,7 +51,7 @@ export function MulnxToolControls({
         /mulnx_metadata_http_(403|429)\b/.test(
           error instanceof Error ? error.message : String(error),
         )
-          ? '无法检查 MulNX 更新：GitHub 拒绝了请求，可能已达到请求次数限制。请稍后重试。'
+          ? '无法检查 TakeSense 更新：GitHub 拒绝了请求，可能已达到请求次数限制。请稍后重试。'
           : error instanceof Error
             ? error.message === 'mulnx_metadata_stale'
               ? '发布元数据已过期，暂未确认最新版。请稍后重新检查。'
@@ -78,7 +78,7 @@ export function MulnxToolControls({
         <p>版本确认时间：{new Date(tool.confirmedAt).toLocaleString()}</p>
       ) : null}
       {!runtimeOnly && tool.retryAt ? (
-        <p>GitHub 可重试时间：{new Date(tool.retryAt).toLocaleString()}；仍可检查签名索引。</p>
+        <p>GitHub 可重试时间：{new Date(tool.retryAt).toLocaleString()}。</p>
       ) : null}
       {tool.phase === 'downloading' || tool.phase === 'verifying' ? (
         <p>
@@ -102,7 +102,7 @@ export function MulnxToolControls({
           </Button>
         </p>
       ) : null}
-      {tool.phase === 'preparing-bundle' ? <p role="status">正在准备内置 MulNX…</p> : null}
+      {tool.phase === 'preparing-bundle' ? <p role="status">正在准备运镜工具…</p> : null}
       {tool.phase === 'installing' ? <p>正在准备版本…</p> : null}
       {!runtimeOnly ? (
         <Button disabled={busy || tool.busy} onClick={() => void run('check')}>
@@ -113,9 +113,7 @@ export function MulnxToolControls({
         <p>
           {tool.installed
             ? '启动时使用已选版本；检查更新是可选操作。'
-            : tool.bundled
-              ? '内置 MulNX 可直接使用。选择 MulNX 后启动工作台，首次自动校验并准备，无需先检查更新或手动安装。'
-              : '尚无本地版本，请检查更新并安装，或安装 Full 完整包。'}
+            : '首次使用时会从 TakeSense 官方发行页下载并校验；也可以先在这里安装。'}
         </p>
       ) : null}
       {!runtimeOnly && isDesktopHost() && (!maintenanceOnly || tool.latest) ? (
@@ -126,21 +124,21 @@ export function MulnxToolControls({
               : tool.installed === tool.latest
                 ? '重新安装'
                 : '更新'
-            : '更新或重新准备 MulNX'}
+            : '更新或重新准备 TakeSense'}
         </Button>
       ) : null}
       {!maintenanceOnly && isDesktopHost() && allowStop ? (
         <details>
           <summary>结束工作台</summary>
           <Button disabled={busy || tool.busy} onClick={() => setConfirmStop(true)}>
-            结束 MulNX 工作台
+            结束工作台
           </Button>
         </details>
       ) : null}
       {!maintenanceOnly ? (
         <Dialog
           open={confirmStop}
-          title="结束 MulNX 工作台"
+          title="结束工作台"
           onClose={() => setConfirmStop(false)}
           canClose={() => !busy}
           showCloseButton={false}

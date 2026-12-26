@@ -1133,6 +1133,7 @@ fn start_gui(
         "shutdown"
     };
     log.event(cleanup_stage, "begin", None);
+    log.flush();
     // Failure cannot stop a same-artifact runtime borrowed from another session.
     // A successful desktop session's explicit exit may stop its verified local runtime.
     let mut stopped_target = None;
@@ -1196,6 +1197,7 @@ fn start_gui(
         }
     }
     log.event(cleanup_stage, "success", None);
+    log.flush();
     outcome.map(|()| pending_update.take_ready())
 }
 

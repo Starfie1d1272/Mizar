@@ -173,11 +173,11 @@ EPL 样例的 Falcons 与 Natus Vincere 队伍标识来自公开 HLTV 队伍图�
 
 EWC 的 `apps/web/public/brand/hud/ewc/contour.svg` 为从用户 EWC01 参考中测量重复周期、排除文字遮挡并拟合为 60° 直线的矢量线纹，不是赛事原始美术文件，也未将参考截图像素作为随包纹理。
 
-## MulNX 与 7-Zip
+## TakeSense（原 MulNX）与 7-Zip
 
-Windows 正式候选附带 [MulNX_CS2](https://github.com/Co1Swet/MulNX_CS2) 的独立官方发行归档与原有运镜资源，以及 [7-Zip](https://github.com/ip7z/7zip) 官方 7zr 解压器。MulNX 保持独立版本；Mizar 使用公开接口连接并调用其官方启动器。
+Windows 正式候选附带 [7-Zip](https://github.com/ip7z/7zip) 官方 7zr 解压器及其许可说明。Mizar 按需下载 [TakeSense](https://github.com/Co1Swet/takesense)（原 MulNX）的独立官方发行归档，使用公开接口连接并调用其官方启动器。
 
-构建产物的 resources/mulnx 中保留上游 LICENSE、COPYRIGHT、SECURITY、运镜包署名、7-Zip 许可与精确版本源码链接。原始归档内的第三方说明继续保留。各组件与资源按其自身许可分发。
+已准备的发行保留上游 LICENSE、COPYRIGHT、SECURITY、运镜包署名、精确版本源码链接及原始归档内的第三方说明。各组件与资源按其自身许可分发。
 
 ## CS2 Headless Observer
 

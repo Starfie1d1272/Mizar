@@ -90,8 +90,8 @@ function OperatorShellLayout({
               {path === '/packages' && mulnxAvailable ? (
                 <span
                   className="product-nav-badge"
-                  aria-label="MulNX 有可用更新"
-                  title="MulNX 有可用更新"
+                  aria-label="TakeSense 有可用更新"
+                  title="TakeSense 有可用更新"
                 />
               ) : null}
             </a>

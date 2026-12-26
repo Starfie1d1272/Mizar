@@ -89,7 +89,7 @@ export function CameraControls({
           disabled={busy || (!s.connected && s.control.state === 'blocked')}
           onClick={() => void send(s.connected ? 'disconnect' : 'connect')}
         >
-          {s.connected ? '断开 MulNX' : '连接 MulNX'}
+          {s.connected ? '断开运镜工具' : '连接运镜工具'}
         </Button>
       ) : null}
       {!s.held ? (
