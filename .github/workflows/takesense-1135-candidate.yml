@@ -35,7 +35,8 @@ jobs:
           $root = Resolve-Path '.agent-tmp/candidate-1135/Mizar-v1.17.2-Windows-x64'
           node scripts/qualification/desktop-smoke.mjs "$root" .agent-tmp/candidate-1135/desktop-smoke.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: mizar-takesense-1135-full-candidate
           path: |
@@ -43,5 +44,6 @@ jobs:
             .agent-tmp/candidate-1135/*.sha256
             .agent-tmp/candidate-1135/release-manifest.json
             .agent-tmp/candidate-1135/desktop-smoke.json
+            .agent-tmp/candidate-1135/Mizar-v1.17.2-Windows-x64/state/**/desktop*.jsonl
           retention-days: 3
           if-no-files-found: error
