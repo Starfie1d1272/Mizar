@@ -1,7 +1,7 @@
 //! Host exit and managed CS2 cleanup preserve Companion production safety boundaries.
 use crate::companion_http::{request, request_with_identity, runtime_token};
 use crate::cs2_camera::disconnect_camera;
-use crate::desktop_types::{WorkspaceExitStage, WorkspaceExitStatus};
+use crate::desktop_types::{ExitOutputIntent, WorkspaceExitStage, WorkspaceExitStatus};
 use crate::{
     cs2_activity, demo_test, managed_cs2, observer_workspace, startup_log::DesktopLog,
     workspace_presentation,
@@ -526,6 +526,7 @@ pub(crate) async fn finish_workspace(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     confirm_steam_cancelled: Option<bool>,
+    output_intent: Option<ExitOutputIntent>,
     diagnostic_operation_id: Option<String>,
     diagnostic_task_id: Option<String>,
     diagnostic_trigger: Option<String>,
@@ -564,15 +565,32 @@ pub(crate) async fn finish_workspace(
     }));
     // This task belongs to Host, so hiding or closing a WebView cannot lose it.
     let host = app.clone();
-    let result = tauri::async_runtime::spawn_blocking({ let command_log = command_log.clone(); let native_operation_id = native_operation_id.clone(); let native_task_id = native_task_id.clone(); let native_trigger = native_trigger.clone(); move || -> Result<(), String> {
+    let output_unconfirmed = std::sync::Arc::new(AtomicBool::new(false));
+    let exit_started = std::sync::Arc::new(AtomicBool::new(false));
+    let result = tauri::async_runtime::spawn_blocking({ let output_unconfirmed = output_unconfirmed.clone(); let exit_started = exit_started.clone(); let command_log = command_log.clone(); let native_operation_id = native_operation_id.clone(); let native_task_id = native_task_id.clone(); let native_trigger = native_trigger.clone(); move || -> Result<(), String> {
         command_log.with_task(native_task_id.as_deref(), native_operation_id.as_deref(), native_trigger.as_deref(), || {
         let feedback = host.state::<crate::production_exit::WorkspaceExit>();
         let log = host.state::<DesktopLog>();
         let _operation = observer_workspace::cleanup_operation();
         let managed = host.state::<Mutex<managed_cs2::ManagedCs2>>();
         let mut cs2 = log.step("workspace_exit_lock", || managed.lock().map_err(|error| command_log.preserve_error("finish_workspace", native_operation_id.as_deref(), &error, "CS2 配置状态不可用。")))?;
+        if let Some(intent) = &output_intent {
+            feedback.stage(WorkspaceExitStage::Production);
+            let body = serde_json::to_string(intent).map_err(|_| "OBS 停止意图格式无效。")?;
+            output_unconfirmed.store(true, Ordering::Release);
+            let (status, result) = request(
+                &log, "POST", "/operator/obs/finish-outputs", &body,
+                Instant::now() + Duration::from_secs(45),
+            )?;
+            if status != 200 || result["ok"] != true {
+                return Err(result["message"].as_str()
+                    .unwrap_or("OBS 停止意图未能确认，请核对后重试。").to_owned());
+            }
+            output_unconfirmed.store(false, Ordering::Release);
+        }
         // Freeze automatic work before local cleanup. Demo recovery and production
         // finish share Companion's mutation gate, so they must not run concurrently.
+        exit_started.store(true, Ordering::Release);
         let _ = log.step("workspace_begin_exit", || crate::production_exit::set_exit_intent(&log, "begin-exit"));
         let activity = host.state::<cs2_activity::Activity>();
         // Open the visible recovery owner before any potentially slow cleanup.
@@ -638,11 +656,15 @@ pub(crate) async fn finish_workspace(
         );
         Err("退出任务中断，收尾结果待确认。请重试退出；再次失败时导出诊断。".into())
     });
-    let intent_host = app.clone();
-    let intent_result = tauri::async_runtime::spawn_blocking(move || {
-        crate::production_exit::set_exit_intent(&intent_host.state::<DesktopLog>(), "cancel-exit")
-    }).await.unwrap_or_else(|_| Err("制作退出状态未能恢复，请重试。".into()));
-    let result = crate::production_exit::cleanup_results(result, intent_result);
+    let result = if exit_started.load(Ordering::Acquire) {
+        let intent_host = app.clone();
+        let intent_result = tauri::async_runtime::spawn_blocking(move || {
+            crate::production_exit::set_exit_intent(&intent_host.state::<DesktopLog>(), "cancel-exit")
+        }).await.unwrap_or_else(|_| Err("制作退出状态未能恢复，请重试。".into()));
+        crate::production_exit::cleanup_results(result, intent_result)
+    } else {
+        result
+    };
     if let Err(error) = &result {
         app.state::<DesktopLog>().event(
             "production_finish",
@@ -656,7 +678,8 @@ pub(crate) async fn finish_workspace(
     command_log.with_task(native_task_id.as_deref(), native_operation_id.as_deref(), native_trigger.as_deref(), || app.state::<DesktopLog>().event("workspace_exit", if result.is_ok() { "success" } else { "failure" }, Some(&serde_json::json!({"phase":feedback.status().stage,"error":result.as_ref().err()}).to_string())));
     let _ = waiting_done.send(());
     feedback.complete(&result);
-    if result.is_err() {
+    if result.is_err() && !output_unconfirmed.load(Ordering::Acquire) {
+        // OBS reconfirmation stays in the requesting workspace dialog.
         // Keep the original local failure; never replace it with window errors.
         let _ = workspace_presentation::open_main(app.clone(), None, None);
         if let Err(window_error) = workspace_presentation::open_tool(app.clone(), "review".into(), Some("exit".into()), None).await {

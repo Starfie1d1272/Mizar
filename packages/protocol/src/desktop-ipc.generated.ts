@@ -39,6 +39,15 @@ const PreparationStatus = z.object({
   message: z.string(),
   steps: PreparationSteps,
 });
+const ExitOutputChoice = z.object({
+  stop: z.boolean(),
+  revision: z.string().nullable(),
+});
+const ExitOutputIntent = z.object({
+  expectedRevision: z.string(),
+  stream: ExitOutputChoice,
+  record: ExitOutputChoice,
+});
 const WorkspaceExitStatus = z.object({
   busy: z.boolean(),
   stage: WorkspaceExitStage,
@@ -208,7 +217,7 @@ export const desktopIpc = {
   },
   retry_workspace_entry: { args: z.undefined(), result: unit },
   finish_workspace: {
-    args: z.strictObject({ confirmSteamCancelled: z.boolean().optional() }).optional(),
+    args: z.strictObject({ confirmSteamCancelled: z.boolean().optional(), outputIntent: ExitOutputIntent.optional() }).optional(),
     result: unit,
   },
   workspace_exit_status: { args: z.undefined(), result: WorkspaceExitStatus },

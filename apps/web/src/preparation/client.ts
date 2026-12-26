@@ -289,13 +289,20 @@ async function enterDesktopWorkspace(
   }
 }
 
+type FinishOutputChoice = { stop: boolean; revision: string | null };
+type FinishOutputIntent = {
+  expectedRevision: string;
+  stream: FinishOutputChoice;
+  record: FinishOutputChoice;
+};
+
 export async function productionAction(
   action: 'enter' | 'hide' | 'finish',
   state: Production,
   preserveSettings = false,
   parentTask?: ControlTask,
   external?: ExternalGameIdentity,
-  confirmation?: { confirmSteamCancelled: boolean },
+  confirmation?: { confirmSteamCancelled?: boolean; outputIntent?: FinishOutputIntent },
 ) {
   const task = new ControlTask(
     `production_${action}`,
@@ -332,6 +339,10 @@ export async function productionAction(
         entryAbort?.signal,
       );
     } else {
+      const outputIntent = confirmation?.outputIntent;
+      if (action === 'finish' && outputIntent) {
+        await command('/operator/obs/finish-outputs', outputIntent, task, 45000);
+      }
       await command('/operator/production', { action, expectedRevision: state.revision }, task);
       if (isDesktopHost())
         await desktopInvoke('present_production', { live: action === 'enter' }, task);

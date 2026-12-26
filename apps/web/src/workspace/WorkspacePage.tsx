@@ -1016,34 +1016,27 @@ function WorkspaceDockContent() {
                         setFinishReviewedOutputs(currentOutputs);
                         return;
                       }
-                      if (finishOutputKinds.some((kind) => finishStops[kind])) {
-                        try {
-                          await command(
-                            '/operator/obs/finish-outputs',
-                            {
-                              expectedRevision: production.revision,
-                              stream: {
-                                stop: finishStops.stream,
-                                revision: currentOutputs?.stream.revision ?? null,
-                              },
-                              record: {
-                                stop: finishStops.record,
-                                revision: currentOutputs?.record.revision ?? null,
-                              },
+                      const intent = finishOutputKinds.some((kind) => finishStops[kind])
+                        ? {
+                            expectedRevision: production.revision,
+                            stream: {
+                              stop: finishStops.stream,
+                              revision: currentOutputs?.stream.revision ?? null,
                             },
-                            undefined,
-                            45000,
-                          );
-                        } catch (error) {
-                          setFinishError(
-                            error instanceof Error
-                              ? error.message
-                              : '停止 OBS 输出未完成，请在 OBS 中核对。',
-                          );
-                          return;
-                        }
+                            record: {
+                              stop: finishStops.record,
+                              revision: currentOutputs?.record.revision ?? null,
+                            },
+                          }
+                        : undefined;
+                      try {
+                        await productionAction('finish', production, false, undefined, undefined, {
+                          ...(intent ? { outputIntent: intent } : {}),
+                        });
+                      } catch (error) {
+                        setFinishError(error instanceof Error ? error.message : '结束制作未完成。');
+                        return;
                       }
-                      await productionAction('finish', production);
                       setFinishOpen(false);
                     }, true)
                   }

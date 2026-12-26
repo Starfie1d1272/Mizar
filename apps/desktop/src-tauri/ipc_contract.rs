@@ -33,6 +33,15 @@ macro_rules! desktop_ipc {
             message: String,
             steps: PreparationSteps,
         });
+        $object!(ExitOutputChoice {
+            stop: bool,
+            revision: Nullable(String),
+        });
+        $object!(ExitOutputIntent {
+            expected_revision: String,
+            stream: ExitOutputChoice,
+            record: ExitOutputChoice,
+        });
         $object!(WorkspaceExitStatus {
             busy: bool,
             stage: WorkspaceExitStage,
@@ -132,7 +141,7 @@ macro_rules! desktop_ipc {
             -> Unit = crate::preparation_task::retry_entry);
         $command!(async finish_workspace MAIN_AND_WORKSPACE
             (window: tauri::WebviewWindow, app: tauri::AppHandle)
-            optional [confirm_steam_cancelled: Optional(bool)] (
+            optional [confirm_steam_cancelled: Optional(bool), output_intent: Optional(ExitOutputIntent)] (
                 diagnostic_operation_id: Option<String>, diagnostic_task_id: Option<String>,
                 diagnostic_trigger: Option<String>,
             ) -> Unit = crate::desktop_commands::finish_workspace);
