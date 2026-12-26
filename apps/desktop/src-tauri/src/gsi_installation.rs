@@ -236,7 +236,7 @@ impl<'a> Gsi<'a> {
                 return Err(RECORD);
             }
             let before = read_bytes(&path)?.ok_or(RECORD)?;
-            if !endpoint_pattern().is_match(std::str::from_utf8(&before).map_err(|_| RECORD)?) {
+            if !points_to_product_port(&before)? {
                 return Err(RECORD);
             }
             let backup = self
@@ -695,14 +695,17 @@ fn endpoint_pattern() -> &'static regex::Regex {
         .expect("fixed endpoint pattern")
     })
 }
+fn points_to_product_port(bytes: &[u8]) -> Result<bool> {
+    let text = std::str::from_utf8(bytes).map_err(|_| RECORD)?;
+    Ok(endpoint_pattern().is_match(text.trim_start_matches('\u{feff}')))
+}
 fn endpoint_conflicts(directory: &Path) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(directory).map_err(|_| IO)? {
         let path = entry.map_err(|_| IO)?.path();
         if is_sender(&path) && !cfg_name(&path, CFG_NAME) && path.is_file() {
             let data = read_bytes(&path)?.ok_or(RECORD)?;
-            let text = std::str::from_utf8(&data).map_err(|_| RECORD)?;
-            if endpoint_pattern().is_match(text.trim_start_matches('\u{feff}')) {
+            if points_to_product_port(&data)? {
                 files.push(clean(&path));
             }
         }
@@ -740,7 +743,11 @@ fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(IO),
     };
-    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > MAX_FILE as u64
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    if !metadata.is_file()
+        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || metadata.len() > MAX_FILE as u64
     {
         return Err(RECORD);
     }
