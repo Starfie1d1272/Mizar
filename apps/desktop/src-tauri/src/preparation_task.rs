@@ -553,47 +553,31 @@ async fn prepare_camera(
     task: Task,
     revision: String,
 ) -> Result<(), String> {
-    check(&app, &id)?;
-    let game = crate::cs2_host::status(app.clone()).await?;
-    match preparation_evidence::camera_evidence(&game, &id, task.camera_uncertain) {
-        preparation_evidence::CameraEvidence::Ready => {
-            update(&id, |t| {
-                t.camera = true;
-                t.camera_uncertain = false;
-            });
-            return Ok(());
-        }
-        preparation_evidence::CameraEvidence::Unconfirmed => {
-            update(&id, |t| t.camera = false);
-            return Err("游戏或上次运镜准备结果没有确认，请完成恢复后重试。".into());
-        }
-        preparation_evidence::CameraEvidence::Prepare => update(&id, |t| t.camera = false),
-    }
     diagnostic(&app, &id, "camera", "begin", Value::Null);
-    let result: Result<(), String> = async {
-        check(&app, &id)?;
-        update(&id, |t| t.camera_uncertain = true);
-        let result =
-            crate::cs2_host::begin_camera(app.clone(), revision.clone(), id.clone()).await?;
-        if result["state"] != "ready" {
-            if result["state"] == "not_started" {
-                update(&id, |t| t.camera_uncertain = false);
-            }
-            return Err(result["message"]
-                .as_str()
-                .unwrap_or("运镜未准备完成。")
-                .into());
-        }
-        Ok(())
-    }
-    .await;
-    diagnostic_result(&app, &id, "camera", &result);
-    if result.is_ok() {
+    let previous = snapshot()?.filter(|value| value.id == id).unwrap_or(task);
+    let response = companion_stage(&app, &previous, &revision, "camera").await;
+    if response.is_err() {
         update(&id, |task| {
-            task.camera = true;
-            task.camera_uncertain = false;
+            task.camera = false;
+            task.camera_uncertain = true;
         });
     }
+    let result = response.and_then(|value| {
+        let ready = value["camera"] == true;
+        update(&id, |task| {
+            task.camera = ready;
+            task.camera_uncertain = value["cameraUncertain"].as_bool().unwrap_or(true);
+        });
+        if ready {
+            Ok(())
+        } else {
+            Err(value["message"]
+                .as_str()
+                .unwrap_or("运镜未准备完成。")
+                .into())
+        }
+    });
+    diagnostic_result(&app, &id, "camera", &result);
     result
 }
 

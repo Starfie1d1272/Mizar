@@ -13,11 +13,17 @@ it('rejects renderer requests and checks the same native session after a lost la
   let launched = false;
   let conflict = false;
   let cancelled = false;
+  let cameraLeaseReady = false;
   const desktop = createServer((request, response) => {
     expect(request.headers['x-mizar-native-control']).toBe(desktopToken);
     expect(request.headers.origin).toBeUndefined();
     const action = request.url?.split('/').at(-1) ?? '';
     routes.push(action);
+    if (action === 'camera') {
+      cameraLeaseReady = true;
+      request.socket.destroy();
+      return;
+    }
     if (action === 'launch') {
       launched = true;
       request.socket.destroy();
@@ -32,7 +38,12 @@ it('rejects renderer requests and checks the same native session after a lost la
             ? conflict
               ? { target: { pid: 2000, created: '1339900200408', managed: false } }
               : {}
-            : { running: launched, pending: false, ...(launched ? { preparationId: id } : {}) },
+            : {
+                running: launched,
+                pending: false,
+                cameraLeaseReady,
+                ...(launched ? { preparationId: id } : {}),
+              },
       ),
     );
   });
@@ -85,6 +96,20 @@ it('rejects renderer requests and checks the same native session after a lost la
     expect(routes.slice(-2)).toEqual(['launch', 'game-status']);
     expect(routes.filter((action) => action === 'launch')).toHaveLength(1);
     expect(accepted.body).not.toContain(desktopToken);
+    const camera = { ...request, payload: { ...launch.payload, stage: 'camera' } };
+    expect((await app.inject(camera)).json()).toMatchObject({
+      camera: false,
+      cameraUncertain: true,
+    });
+    expect(
+      (
+        await app.inject({
+          ...camera,
+          payload: { ...camera.payload, cameraUncertain: true },
+        })
+      ).json(),
+    ).toMatchObject({ camera: true, cameraUncertain: false });
+    expect(routes.filter((action) => action === 'camera')).toHaveLength(1);
   } finally {
     await app.close();
     desktop.closeAllConnections();

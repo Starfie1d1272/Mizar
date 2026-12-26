@@ -13,7 +13,7 @@ const id = z.string().regex(/^[a-zA-Z0-9-]{1,64}$/);
 const intent = z.object({
   id,
   revision: z.uuid(),
-  stage: z.enum(['obs', 'game', 'capture']),
+  stage: z.enum(['obs', 'game', 'camera', 'capture']),
   preserve: z.boolean().optional(),
   externalPid: z.number().int().positive().max(0xffffffff).optional(),
   externalCreated: z
@@ -158,6 +158,32 @@ async function prepareGame(input: Preparation, native: Transport, check: () => v
     throw new Error('CS2 启动尚未确认，请检查游戏状态后重试。');
   } catch (error) {
     return { ...steps, game: false, message: reason(error) };
+  }
+}
+
+async function prepareCamera(input: Preparation, native: Transport, check: () => void) {
+  const game = await native('game-status');
+  if (gameOwned(game, input.id) && game.cameraLeaseReady === true)
+    return { camera: true, cameraUncertain: false };
+  if (!gameOwned(game, input.id) || game.cameraLeaseReady !== false || input.cameraUncertain)
+    return {
+      camera: false,
+      cameraUncertain: input.cameraUncertain ?? false,
+      message: '游戏或上次运镜准备结果没有确认，请完成恢复后重试。',
+    };
+  check();
+  try {
+    const outcome = await native('camera', { revision: input.revision }, 60_000);
+    if (outcome.state === 'ready') return { camera: true, cameraUncertain: false };
+    return {
+      camera: false,
+      cameraUncertain: outcome.state !== 'not_started',
+      message: message(outcome.message, '运镜未准备完成。'),
+    };
+  } catch (error) {
+    // An unknown submission must not be sent again. A later observation of
+    // the native lease is the only way to confirm it without operator recovery.
+    return { camera: false, cameraUncertain: true, message: reason(error) };
   }
 }
 
@@ -383,6 +409,8 @@ export function registerDesktopPreparationRoutes(
             return await prepareObs(input, native, local, check);
           case 'game':
             return await prepareGame(input, native, check);
+          case 'camera':
+            return await prepareCamera(input, native, check);
           case 'capture':
             return await prepareCapture(input, local, check);
         }
