@@ -24,7 +24,7 @@
     "@mizar/cs2-assets": "workspace:*",
     "@mizar/hud-config": "workspace:*",
     "@cs2-toolkit/assets": "0.1.2",
-    "@cs2-toolkit/game-data": "0.2.2",
+    "@cs2-toolkit/game-data": "1.0.0",
     "@cs2-toolkit/radar": "0.2.3",
     "@mizar/radar": "workspace:*"
   },

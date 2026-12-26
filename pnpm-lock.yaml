@@ -261,8 +261,8 @@ importers:
   .:
     devDependencies:
       '@cs2-toolkit/gsi':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 1.0.0
+        version: 1.0.0
       '@eslint/js':
         specifier: 'catalog:'
         version: 10.0.1(eslint@10.16.0(supports-color@10.2.2))
@@ -312,8 +312,8 @@ importers:
   apps/companion:
     dependencies:
       '@cs2-toolkit/gsi':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 1.0.0
+        version: 1.0.0
       '@fastify/static':
         specifier: 'catalog:'
         version: 10.1.12
@@ -474,8 +474,8 @@ importers:
         specifier: 0.1.2
         version: 0.1.2
       '@cs2-toolkit/game-data':
-        specifier: 0.2.2
-        version: 0.2.2
+        specifier: 1.0.0
+        version: 1.0.0
       '@cs2-toolkit/radar':
         specifier: 0.2.3
         version: 0.2.3(react@19.3.1)
@@ -585,8 +585,8 @@ importers:
   packages/core:
     dependencies:
       '@cs2-toolkit/game-data':
-        specifier: 0.2.2
-        version: 0.2.2
+        specifier: 1.0.0
+        version: 1.0.0
     devDependencies:
       '@typescript/native':
         specifier: 'catalog:'
@@ -595,8 +595,8 @@ importers:
   packages/cs2-assets:
     dependencies:
       '@cs2-toolkit/game-data':
-        specifier: 0.2.2
-        version: 0.2.2
+        specifier: 1.0.0
+        version: 1.0.0
     devDependencies:
       '@typescript/native':
         specifier: 'catalog:'
@@ -620,8 +620,8 @@ importers:
         specifier: 0.1.2
         version: 0.1.2
       '@cs2-toolkit/game-data':
-        specifier: 0.2.2
-        version: 0.2.2
+        specifier: 1.0.0
+        version: 1.0.0
       '@cs2-toolkit/radar':
         specifier: 0.2.3
         version: 0.2.3(react@19.3.1)
@@ -664,8 +664,8 @@ importers:
   packages/radar:
     dependencies:
       '@cs2-toolkit/game-data':
-        specifier: 0.2.2
-        version: 0.2.2
+        specifier: 1.0.0
+        version: 1.0.0
       '@mizar/core':
         specifier: workspace:*
         version: link:../core
@@ -718,8 +718,8 @@ importers:
   packages/telemetry-gsi:
     dependencies:
       '@cs2-toolkit/gsi':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 1.0.0
+        version: 1.0.0
       '@mizar/core':
         specifier: workspace:*
         version: link:../core
@@ -931,8 +931,12 @@ packages:
     resolution: {integrity: sha512-gLKJ834ranupQyhnbf0z5YRdeBmLAmER6cCb3QwcMR3kCosg8hovwgEUNzwg/exQIh0mHR2ALYTKnKMtX0JAFQ==}
     engines: {node: '>=22.0.0'}
 
-  '@cs2-toolkit/gsi@0.1.1':
-    resolution: {integrity: sha512-hCrqaYOIq3hoBhSuXTQymzcDa7myslCd8Qvo6XvEG+rgd6qw5hyFeta/9xXtmQ469+G8YJkq96pTDK9vF9Dhqg==}
+  '@cs2-toolkit/game-data@1.0.0':
+    resolution: {integrity: sha512-TISh2eb5c0ItdnenAL+3TDGUvTWOITLqra3jSAFKnKcprsaYxvs44nMDz9GRznmcUFUkbrVfxQA8IXVph20d8Q==}
+    engines: {node: '>=22.0.0'}
+
+  '@cs2-toolkit/gsi@1.0.0':
+    resolution: {integrity: sha512-m0l5Uhl9cvouuoz2rCi+HW0jFixgkS4WAiHL2tSHiDAi1tZDeLLQhNGUfJuZnXn0d64HT0zSOjggHRjyaiStxA==}
     engines: {node: '>=22.0.0'}
 
   '@cs2-toolkit/radar@0.2.3':
@@ -4315,7 +4319,9 @@ snapshots:
 
   '@cs2-toolkit/game-data@0.2.2': {}
 
-  '@cs2-toolkit/gsi@0.1.1': {}
+  '@cs2-toolkit/game-data@1.0.0': {}
+
+  '@cs2-toolkit/gsi@1.0.0': {}
 
   '@cs2-toolkit/radar@0.2.3(react@19.3.1)':
     dependencies:
