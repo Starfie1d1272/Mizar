@@ -51,7 +51,10 @@ export function registerMatchControl(
   options: {
     controller: MatchContextController | null;
     store: LocalTournamentStore | null;
-    production: Pick<ReturnType<typeof createProduction>, 'isTrialPending' | 'sessionId' | 'get'>;
+    production: Pick<
+      ReturnType<typeof createProduction>,
+      'isTrialPending' | 'sessionId' | 'get' | 'isPreparationCancelled'
+    >;
     runtime: ProgramRuntime;
     projections: ProjectionCoordinator;
     originPolicy: LocalWebOriginPolicy;
@@ -87,6 +90,7 @@ export function registerMatchControl(
     controller: matchContextController,
     runtime: programRuntime,
     productionSession: production.sessionId,
+    preparationCancelled: production.isPreparationCancelled,
     onRuntimeCommit: options.onRuntimeCommit,
   });
   if (localTournamentStore !== null && matchContextController !== null) {

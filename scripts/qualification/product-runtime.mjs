@@ -301,6 +301,8 @@ export async function runProduct({
   }
   const existing = await healthAt(port);
   if (sameRuntime(existing, artifact)) {
+    if (process.env.MIZAR_DESKTOP_SUPERVISED === '1')
+      throw new Error('同版本制播服务已在运行。请先停止该服务，再打开桌面工作台。');
     log('runtime_reused');
     await open();
     return { reused: true };
@@ -344,7 +346,12 @@ export async function runProduct({
   const controlToken = randomBytes(32).toString('hex');
   const statePath = join(stateRoot, 'data/runtime.json');
   const logOptions = {
-    secrets: [gsiToken, controlToken, process.env.MIZAR_OUTPUT_TOKEN],
+    secrets: [
+      gsiToken,
+      controlToken,
+      process.env.MIZAR_OUTPUT_TOKEN,
+      process.env.MIZAR_NATIVE_CONTROL_TOKEN,
+    ],
     onFailure: (failure) => log('output_log_failed', failure),
   };
   const stdout = createCompanionLog(stateRoot, 'companion.log', sessionId, logOptions);

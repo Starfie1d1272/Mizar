@@ -160,16 +160,25 @@ describe('Stage 1 OBS & finish UX', () => {
             { status: 200 },
           );
         }
-        if (url === '/operator/obs/output') {
-          const stop = JSON.parse(String(init?.body)) as { output: 'stream' | 'record' };
-          stopCalls.push(stop);
-          if (failStop) {
-            return new Response(JSON.stringify({ message: '停止直播失败，请重试。' }), {
-              status: 500,
-            });
+        if (url === '/operator/obs/finish-outputs') {
+          const intent = JSON.parse(String(init?.body)) as {
+            expectedRevision: string;
+            stream: { stop: boolean; revision: string | null };
+            record: { stop: boolean; revision: string | null };
+          };
+          expect(intent.expectedRevision).toBe('prod-1');
+          for (const output of ['stream', 'record'] as const) {
+            const command = intent[output];
+            if (!command.stop) continue;
+            stopCalls.push({ output, action: 'stop', expectedRevision: command.revision });
+            if (failStop) {
+              return new Response(JSON.stringify({ message: '停止直播失败，请重试。' }), {
+                status: 500,
+              });
+            }
+            stopped[output] = true;
           }
-          stopped[stop.output] = true;
-          return new Response(JSON.stringify({ outputs: outputs() }), { status: 200 });
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
         }
         if (url === '/operator/production') {
           finishCalls.push(JSON.parse(String(init?.body)));

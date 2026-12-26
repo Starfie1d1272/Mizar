@@ -4,7 +4,6 @@ import {
   lifecycleErrors,
   productionViewSchema,
 } from '../match-context/lifecycle-contract.js';
-import { cancelPreparation, preparationCancelled } from './preparation-cancellation.js';
 import { diagnosticValue } from '../support/session-journal.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
@@ -86,6 +85,10 @@ export function createProduction(options: ProductionDependencies) {
   let mulnxSelectionPending = false;
   let trialPending = false;
   let preparationGeneration = 0;
+  // Scope cancellation to this Companion, not a global set shared by isolated
+  // builds and tests. In-flight operations keep their revision fence.
+  const cancelledPreparations = new Set<string>();
+  const isPreparationCancelled = (id: string) => cancelledPreparations.has(id);
   let sessionGeneration = 0;
   let sessionId = randomUUID();
   let lastEnteredId: string | null = null;
@@ -220,7 +223,7 @@ export function createProduction(options: ProductionDependencies) {
     const obsOnlyRetry =
       body?.action === 'finish' && mode === 'preparation' && obsExitState === 'unconfirmed';
     const entryId = body.preparationId;
-    if (entryId && preparationCancelled(entryId))
+    if (entryId && isPreparationCancelled(entryId))
       return {
         ok: false as const,
         failure: 'preparationCancelled' as const,
@@ -247,7 +250,7 @@ export function createProduction(options: ProductionDependencies) {
         if (timer) clearTimeout(timer);
       }
     }
-    if (entryId && preparationCancelled(entryId))
+    if (entryId && isPreparationCancelled(entryId))
       return {
         ok: false as const,
         failure: 'preparationCancelled' as const,
@@ -540,8 +543,9 @@ export function createProduction(options: ProductionDependencies) {
     get: view,
     statsActive: () => statsActive,
     entered: (id: string) => lastEnteredId === id && mode !== 'preparation',
+    isPreparationCancelled,
     cancelPreparation: (id: string) => {
-      cancelPreparation(id);
+      cancelledPreparations.add(id);
       return { entered: lastEnteredId === id && mode !== 'preparation' };
     },
     change: dispatchChange,
@@ -588,7 +592,7 @@ export function createProduction(options: ProductionDependencies) {
           !trialPending &&
           lastEnteredId === task.id &&
           revision === task.revision &&
-          !preparationCancelled(task.id)
+          !isPreparationCancelled(task.id)
         : mode === 'preparation'),
     // Exit restores owned launch options before finishing the production state.
     canCleanupMulnx: () => mode === 'preparation' || (exitFrozen && shuttingDown),

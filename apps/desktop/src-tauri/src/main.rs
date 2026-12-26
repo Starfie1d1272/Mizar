@@ -19,6 +19,7 @@ mod cs2_video;
 mod demo_host;
 mod demo_test;
 mod desktop_commands;
+mod desktop_control;
 mod desktop_ipc;
 mod desktop_types;
 mod desktop_worker;
@@ -111,6 +112,7 @@ fn supervisor(
     argument: &str,
     startup: Option<&DesktopLog>,
     expected_instance: Option<&str>,
+    native_control: Option<&desktop_control::DesktopControl>,
 ) -> Result<Child, String> {
     let node = root.join("resources/runtime/node.exe");
     let script = root.join("resources/scripts/product-runtime.mjs");
@@ -125,6 +127,8 @@ fn supervisor(
         .env_remove("NODE_OPTIONS")
         .env_remove("NODE_PATH")
         .env_remove("MIZAR_DESKTOP_SUPERVISED")
+        .env_remove("MIZAR_NATIVE_CONTROL_ADDRESS")
+        .env_remove("MIZAR_NATIVE_CONTROL_TOKEN")
         .stdin(if startup.is_some() {
             Stdio::piped()
         } else {
@@ -148,6 +152,9 @@ fn supervisor(
                 "MIZAR_OBSERVER_HOST",
                 std::env::current_exe().map_err(|e| e.to_string())?,
             );
+    }
+    if let Some(control) = native_control {
+        control.configure_child(&mut command);
     }
     command
         .spawn()
@@ -206,7 +213,7 @@ fn stop_runtime(
     log: Option<&DesktopLog>,
     expected_instance: &str,
 ) -> Result<(), String> {
-    let mut child = supervisor(root, "--stop", None, Some(expected_instance))?;
+    let mut child = supervisor(root, "--stop", None, Some(expected_instance), None)?;
     match wait_child(&mut child, Duration::from_secs(75)) {
         Ok(status) if status.success() => {
             if let Ok(scope) = shutdown_scope(root) {
@@ -412,6 +419,8 @@ fn run_desktop(
     log: DesktopLog,
     exit_signal: ExitSignal,
     job: Arc<RuntimeJob>,
+    native_control: desktop_control::DesktopControl,
+    runtime_owner: Arc<Mutex<Child>>,
     pending_update: updates::PendingUpdate,
 ) -> Result<(), String> {
     // Bind before publishing this GUI or accepting any renderer command.
@@ -461,6 +470,9 @@ fn run_desktop(
     };
     log.event("tauri_begin", "begin", None);
     let setup_log = log.clone();
+    let native_control = Mutex::new(Some(native_control));
+    let running_control = Arc::new(Mutex::new(None::<desktop_control::RunningControl>));
+    let setup_running_control = running_control.clone();
     let application = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
@@ -490,6 +502,11 @@ fn run_desktop(
         })
         .setup(move |app| {
             let handle = app.handle();
+            let control = native_control.lock().map_err(|_| "本机桌面控制状态不可用。")?
+                .take().ok_or("本机桌面控制接口未启动。")?;
+            *setup_running_control
+                .lock()
+                .map_err(|_| "桌面控制接口状态不可用。")? = Some(control.start(handle.clone())?);
             let page_log = setup_log.clone();
             let main_win = setup_log.step("main_window", || {
                 WebviewWindowBuilder::new(handle, "main", workspace_presentation::local_url("/"))
@@ -609,6 +626,7 @@ fn run_desktop(
             let pending = Arc::new(AtomicBool::new(false));
             let worker = thread::spawn(move || {
                 let mut cs2_check = Instant::now() - Duration::from_secs(2);
+                let mut runtime_loss = false;
                 let mut exit_generation = host.state::<production_exit::ExitGate>().generation();
                 let mut retired_workspace = None;
                 while worker_running.load(Ordering::Relaxed) {
@@ -638,7 +656,24 @@ fn run_desktop(
                     if cs2_check.elapsed() >= Duration::from_secs(2) {
                         if let Some(_operation) = observer_workspace::try_operation() {
                           if let Ok(mut cs2) = host.state::<Mutex<managed_cs2::ManagedCs2>>().try_lock() {
-                            cs2.poll();
+                            // The private runtime belongs to this Host's job; process death is
+                            // stronger evidence than a transient HTTP failure. Never guess that an
+                            // unreachable service or an external game may safely be terminated.
+                            let exited = runtime_owner.try_lock().ok().is_some_and(|mut child| {
+                                child.try_wait().ok().flatten().is_some()
+                            });
+                            if exited && !runtime_loss && host.state::<production_exit::ExitGate>().check().is_ok() {
+                                runtime_loss = true;
+                                let log = &host.state::<DesktopLog>();
+                                log.event("companion_loss", "recovery", Some("owned supervisor exited"));
+                                preparation_task::retire_after_exit(&host);
+                                let hud = observer_hud::restore(log);
+                                let game = cs2.finish_with_service_stopped(true);
+                                log.native_outcome("companion_loss_hud", None, &hud);
+                                log.native_outcome("companion_loss_cs2", None, &game);
+                            } else {
+                                cs2.poll();
+                            }
                             workspace_presentation::refresh_finished_window_feedback(&host, &cs2);
                             if let Ok(mut tracker) = worker_tracker.lock() {
                                 tracker.set_owner(cs2.workspace_process().ok().flatten());
@@ -1061,6 +1096,9 @@ fn run_desktop(
             });
         }
         tauri::RunEvent::Exit => {
+            if let Ok(mut control) = running_control.lock() {
+                control.take();
+            }
             app.state::<DesktopLog>().flush();
             app.state::<updates::PendingUpdate>().invalidate();
             DesktopWorker {
@@ -1095,10 +1133,14 @@ fn start_gui(
     let exit_signal = log.step("shutdown_signal", || ExitSignal::new(&scope))?;
     let _observer_job = log.step("observer_job", || observer_job::create(&log.session_id))?;
     let job = Arc::new(log.step("runtime_job", RuntimeJob::new)?);
-    let mut child = log.step("runtime_spawn", || {
-        supervisor(root, "--no-browser", Some(log), None)
-    })?;
+    let native_control = log.step("native_control_bind", desktop_control::DesktopControl::bind)?;
+    let runtime_owner = Arc::new(Mutex::new(log.step("runtime_spawn", || {
+        supervisor(root, "--no-browser", Some(log), None, Some(&native_control))
+    })?));
     let outcome = (|| {
+        let mut child = runtime_owner
+            .lock()
+            .map_err(|_| "制播服务进程状态不可用。")?;
         log.step("runtime_job_assignment", || job.assign(&child))?;
         log.step("runtime_release", || {
             child
@@ -1110,6 +1152,13 @@ fn start_gui(
         log.step("runtime_ready", || {
             wait_for_runtime(root, &mut child, Some(log))
         })?;
+        // A headless launcher can reuse an already running same-artifact
+        // Companion. A GUI Host cannot: the existing process never received
+        // this authenticated native channel. Do not stop the caller's service.
+        if !runtime_owned(log, child.id()) {
+            return Err("同版本制播服务已在运行。请先停止该服务，再打开桌面工作台。".into());
+        }
+        drop(child);
         if let Err(error) = observer_hud::restore(log) {
             log.event("observer_hud_recovery", "failure", Some(&error));
         }
@@ -1120,6 +1169,8 @@ fn start_gui(
                 log.clone(),
                 exit_signal,
                 job.clone(),
+                native_control,
+                runtime_owner.clone(),
                 pending_update.clone(),
             )
         })) {
@@ -1127,6 +1178,9 @@ fn start_gui(
             Err(_) => Err("桌面界面启动或运行时发生异常；原始 panic 信息已记录。".into()),
         }
     })();
+    let mut child = runtime_owner
+        .lock()
+        .map_err(|_| "制播服务进程状态不可用。")?;
     let cleanup_stage = if outcome.is_err() {
         pending_update.cancel(log, true);
         "startup_rollback"
@@ -1342,7 +1396,7 @@ fn main() {
     }
     // Automation does not initialize Tauri, acquire the GUI mutex or rotate desktop logs.
     if headless {
-        let outcome = supervisor(&root, "--no-browser", None, None).and_then(|mut child| {
+        let outcome = supervisor(&root, "--no-browser", None, None, None).and_then(|mut child| {
             wait_for_runtime(&root, &mut child, None)?;
             child
                 .wait()

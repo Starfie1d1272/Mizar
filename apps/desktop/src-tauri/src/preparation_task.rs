@@ -11,7 +11,7 @@ use std::{
     net::TcpStream,
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use tauri::Manager;
 
@@ -396,26 +396,6 @@ async fn restore_video(
     }
     Ok(())
 }
-// Explicit OBS preparation composes independent visual/audio deadlines. The
-// native transport must outlive their settlement, not reintroduce one shared
-// 40s veto. Known RPC phases total 198s: 30s visual + 30s setup, two
-// 49s audio configuration/cleanup phases, 12s final visual check, and seven
-// 4s reads/checks. The remaining 42s covers music preparation, native evidence
-// and local/transport overhead. This is not a bound on arbitrary local stalls.
-// Other requests keep their existing budget; cancellation still shuts
-// down OBS_REQUEST immediately. This is a hard transport cap, not extra OBS
-// write authority or permission to accept unverified preparation.
-const OBS_ENSURE_REQUEST_SECONDS: u64 = 240;
-fn controlled_request_timeout(path: &str) -> Duration {
-    Duration::from_secs(
-        if path == "/operator/obs/ensure" || path == "/operator/obs/repair" {
-            OBS_ENSURE_REQUEST_SECONDS
-        } else {
-            40
-        },
-    )
-}
-
 async fn controlled_post(
     app: &tauri::AppHandle,
     id: &str,
@@ -426,28 +406,47 @@ async fn controlled_post(
     let id = id.to_owned();
     let body = body.to_string();
     tauri::async_runtime::spawn_blocking(move || {
+        // A Companion stage observes the preparation cancellation directly.
+        // Keep its response alive so an OBS change can return its recovery receipt.
+        let owns_cancellation = path != "/runtime/desktop-preparation";
+        let token = if path == "/runtime/desktop-preparation" {
+            Some(crate::companion_http::runtime_token(
+                &app.state::<DesktopLog>(),
+            )?)
+        } else {
+            None
+        };
         let result = crate::companion_http::request_with_stream(
             &app.state::<DesktopLog>(),
             "POST",
             path,
             &body,
-            Instant::now() + controlled_request_timeout(path),
-            None,
+            Instant::now()
+                + Duration::from_secs(if path == "/runtime/desktop-preparation" {
+                    420
+                } else {
+                    40
+                }),
+            token.as_deref(),
             |stream| {
                 let mut active = OBS_REQUEST.lock().map_err(|_| "准备状态不可用。")?;
                 if !snapshot()?.is_some_and(|task| task.id == id && !task.cancelled()) {
                     return Err("准备已取消。".into());
                 }
-                *active = Some((
-                    id.clone(),
-                    stream.try_clone().map_err(|_| "准备连接不可用。")?,
-                ));
+                if owns_cancellation {
+                    *active = Some((
+                        id.clone(),
+                        stream.try_clone().map_err(|_| "准备连接不可用。")?,
+                    ));
+                }
                 Ok(())
             },
         );
-        if let Ok(mut active) = OBS_REQUEST.lock() {
-            if active.as_ref().is_some_and(|(saved, _)| saved == &id) {
-                *active = None;
+        if owns_cancellation {
+            if let Ok(mut active) = OBS_REQUEST.lock() {
+                if active.as_ref().is_some_and(|(saved, _)| saved == &id) {
+                    *active = None;
+                }
             }
         }
         let (status, value) = result?;
@@ -475,6 +474,22 @@ fn current_revision(app: &tauri::AppHandle) -> Result<String, String> {
     let value = request(app, "GET", "/local/v1/production", json!({}))?;
     Ok(crate::lifecycle_contract::production_view(&value)?.revision)
 }
+async fn companion_stage(
+    app: &tauri::AppHandle,
+    task: &Task,
+    revision: &str,
+    stage: &'static str,
+) -> Result<Value, String> {
+    check(app, &task.id)?;
+    let mut input = json!({"id":task.id, "stage":stage, "revision":revision, "preserve":task.preserve,
+        "obsOwned":task.obs_owned,"gamePrepared":task.game,"cameraUncertain":task.camera_uncertain});
+    if let Some((pid, created)) = &task.external {
+        input["externalPid"] = json!(pid);
+        input["externalCreated"] = json!(created);
+    }
+    controlled_post(app, &task.id, "/runtime/desktop-preparation", input).await
+}
+
 async fn prepare_obs(
     app: tauri::AppHandle,
     id: String,
@@ -482,306 +497,54 @@ async fn prepare_obs(
     revision: String,
 ) -> Result<(), String> {
     diagnostic(&app, &id, "obs", "begin", Value::Null);
-    let result: Result<(), String> = async {
-        check(&app, &id)?;
-        let mut obs = http(&app, "GET", "/local/v1/obs", json!({})).await?;
-        if task.obs && preparation_evidence::obs_current(&obs) {
-            return check(&app, &id);
-        }
-        update(&id, |t| {
-            t.obs = false;
-            t.capture = false;
-        });
-        let try_local = || {
-            controlled_post(
-                &app,
-                &id,
-                "/operator/obs/use-local-connection",
-                json!({"expectedRevision": revision}),
-            )
-        };
-        if obs["connection"] != "connected" {
-            let _ = try_local().await;
-            check(&app, &id)?;
-            obs = http(&app, "GET", "/local/v1/obs", json!({})).await?;
-        }
-        if obs["connection"] != "connected" {
-            if obs["connection"] == "password_required" || obs["connection"] == "invalid_password" {
-                return Err("OBS WebSocket 密码未配置或不正确。".into());
-            }
-            let target = http(&app, "POST", "/operator/obs/launch-target", json!({})).await?;
-            let path = target["executablePath"]
-                .as_str()
-                .ok_or("未找到 OBS 可执行文件。")?
-                .to_owned();
-            crate::obs_configuration::launch_managed(
-                path,
-                app.state::<DesktopLog>().inner().clone(),
-                Some(diagnostic_identity(&id, task.attempt, "obs")),
-            )
-            .await?;
-        }
-        // OBS accepts WebSocket connections before its output requests are ready.
-        for attempt in 0..30 {
-            if obs["connection"] == "connected"
-                && obs["streaming"].is_boolean()
-                && obs["recording"].is_boolean()
-            {
-                break;
-            }
-            check(&app, &id)?;
-            tauri::async_runtime::spawn_blocking(|| thread::sleep(Duration::from_secs(1)))
-                .await
-                .map_err(|_| "OBS 等待失败。")?;
-            if matches!(attempt, 3 | 11) && obs["connection"] != "connected" {
-                let _ = try_local().await;
-                check(&app, &id)?;
-            }
-            obs = http(&app, "GET", "/local/v1/obs", json!({})).await?;
-        }
-        if obs["connection"] != "connected" {
-            return Err("OBS 未能连接，请检查后重试。".into());
-        }
-        if task.obs_owned && preparation_evidence::obs_taken_over(&obs) {
-            return Err("OBS 场景已由操作者接管，未自动切换。".into());
-        }
-        let outputs = http(&app, "GET", "/local/v1/obs/outputs", json!({})).await?;
-        let observing = ["stream", "record"].iter().any(|kind| {
-            let output = &outputs[*kind];
-            output["active"] == true
-                || matches!(
-                    output["phase"].as_str(),
-                    Some("starting" | "stopping" | "reconnecting" | "paused")
-                )
-        });
-        if !observing {
-            http(
-                &app,
-                "POST",
-                "/operator/obs/video-preflight",
-                json!({"expectedRevision":revision}),
-            )
-            .await?;
-            let video = http(
-                &app,
-                "POST",
-                "/operator/obs/video-prepare",
-                json!({"expectedRevision":revision}),
-            )
-            .await?;
-            if let Some(transaction) = video["transactionId"].as_str() {
-                update(&id, |t| t.video_transaction = Some(transaction.to_owned()));
-            }
-        }
-        let prepared = async {
-            check(&app, &id)?;
-            let ensured = controlled_post(
-                &app,
-                &id,
-                "/operator/obs/ensure",
-                json!({"expectedRevision":revision,"preparationId":id}),
-            )
-            .await?;
-            if let Some(finding) = ensured["blockingFindings"]
-                .as_array()
-                .and_then(|items| items.first())
-            {
-                return Err(finding["message"]
-                    .as_str()
-                    .unwrap_or("OBS 当前配置尚未确认，请在 OBS 核对。")
-                    .to_string());
-            }
-            if !observing {
-                let obs = http(&app, "GET", "/local/v1/obs", json!({})).await?;
-                if obs["connection"] != "connected" || obs["readiness"]["ready"] != true {
-                    return Err(obs["readiness"]["reason"]
-                        .as_str()
-                        .unwrap_or("OBS 准备状态未确认。")
-                        .to_string());
+    let result = companion_stage(&app, &task, &revision, "obs")
+        .await
+        .and_then(|value| {
+            update(&id, |task| {
+                if let Some(transaction) = value["videoTransaction"].as_str() {
+                    task.video_transaction = Some(transaction.to_owned());
                 }
-            }
-            update(&id, |t| t.obs_owned = true);
-            check(&app, &id)
-        }
-        .await;
-        if !observing && prepared.is_err() && !task.entered() {
-            restore_video(&app, &id, false).await?;
-        }
-        prepared
-    }
-    .await;
-    diagnostic_result(&app, &id, "obs", &result);
-    match result {
-        Ok(()) => update(&id, |t| t.obs = true),
-        Err(e) => {
-            update(&id, |t| {
-                t.obs = false;
-                t.capture = false;
+                task.obs = value["obs"] == true;
+                task.capture &= task.obs;
+                task.obs_owned |= value["obsOwned"] == true;
             });
-            return Err(e);
-        }
-    }
-    Ok::<(), String>(())
+            if value["obs"] == true {
+                Ok(())
+            } else {
+                Err(value["message"]
+                    .as_str()
+                    .unwrap_or("OBS 自动准备未完成，请重试。")
+                    .into())
+            }
+        });
+    diagnostic_result(&app, &id, "obs", &result);
+    result
 }
 
 async fn prepare_game(
     app: &tauri::AppHandle,
     id: &str,
-    previous: &Task,
+    task: &Task,
     revision: &str,
 ) -> Result<(), String> {
-    let mut task = previous.clone();
-    task.revision = revision.to_owned();
-    check(&app, id)?;
-    let current = crate::cs2_host::preparation_status(app.clone(), id.to_owned()).await?;
-    if task.game && !preparation_evidence::game_current(&current, id) {
-        // Process cleanup cannot retire a possibly accepted companion camera request.
-        // Do not launch a replacement only to strand it behind the previous unknown.
-        if !preparation_evidence::restart_allowed(&current, task.camera_uncertain) {
-            return Err(
-                "原游戏事务、身份或上次运镜请求尚未确认；未启动新的游戏，请结束制作并恢复后重试。"
-                    .into(),
-            );
+    let result = companion_stage(app, task, revision, "game").await?;
+    update(id, |task| {
+        task.gsi = result["gsi"] == true;
+        if result["resetGame"] == true {
+            task.external = None;
+            task.capture = false;
+            task.camera = false;
         }
-        // The owner proved the old process and transaction have ended. Re-enter the
-        // existing launch flow, including MulNX qualification, for this same task.
-        task.game = false;
-        task.external = None;
-        update(id, |t| {
-            t.game = false;
-            t.camera = false;
-            t.capture = false;
-        });
-    }
-    let gsi = crate::gsi_host::status(app.state::<DesktopLog>().inner().clone()).await?;
-    if task.gsi && !preparation_evidence::gsi_current(&gsi) {
-        task.gsi = false;
-        update(id, |t| t.gsi = false);
-        if current["running"] == true || current["pending"] == true {
-            return Err("当前游戏的 GSI 配置已变化，未覆盖运行中配置；请结束并恢复后重试。".into());
-        }
-    }
-    if !task.game {
-        check(&app, &id)?;
-        let status = crate::cs2_host::status(app.clone()).await?;
-        let resuming = status["preparationId"] == id
-            && (status["running"] == true
-                || status["pending"] == true
-                || status["mulnxLaunchResumable"] == true);
-        if !resuming {
-            let replacement = crate::cs2_host::preflight(app.clone()).await?;
-            let target = &replacement["target"];
-            if let Some((pid, created)) = &task.external {
-                if target["pid"].as_u64() != Some(u64::from(*pid))
-                    || target["created"].as_str() != Some(created.as_str())
-                {
-                    return Err("所选游戏实例已变化，请重试。".into());
-                }
-            }
-            crate::cs2_host::replace(
-                app.clone(),
-                target["pid"].as_u64().map(|v| v as u32),
-                target["created"].as_str().map(str::to_owned),
-                task.revision.clone(),
-                id.to_owned(),
-                Some(diagnostic_identity(&id, task.attempt, "game")),
-            )
-            .await?;
-        }
+        task.game = result["game"] == true;
+    });
+    if result["game"] == true {
+        Ok(())
     } else {
-        check(&app, &id)?;
+        Err(result["message"]
+            .as_str()
+            .unwrap_or("游戏未准备完成，请重试。")
+            .into())
     }
-    if !task.gsi {
-        diagnostic(&app, &id, "gsi", "begin", Value::Null);
-        let result: Result<(), String> = async {
-            check(&app, &id)?;
-            let status = crate::gsi_host::status(app.state::<DesktopLog>().inner().clone()).await?;
-            if status["readFailed"] == true || status["detected"] != true {
-                return Err(status["issues"][0]["message"]
-                    .as_str()
-                    .unwrap_or("无法确认 CS2 安装或 GSI 配置。")
-                    .into());
-            }
-            if !preparation_evidence::gsi_current(&status) {
-                let game = crate::cs2_host::status(app.clone()).await?;
-                if game["running"] == true || game["pending"] == true {
-                    return Err("CS2 正在运行或启动，请结束本次游戏后重试准备。".into());
-                }
-            }
-            let result = crate::gsi_host::ensure(
-                app.clone(),
-                app.state::<DesktopLog>().inner().clone(),
-                Some(id.to_owned()),
-                Some(diagnostic_identity(&id, task.attempt, "gsi")),
-            )
-            .await?;
-            if !preparation_evidence::gsi_current(&result) {
-                return Err("GSI 自动配置未完成。".into());
-            }
-            check(&app, &id)
-        }
-        .await;
-        diagnostic_result(&app, &id, "gsi", &result);
-        match result {
-            Ok(()) => update(&id, |t| t.gsi = true),
-            Err(e) => return Err(e),
-        }
-    }
-    check(&app, &id)?;
-    let mut game = crate::cs2_host::status(app.clone()).await?;
-    let mut launched_mulnx = false;
-    if game["mulnxLaunchResumable"] == true {
-        let receipt = crate::cs2_host::launch_mulnx(
-            app.clone(),
-            None,
-            None,
-            Some(true),
-            Some(id.to_owned()),
-            Some(diagnostic_identity(&id, task.attempt, "game")),
-        )
-        .await?;
-        launched_mulnx = true;
-        if receipt["result"] == "not-found" {
-            return Err("原启动请求无法确认，请退出后重新准备。".into());
-        }
-    } else if game["preferMulnx"] == true && game["running"] != true && game["pending"] != true {
-        crate::cs2_host::launch_mulnx(
-            app.clone(),
-            Some(true),
-            Some(task.preserve),
-            None,
-            Some(id.to_owned()),
-            Some(diagnostic_identity(&id, task.attempt, "game")),
-        )
-        .await?;
-        launched_mulnx = true;
-    }
-    game = crate::cs2_host::status(app.clone()).await?;
-    if (game["running"] != true && game["pending"] != true) || launched_mulnx {
-        crate::cs2_host::start(
-            app.clone(),
-            Some(task.preserve && !launched_mulnx),
-            Some(id.to_owned()),
-            Some(diagnostic_identity(&id, task.attempt, "game")),
-            Some(id.to_owned()),
-            Some("user".into()),
-        )
-        .await?;
-    }
-    for _ in 0..60 {
-        check(&app, &id)?;
-        game = crate::cs2_host::status(app.clone()).await?;
-        if game["running"] == true && game["preparationId"] == id {
-            break;
-        }
-        tauri::async_runtime::spawn_blocking(|| thread::sleep(Duration::from_secs(1)))
-            .await
-            .map_err(|_| "游戏等待失败。")?;
-    }
-    if game["running"] != true || game["preparationId"] != id {
-        return Err("CS2 启动尚未确认，请检查游戏状态后重试。".into());
-    }
-    Ok::<(), String>(())
 }
 
 async fn prepare_camera(
@@ -972,68 +735,18 @@ async fn run(app: tauri::AppHandle, id: String) -> Result<(), String> {
     let game_ready = game_prepared && game["running"] == true && game["preparationId"] == id;
     if prepared.obs && game_ready {
         diagnostic(&app, &id, "capture", "begin", Value::Null);
-        let result: Result<(), String> = async {
-            check(&app, &id)?;
-            // Check read-only capture evidence first so already-initialized capture skips warmup.
-            let precheck_since = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(|_| "当前时间不可用，采集证据未确认。")?
-                .as_millis();
-            let current = http(
-                &app,
-                "POST",
-                "/operator/obs/capture-initialization",
-                json!({"expectedRevision":revision,"since":precheck_since,"transactionId":null}),
-            )
-            .await?;
-            match preparation_evidence::capture_evidence(&current) {
-                preparation_evidence::CaptureEvidence::Ready => return Ok(()),
-                preparation_evidence::CaptureEvidence::Unconfirmed => {
-                    return Err(preparation_evidence::capture_failure_message(&current).into());
+        let result = companion_stage(&app, &prepared, &revision, "capture")
+            .await
+            .and_then(|result| {
+                if result["capture"] == true {
+                    Ok(())
+                } else {
+                    Err(result["message"]
+                        .as_str()
+                        .unwrap_or("OBS 游戏捕获未确认，请重试。")
+                        .into())
                 }
-                preparation_evidence::CaptureEvidence::Warmup => {
-                    update(&id, |t| t.capture = false);
-                }
-            }
-            let mut warmup = Value::Null;
-            for _ in 0..60 {
-                check(&app, &id)?;
-                warmup = http(&app, "POST", "/operator/obs/capture-warmup", json!({"expectedRevision":revision,"preparationId":id})).await?;
-                if warmup["state"] != "waiting" { break; }
-                tauri::async_runtime::spawn_blocking(|| thread::sleep(Duration::from_secs(1))).await.map_err(|_| "游戏窗口等待失败。")?;
-            }
-            if warmup["state"] == "waiting" {
-                return Err(warmup["message"].as_str().unwrap_or("OBS 尚未发现可用的 CS2 窗口，请确认游戏已启动，再重试准备。").to_string());
-            }
-            let transaction = warmup["transactionId"].as_str().map(str::to_owned);
-            if transaction.is_none() && !warmup["transactionId"].is_null() {
-                return Err("游戏捕获准备未确认。".into());
-            }
-            let since = warmup["startedAt"].clone();
-            let capture = async {
-                let mut message = "OBS 游戏捕获未确认，请检查后重试。";
-                for _ in 0..60 {
-                    check(&app, &id)?;
-                    let state = http(&app, "POST", "/operator/obs/capture-initialization", json!({"expectedRevision":revision,"since":since,"transactionId":transaction})).await?;
-                    if state["state"] == "initialized" { return Ok(()); }
-                    message = preparation_evidence::capture_failure_message(&state);
-                    if state["state"] == "failed" { break; }
-                    tauri::async_runtime::spawn_blocking(|| thread::sleep(Duration::from_secs(1))).await.map_err(|_| "捕获等待失败。")?;
-                }
-                Err(message.to_string())
-            }.await;
-            let release = if let Some(transaction) = transaction {
-                http(&app, "POST", "/operator/obs/capture-warmup-release", json!({"transactionId":transaction})).await
-            } else {
-                Ok(Value::Null)
-            };
-            match (capture, release) {
-                (Ok(()), Ok(_)) => Ok(()),
-                (Err(error), Ok(_)) | (Ok(()), Err(error)) => Err(error),
-                (Err(first), Err(second)) if first == second => Err(first),
-                (Err(first), Err(second)) => Err(format!("{first} 临时采集仍待清理：{second}")),
-            }
-        }.await;
+            });
         diagnostic_result(&app, &id, "capture", &result);
         match result {
             Ok(()) => update(&id, |t| t.capture = true),

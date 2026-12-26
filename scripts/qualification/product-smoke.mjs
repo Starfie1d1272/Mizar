@@ -123,8 +123,8 @@ try {
   assert.doesNotMatch(installed, /legacy(?:Cfg|Backup)|hadLegacyConfig/i);
   await access(mizarCfgPath);
   assert.ok(
-    (await readdir(join(stateRoot, 'data/gsi-preserved-originals'))).some(
-      (name) => name.endsWith(LEGACY_GSI_CFG_NAME),
+    (await readdir(join(stateRoot, 'data/gsi-preserved-originals'))).some((name) =>
+      name.endsWith(LEGACY_GSI_CFG_NAME),
     ),
     'legacy sender was not retained before removal',
   );
@@ -192,7 +192,11 @@ try {
   assert.match(generated, /http:\/\/127\.0\.0\.1:3000\/gsi/);
   const edited = `${generated}\n// Local edit\n`;
   await writeFile(mizarCfgPath, edited);
-  assert.notEqual(await command(exe, ['--gsi', 'restore']).done, 0, 'restore overwrote a user edit');
+  assert.notEqual(
+    await command(exe, ['--gsi', 'restore']).done,
+    0,
+    'restore overwrote a user edit',
+  );
   assert.equal(await readFile(mizarCfgPath, 'utf8'), edited);
   await gsi('ensure', cfgDirectory);
   assert.equal(await readFile(mizarCfgPath, 'utf8'), generated);

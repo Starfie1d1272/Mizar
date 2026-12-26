@@ -1016,41 +1016,29 @@ function WorkspaceDockContent() {
                         setFinishReviewedOutputs(currentOutputs);
                         return;
                       }
-                      let reviewed = currentOutputs;
-                      for (const output of finishOutputKinds) {
-                        const state = reviewed?.[output];
-                        if (!finishStops[output] || state?.active === false) continue;
-                        if (state?.active !== true) return;
-                        const label = finishOutputLabels[output];
+                      if (finishOutputKinds.some((kind) => finishStops[kind])) {
                         try {
-                          const updated = await obsOutputs.execute({
-                            output,
-                            action: 'stop',
-                            expectedRevision: state.revision,
-                          });
-                          if (updated?.[output].active !== false) {
-                            setFinishError(
-                              updated?.[output].result?.message ??
-                                `未能确认${label}已停止，请在 OBS 中核对。`,
-                            );
-                            return;
-                          }
-                          if (
-                            finishOutputKinds.some(
-                              (kind) =>
-                                kind !== output &&
-                                updated[kind].revision !== reviewed?.[kind].revision,
-                            )
-                          ) {
-                            setFinishError('OBS 输出状态已变化，请核对后重新确认。');
-                            return;
-                          }
-                          reviewed = updated;
+                          await command(
+                            '/operator/obs/finish-outputs',
+                            {
+                              expectedRevision: production.revision,
+                              stream: {
+                                stop: finishStops.stream,
+                                revision: currentOutputs?.stream.revision ?? null,
+                              },
+                              record: {
+                                stop: finishStops.record,
+                                revision: currentOutputs?.record.revision ?? null,
+                              },
+                            },
+                            undefined,
+                            45000,
+                          );
                         } catch (error) {
                           setFinishError(
                             error instanceof Error
                               ? error.message
-                              : `停止${label}失败，请在 OBS 中核对。`,
+                              : '停止 OBS 输出未完成，请在 OBS 中核对。',
                           );
                           return;
                         }

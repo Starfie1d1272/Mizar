@@ -296,6 +296,49 @@ it('coalesces repeated OBS connection failures in the diagnostic window', async 
   ]);
 });
 
+it('requires reconfirming changed OBS outputs before acting on a finish request', async () => {
+  const { ObsAdapter } = await import('../src/obs/adapter.js');
+  const { registerObsRoutes } = await import('../src/obs/routes.js');
+  const server = await obsServer();
+  const config = await configAt(server.port);
+  const adapter = new ObsAdapter(config, browserBaseUrl);
+  const app = Fastify();
+  cleanup.push(
+    () => adapter.close(),
+    () => app.close(),
+  );
+  registerObsRoutes(app, {
+    adapter,
+    configStore: config,
+    originPolicy: { mode: 'loopback', bindHost: '127.0.0.1', allowedOrigins: [] },
+    activeScene: () => 'waiting',
+    preparationValid: (revision) => () => revision === 'production-1',
+  });
+  const outputs = await adapter.outputStatus(false);
+  const intent = {
+    expectedRevision: 'production-1',
+    stream: { stop: true, revision: outputs.stream.revision },
+    record: { stop: false, revision: outputs.record.revision },
+  };
+  const submit = (payload: typeof intent) =>
+    app.inject({
+      method: 'POST',
+      url: '/operator/obs/finish-outputs',
+      headers: { origin: browserBaseUrl },
+      payload,
+    });
+  const stale = await submit({ ...intent, record: { ...intent.record, revision: 'stale' } });
+  expect(stale.statusCode).toBe(409);
+  expect(server.requests.some(({ type }) => ['StopStream', 'StopRecord'].includes(type))).toBe(
+    false,
+  );
+  const accepted = await submit(intent);
+  expect(accepted.statusCode).toBe(200);
+  expect(server.requests.filter(({ type }) => ['StopStream', 'StopRecord'].includes(type))).toEqual(
+    [{ socket: 1, type: 'StopStream' }],
+  );
+});
+
 it.each(['stream', 'record'] as const)(
   'stops %s on the shared socket while preparation is waiting for an RPC',
   async (output) => {

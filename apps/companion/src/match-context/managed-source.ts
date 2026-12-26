@@ -3,7 +3,6 @@ import { performance } from 'node:perf_hooks';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { seriesCheckpointIdentity } from '@mizar/core/series-progress';
-import { preparationCancelled } from '../program-scenes/preparation-cancellation.js';
 import type { MatchContextController } from './controller.js';
 import type { ProgramCommitResult, ProgramRuntime } from '../runtime/program-runtime.js';
 
@@ -81,6 +80,7 @@ export function registerManagedSourceRoutes(
     controller: MatchContextController | null;
     runtime: ProgramRuntime;
     productionSession: () => string;
+    preparationCancelled?: (id: string) => boolean;
     onRuntimeCommit: (result: ProgramCommitResult) => void;
   },
 ) {
@@ -117,7 +117,7 @@ export function registerManagedSourceRoutes(
   const sameSelection = (item: Prepared) =>
     sameOwnerPlan(item) &&
     options.productionSession() === item.productionSession &&
-    (!item.preparationId || !preparationCancelled(item.preparationId));
+    (!item.preparationId || !options.preparationCancelled?.(item.preparationId));
   app.post('/operator/runtime/managed-source', { bodyLimit: 65536 }, (request, reply) => {
     const expected = Buffer.from(options.controlToken ?? '');
     const supplied = Buffer.from(

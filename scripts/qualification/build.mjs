@@ -499,11 +499,7 @@ async function assemble({
         );
     if (process.platform === 'win32' && !options.skipNodeRuntime)
       await timed('observer-component', () => stageReleasedObserver(resourcesDir, downloadDir));
-    for (const name of [
-      'start-product.ps1',
-      'stop-product.ps1',
-      'README.txt',
-    ]) {
+    for (const name of ['start-product.ps1', 'stop-product.ps1', 'README.txt']) {
       await cp(
         join(scriptDir, 'bundle', name),
         name === 'README.txt' ? join(stagingDir, name) : join(resourcesDir, 'scripts', name),

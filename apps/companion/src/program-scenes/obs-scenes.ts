@@ -147,6 +147,7 @@ export function connectProgramScenes(
       : {}),
     activeScene: () => sceneController.get().active,
     preparationValid: (revision) => production.preparationValid(revision),
+    preparationCancelled: production.isPreparationCancelled,
     outputStartValidity: production.outputStartValidity,
   });
 }

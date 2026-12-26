@@ -6,12 +6,7 @@ import { URL, pathToFileURL } from 'node:url';
 const requiredWindows = {
   'preparation-status': ['main', 'tool-window', 'workspace-dock'],
   'finish-workspace': ['main', 'workspace-dock', 'workspace-left'],
-  'save-support-bundle': [
-    'main',
-    'tool-window',
-    'workspace-dock',
-    'workspace-left',
-  ],
+  'save-support-bundle': ['main', 'tool-window', 'workspace-dock', 'workspace-left'],
 };
 
 export function checkWindowsIpcAcl(capabilities) {

@@ -16,7 +16,7 @@ test('the generated IPC capability check rejects wrong-window and missing-window
     exit: capability('finish-workspace', ['main', 'workspace-dock', 'workspace-left']),
     save: capability('save-support-bundle', [
       'main',
-        'tool-window',
+      'tool-window',
       'workspace-left',
       'workspace-dock',
     ]),

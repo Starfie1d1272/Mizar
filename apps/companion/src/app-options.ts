@@ -1,3 +1,4 @@
+import type { DesktopControl } from './program-scenes/desktop-preparation.js';
 import type { UpdateManager } from './updates/manager.js';
 import type { SeriesProgressCheckpointStore } from '@mizar/core/series-progress';
 import type { OfficialResourceManifest } from '@mizar/resource-pack-contract';
@@ -27,6 +28,7 @@ import type {
 import type { WorkspaceObserver } from './telemetry/observer-workspace.js';
 
 export interface CompanionAppOptions {
+  readonly desktopControl?: DesktopControl;
   readonly resources?: {
     readonly root: string;
     readonly required?: boolean;
