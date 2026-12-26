@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MatchContext } from '@mizar/core/match-context';
@@ -721,8 +722,11 @@ describe('Direct match switching & source continuity isolation', () => {
       let pending = 0;
       let deliver: Parameters<typeof observer.source.subscribeLiveGameEvents>[0] | undefined;
       let firstEvent: Parameters<NonNullable<typeof deliver>>[0] | undefined;
-      observer.source.subscribeLiveGameEvents((event) => {
-        firstEvent = event;
+      const firstEventReceived = new Promise<void>((resolve) => {
+        observer.source.subscribeLiveGameEvents((event) => {
+          firstEvent = event;
+          resolve();
+        });
       });
       const subscribeEvents = observer.source.subscribeLiveGameEvents.bind(observer.source);
       vi.spyOn(observer.source, 'subscribeLiveGameEvents').mockImplementation((listener) => {
@@ -756,7 +760,22 @@ describe('Direct match switching & source continuity isolation', () => {
           runtime.acceptObservation(makeObservation(1, 'de_mirage', ROSTER_A, 0, 0, 'warmup')),
         );
         await observer.start(process.execPath, connection.earlyEndpoint, connection.password);
-        await vi.waitFor(() => expect(pending).toBe(1));
+        // The child is asynchronous; wait for the actual first live event, rather
+        // than imposing a one-second process startup budget on the test runner.
+        const deadline = new AbortController();
+        try {
+          await Promise.race([
+            firstEventReceived,
+            delay(3000, undefined, { signal: deadline.signal }).then(() => {
+              throw new Error(
+                `Observer first event missing: ${JSON.stringify(observer.source.getHealth())}`,
+              );
+            }),
+          ]);
+        } finally {
+          deadline.abort();
+        }
+        expect(pending).toBe(1);
         const stop = vi.spyOn(observer, 'stop');
         now = firstEvent!.cursor.observedMonotonicMs + 116_000;
         coordinator.refreshAssist();
