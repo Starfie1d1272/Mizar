@@ -622,16 +622,7 @@ export function PreparationPage() {
             </Dialog>
 
             {match && production && production.mode !== 'preparation' ? (
-              <ProductionStatus
-                matchId={match.matchId}
-                observedGuidance={
-                  path === '/matches' &&
-                  (envelope?.source === 'rivalhub' || envelope?.source === 'cache')
-                    ? matchGuidance
-                    : undefined
-                }
-                observedProduction={production}
-              />
+              <ProductionStatus matchId={match.matchId} observedProduction={production} />
             ) : null}
           </div>
         ) : path === '/resources' ? (
