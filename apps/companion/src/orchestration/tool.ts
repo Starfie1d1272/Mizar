@@ -22,12 +22,15 @@ import { verifyIsolatedPack } from './isolated-pack.js';
 import type { CameraSourceRef, MulnxToolRef } from '@mizar/broadcast-config';
 import { downloadVerifiedAsset } from '../distribution/transfer.js';
 import {
-  assertMulnxAssetUrl,
   extractMulnx,
   fileSha256,
   latestMulnxRelease,
+  MULNX_LAUNCHER,
   MULNX_MAX_ARCHIVE,
+  MULNX_PACKS,
   MULNX_REPOSITORY,
+  mulnxReleaseRoot,
+  readMulnxLaunchConfig,
   sameMulnxAsset,
   SEVEN_ZIP,
   type MulnxRelease,
@@ -152,16 +155,17 @@ function windowLaunchOptions(options: string, geometry: MulnxWindowGeometry): st
 
 /** Preserve the official launch options; refuse unfamiliar YAML instead of
  * silently enabling capture without an effective engine flag. */
-function launchOptionsValue(source: string): string {
-  const lines = [...source.matchAll(/^launchOptions\s*:\s*(.*)$/gm)];
-  if (lines.length !== 1) throw new Error('mulnx_launcher_config_unsupported');
-  const raw = lines[0]![1]!.trim();
-  const value: unknown = raw.startsWith('"')
-    ? JSON.parse(raw)
-    : raw.startsWith("'") && raw.endsWith("'")
-      ? raw.slice(1, -1).replaceAll("''", "'")
-      : raw;
-  if (typeof value !== 'string' || /[\r\n#]/.test(value) || (value && !value.startsWith('-')))
+function launchOptionsValue(line: string): string {
+  const document = parseDocument(line, { uniqueKeys: true });
+  const key = line.slice(0, line.indexOf(':')).trim();
+  const value: unknown = document.get(key);
+  if (
+    document.errors.length ||
+    document.warnings.length ||
+    typeof value !== 'string' ||
+    /[\r\n#]/.test(value) ||
+    (value && !/^[+-]/.test(value))
+  )
     throw new Error('mulnx_launcher_config_unsupported');
   return value;
 }
@@ -212,7 +216,12 @@ export class MulnxTool {
   }
   get camPacksRoot() {
     return this.installed
-      ? join(this.directory, this.installed.directory, 'MulNX/CS2OBTool/CameraSystem/CamPacks')
+      ? join(
+          this.directory,
+          this.installed.directory,
+          mulnxReleaseRoot(this.installed.release),
+          MULNX_PACKS,
+        )
       : undefined;
   }
   view() {
@@ -269,7 +278,7 @@ export class MulnxTool {
     const pack = installed?.packs.find((item) => item.name === name);
     if (!installed || !pack) throw new Error('mulnx_source_unverified');
     const root = await safePath(
-      join(this.directory, installed.directory, 'MulNX/CS2OBTool/CameraSystem/CamPacks'),
+      join(this.directory, installed.directory, mulnxReleaseRoot(installed.release), MULNX_PACKS),
     );
     if (
       !pack.sourceName ||
@@ -298,6 +307,7 @@ export class MulnxTool {
       acquisition: {
         kind: 'upstream' as const,
         release: {
+          // Stable serialized provider ID; repository name changed, not identity.
           repository: 'Co1Swet/MulNX_CS2' as const,
           releaseId: installed.release.id,
           assetId: installed.release.assetId,
@@ -346,10 +356,9 @@ export class MulnxTool {
             extractor,
             archive,
             join(stage, 'unpacked'),
+            mulnxReleaseRoot(release),
           );
-          return await cameraSourceTreeSha256(
-            join(extracted.root, 'CS2OBTool/CameraSystem/CamPacks', sourceName),
-          );
+          return await cameraSourceTreeSha256(join(extracted.root, MULNX_PACKS, sourceName));
         } finally {
           await rm(stage, { recursive: true, force: true });
         }
@@ -384,7 +393,7 @@ export class MulnxTool {
       throw new Error('mulnx_source_unavailable');
     const launcher = await safePath(
       join(this.directory, installed.directory),
-      'MulNX/CS2Injector/CS2Injector.exe',
+      `${mulnxReleaseRoot(installed.release)}/${MULNX_LAUNCHER}`,
     );
     const file = await open(launcher, 'r');
     try {
@@ -422,6 +431,7 @@ export class MulnxTool {
             .max(128),
         })
         .parse(await readJson(this.directory, 'current.json'));
+      mulnxReleaseRoot(data.release);
       this.installed = data;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -515,7 +525,8 @@ export class MulnxTool {
     return this.run('mulnx_cleanup', async () => {
       verify();
       if (!this.installed) throw new Error('mulnx_cleanup_installation_unavailable');
-      const root = join(this.directory, this.installed.directory, 'MulNX');
+      const rootName = mulnxReleaseRoot(this.installed.release);
+      const root = await safePath(join(this.directory, this.installed.directory), rootName);
       const ownership = join(root, 'mizar-console-options.json');
       let owned: { original: string; managed: string; previous?: string | undefined };
       try {
@@ -530,25 +541,25 @@ export class MulnxTool {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { cleaned: true };
         throw error;
       }
-      const path = await safePath(root, 'CS2Injector/CS2BootLoader/Config/config.yaml');
-      const stat = await lstat(path);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 64 * 1024)
-        throw new Error('mulnx_launcher_config_invalid');
-      const original = await readFile(path, 'utf8');
-      const document = parseDocument(original, { uniqueKeys: true });
-      const executable: unknown = document.get('path');
-      if (
-        document.errors.length ||
-        document.warnings.length ||
-        typeof executable !== 'string' ||
-        win32.normalize(executable).toLowerCase() !== win32.normalize(cs2Path).toLowerCase()
-      )
+      const {
+        path,
+        source: original,
+        optionsLine,
+        executable,
+      } = await readMulnxLaunchConfig(root, rootName);
+      if (win32.normalize(executable).toLowerCase() !== win32.normalize(cs2Path).toLowerCase())
         throw new Error('mulnx_cleanup_identity_changed');
-      launchOptionsValue(original);
-      const line = original.match(/^launchOptions\s*:.*$/m)![0];
-      if (![owned.original, owned.managed, owned.previous].includes(line))
-        throw new Error('mulnx_console_ownership_conflict');
-      const updated = original.replace(/^launchOptions\s*:.*$/m, owned.original);
+      const line = original.match(optionsLine)![0]!;
+      // TakeSense may reserialize a scalar when its launcher exits. Require an
+      // exact value match before restoring owned options; never accept changed arguments.
+      const matches = [owned.original, owned.managed, owned.previous].some(
+        (known) =>
+          known !== undefined &&
+          (known === line ||
+            (rootName === 'TakeSense' && launchOptionsValue(known) === launchOptionsValue(line))),
+      );
+      if (!matches) throw new Error('mulnx_console_ownership_conflict');
+      const updated = original.replace(optionsLine, () => owned.original);
       await this.replaceManaged(path, original, updated, verify);
       verify();
       await rm(ownership);
@@ -579,7 +590,7 @@ export class MulnxTool {
         try {
           const path = await safePath(
             join(this.directory, this.installed.directory),
-            'MulNX/CS2Injector/CS2Injector.exe',
+            `${mulnxReleaseRoot(this.installed.release)}/${MULNX_LAUNCHER}`,
           );
           const file = await open(path, 'r');
           try {
@@ -608,9 +619,11 @@ export class MulnxTool {
       )
         await this.install(release, verify);
       verify();
-      const root = join(this.directory, this.installed!.directory, 'MulNX');
+      const rootName = mulnxReleaseRoot(this.installed!.release);
+      const root = await safePath(join(this.directory, this.installed!.directory), rootName);
       await this.configureLauncher(
         root,
+        rootName,
         cs2Path,
         consoleCapture,
         spectatorCfg,
@@ -620,9 +633,13 @@ export class MulnxTool {
         geometry,
         protectPreviousConsole,
       );
-      const launcher = await safePath(root, 'CS2Injector/CS2Injector.exe');
+      const launcher = await safePath(root, MULNX_LAUNCHER);
       verify();
-      return { launcher, version: this.installed!.release.tag };
+      return {
+        launcher,
+        version: this.installed!.release.tag,
+        launcherPersistsOptions: rootName === 'TakeSense',
+      };
     });
   }
   private async replaceManaged(
@@ -682,6 +699,7 @@ export class MulnxTool {
   }
   private async configureLauncher(
     root: string,
+    rootName: ReturnType<typeof mulnxReleaseRoot>,
     cs2Path: string,
     consoleCapture = false,
     spectatorCfg = false,
@@ -691,36 +709,19 @@ export class MulnxTool {
     windowGeometry?: MulnxWindowGeometry,
     protectPreviousConsole = false,
   ) {
-    const auto = await readFile(
-      await safePath(root, 'CS2Injector/CS2BootLoader/Config/auto.yaml'),
-      'utf8',
-    );
-    if (
-      (auto.match(/^autoLaunch\s*:/gm) ?? []).length !== 1 ||
-      !/^autoLaunch\s*:\s*false\s*(?:#.*)?$/m.test(auto)
-    )
-      throw new Error('mulnx_launcher_config_unsupported');
-    try {
-      const socketConfig = await readFile(
-        await safePath(root, 'CS2Injector/WebSocketManager/Config/config.yaml'),
-        'utf8',
-      );
-      if (
-        (socketConfig.match(/^port\s*:/gm) ?? []).length !== 1 ||
-        !/^port\s*:\s*55203\s*(?:#.*)?$/m.test(socketConfig)
-      )
-        throw new Error('mulnx_launcher_config_unsupported');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-    const config = await safePath(root, 'CS2Injector/CS2BootLoader/Config/config.yaml');
-    const stat = await lstat(config);
-    if (stat.size > 64 * 1024) throw new Error('mulnx_launcher_config_invalid');
-    const original = await readFile(config, 'utf8');
-    if ((original.match(/^path\s*:/gm) ?? []).length !== 1)
-      throw new Error('mulnx_launcher_config_unsupported');
-    // JSON strings are YAML strings; retain upstream launch options and platform checks.
-    const withPath = original.replace(/^path\s*:.*$/m, `path: ${JSON.stringify(cs2Path)}`);
+    // The reflection file also owns ReShade in TakeSense; write both changes in
+    // one transaction so the launch-option receipt still matches the exact line.
+    const {
+      path: config,
+      source: original,
+      pathLine,
+      optionsLine,
+      reshadeLine,
+      spec,
+    } = await readMulnxLaunchConfig(root, rootName);
+    let withPath = original.replace(pathLine, () => `${spec.gamePath}: ${JSON.stringify(cs2Path)}`);
+    if (reshadeLine)
+      withPath = withPath.replace(reshadeLine, 'CS2HelperController.injectReshade: false');
     const ownership = join(root, 'mizar-console-options.json');
     let owned: { original: string; managed: string; previous?: string | undefined } | undefined;
     try {
@@ -734,15 +735,16 @@ export class MulnxTool {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    const line = withPath.match(/^launchOptions\s*:.*$/m)?.[0];
+    const line = withPath.match(optionsLine)?.[0];
     if (!line) throw new Error('mulnx_launcher_config_unsupported');
     if (owned && ![owned.original, owned.managed, owned.previous].includes(line))
       throw new Error('mulnx_console_ownership_conflict');
     // Derive every requested combination from the saved user line. A transition
     // record accepts both the old and new managed lines if a crash interrupts it.
     const originalLine = owned?.original ?? line;
-    const baseline = withPath.replace(/^launchOptions\s*:.*$/m, originalLine);
-    let options = launchOptionsValue(baseline);
+    const baseline = withPath.replace(optionsLine, () => originalLine);
+    const baselineOptions = launchOptionsValue(originalLine);
+    let options = baselineOptions;
     if (
       protectPreviousConsole &&
       (consoleCapture ||
@@ -768,10 +770,9 @@ export class MulnxTool {
       options = `${options} +exec ${demoCfg}`.trim();
     }
     if (windowGeometry) options = windowLaunchOptions(options, windowGeometry);
-    const baselineOptions = launchOptionsValue(baseline);
     const managedLine =
-      options === baselineOptions ? originalLine : `launchOptions: ${JSON.stringify(options)}`;
-    const updated = withPath.replace(/^launchOptions\s*:.*$/m, managedLine);
+      options === baselineOptions ? originalLine : `${spec.options}: ${JSON.stringify(options)}`;
+    const updated = withPath.replace(optionsLine, () => managedLine);
     // Both the managed file and its restoration must stay readable by this owner.
     if (
       Buffer.byteLength(updated, 'utf8') > 64 * 1024 ||
@@ -786,12 +787,13 @@ export class MulnxTool {
       'UISystem.ifDrawMid',
       verify,
     );
-    await this.configureReflection(
-      root,
-      'Config/CS2Injector_Refl.yaml',
-      'CS2HelperController.injectReshade',
-      verify,
-    );
+    if (rootName === 'MulNX')
+      await this.configureReflection(
+        root,
+        'Config/CS2Injector_Refl.yaml',
+        'CS2HelperController.injectReshade',
+        verify,
+      );
     await this.configureFirstDemo(root, verify);
     verify();
     if (managedLine !== originalLine || owned) {
@@ -847,7 +849,7 @@ export class MulnxTool {
         throw new Error('mulnx_selection_changed');
       await safePath(
         join(this.directory, staged.installed.directory),
-        'MulNX/CS2Injector/CS2Injector.exe',
+        `${mulnxReleaseRoot(staged.installed.release)}/${MULNX_LAUNCHER}`,
       );
       await this.publishSelection(staged.installed);
       this.staged = undefined;
@@ -881,6 +883,7 @@ export class MulnxTool {
   }
 
   private async prepareReleaseFiles(release: MulnxRelease) {
+    mulnxReleaseRoot(release);
     await safePath(this.directory);
     const extractor = await safePath(this.bundle, '7zr.exe');
     if ((await fileSha256(extractor)) !== (this.deps.extractorSha256 ?? SEVEN_ZIP.sha256))
@@ -898,7 +901,7 @@ export class MulnxTool {
       this.sourceName = null;
       try {
         await downloadVerifiedAsset({
-          origin: assertMulnxAssetUrl(release.url),
+          origin: release.url,
           target: archive,
           bytes: release.size,
           maxBytes: MULNX_MAX_ARCHIVE,
@@ -935,7 +938,12 @@ export class MulnxTool {
       }
       this.phase = 'installing';
       const unpacked = join(stage, 'unpacked');
-      await (this.deps.extract ?? extractMulnx)(extractor, archive, unpacked);
+      await (this.deps.extract ?? extractMulnx)(
+        extractor,
+        archive,
+        unpacked,
+        mulnxReleaseRoot(release),
+      );
       const notices = join(stage, 'Mizar-Upstream-Notices');
       await mkdir(notices);
       const copies = await Promise.allSettled(
@@ -954,7 +962,7 @@ export class MulnxTool {
       if (failed?.status === 'rejected') throw failed.reason;
       await writeFile(
         join(notices, 'SOURCES.txt'),
-        `MulNX ${release.tag}\nhttps://github.com/Co1Swet/MulNX_CS2/tree/${release.tag}\nhttps://github.com/Co1Swet/MulNX_CS2/archive/refs/tags/${release.tag}.zip\n`,
+        `TakeSense ${release.tag}\nhttps://github.com/${MULNX_REPOSITORY}/tree/${release.tag}\nhttps://github.com/${MULNX_REPOSITORY}/archive/refs/tags/${release.tag}.zip\n`,
         { flag: 'wx' },
       );
       // Publish the verified archive and receipt together; no machine configuration is written here.
@@ -994,7 +1002,12 @@ export class MulnxTool {
     await mkdir(stage);
     try {
       const unpacked = join(stage, 'unpacked');
-      const extracted = await (this.deps.extract ?? extractMulnx)(extractor, archive, unpacked);
+      const extracted = await (this.deps.extract ?? extractMulnx)(
+        extractor,
+        archive,
+        unpacked,
+        mulnxReleaseRoot(release),
+      );
       const notices = join(extracted.root, 'Mizar-Upstream-Notices');
       await mkdir(notices);
       for (const name of ['LICENSE.txt', 'COPYRIGHT.md', 'SECURITY.md', 'SOURCES.txt'])
@@ -1002,7 +1015,7 @@ export class MulnxTool {
           await safePath(prepared, `Mizar-Upstream-Notices/${name}`),
           join(notices, name),
         );
-      const packsRoot = join(extracted.root, 'CS2OBTool/CameraSystem/CamPacks');
+      const packsRoot = join(extracted.root, MULNX_PACKS);
       const packs: InstalledTool['packs'] = [];
       const entries = await readdir(packsRoot, { withFileTypes: true });
       if (entries.length > 128) throw new Error('mulnx_pack_budget');

@@ -12,7 +12,7 @@ Stable 使用 `update-manifest.json`（结构标识 `mizar.update.v1`），包�
 - GitHub 运输失败时才回退固定 `githubReleaseProxies` 加速源（只传输公开字节，不参与来源认证）；
 - 客户端保留已验证版本和摘要，拒绝回退（`minimumVersion`）及同版本换包；
 - 过渡升级说明：仍在使用旧双层 `update-index.v2` / `machine-metadata.json` 协议的历史版本客户端（如 `v1.15.0`）无法自动识别单层 `update-envelope.json`，请通过发布页公告指引手动下载新版安装包完成一次覆盖安装迁移；旧版独立素材目录可在升级后按需重新准备（`epl-default/` 单指针布局独立管理）；
-- MulNX 独立直连上游 GitHub Releases（当前保留 `Beta2.2.1` 兼容版本过滤，新版本适配留待后续专项），元数据与 `MulNX.7z` 下载统一复用 `githubReleaseProxies` 镜像回退并校验 `MulNX.7z` 的 SHA-256；上游 `LICENSE.txt` / `COPYRIGHT.md` / `SECURITY.md` 从对应 tag 仓库直拉并限制 256 KiB 上限（上游未提供独立摘要）。
+- TakeSense（原 MulNX）独立从上游 GitHub Releases 读取最新已发布版本（含 Beta）的元数据，只接受上游官方仓库的 `TakeSense.7z` 及其 SHA-256。加速源只传输已知摘要的归档；上游 `LICENSE.txt` / `COPYRIGHT.md` / `SECURITY.md` 从对应 tag 读取并限制 256 KiB 上限。未知发布布局或校验失败时保留已选版本并报告失败。
 
 ## 检查、下载与自动应用
 

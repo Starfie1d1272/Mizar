@@ -198,6 +198,7 @@ unsafe extern "system" fn close_launcher_window(window: isize, data: isize) -> i
 pub(crate) struct HiddenLauncher {
     process: isize,
     pid: u32,
+    persists_options: bool,
 }
 impl Drop for HiddenLauncher {
     fn drop(&mut self) {
@@ -207,7 +208,7 @@ impl Drop for HiddenLauncher {
     }
 }
 impl HiddenLauncher {
-    fn spawn(path: &Path) -> std::io::Result<Self> {
+    fn spawn(path: &Path, persists_options: bool) -> std::io::Result<Self> {
         let application: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let directory: Vec<u16> = path
             .parent()
@@ -247,7 +248,17 @@ impl HiddenLauncher {
         Ok(Self {
             process: info.process,
             pid: info.pid,
+            persists_options,
         })
+    }
+    pub(crate) fn settle_options_writer(&self) -> Result<(), String> {
+        if self.persists_options {
+            // The TakeSense launcher writes its in-memory options back periodically
+            // and during shutdown. Reconcile disk only after that writer has exited.
+            self.stop()
+                .map_err(|_| "TakeSense 启动器未能关闭，启动参数和恢复记录仍保留。".to_string())?;
+        }
+        Ok(())
     }
     pub(crate) fn pid(&self) -> u32 {
         self.pid
@@ -710,6 +721,7 @@ fn launch_operation(
     };
     if configured["launcher"] != prepared["launcher"]
         || configured["version"] != prepared["version"]
+        || configured["launcherPersistsOptions"] != prepared["launcherPersistsOptions"]
     {
         return crate::preparation_gate::recover_unsubmitted(
             Err("启动器身份或版本已变化。".into()),
@@ -717,6 +729,10 @@ fn launch_operation(
             &recover_unsubmitted,
         );
     }
+    let persists_options = configured["launcherPersistsOptions"]
+        .as_bool()
+        .ok_or("运镜启动器配置能力未确认。")?;
+    let mut started_launcher = None;
     let mut submitted = false;
     let outcome = (|| -> Result<Value, String> {
         app.state::<production_exit::ExitGate>().check()?;
@@ -729,13 +745,21 @@ fn launch_operation(
         let child = {
             let mut cs2 = managed.lock().map_err(|_| "CS2 状态不可用，请稍后重试。")?;
             guard.commit(|| {
-                let child = Arc::new(HiddenLauncher::spawn(&launcher).map_err(|error| {
-                    log.preserve_error("mulnx_launch", None, &error, launcher_start_message(&error))
-                })?);
+                let child = Arc::new(HiddenLauncher::spawn(&launcher, persists_options).map_err(
+                    |error| {
+                        log.preserve_error(
+                            "mulnx_launch",
+                            None,
+                            &error,
+                            launcher_start_message(&error),
+                        )
+                    },
+                )?);
                 cs2.remember_mulnx_launcher(Arc::clone(&child));
                 Ok(child)
             })?
         };
+        started_launcher = Some(Arc::clone(&child));
         std::fs::write(
             &pending,
             json!({"launcherPid":child.pid, "executable":executable}).to_string(),
@@ -919,6 +943,9 @@ fn launch_operation(
         );
         return outcome;
     }
+    if let Some(child) = started_launcher {
+        child.settle_options_writer()?;
+    }
     let cleanup = cleanup_mulnx(
         log,
         &executable,
@@ -1014,6 +1041,7 @@ fn resume_pending_launch(
             &results.join("current.json"),
             result.to_string().as_bytes(),
         )?;
+        cs2.settle_mulnx_options_writer(pid)?;
         cleanup_mulnx(
             log,
             &executable,

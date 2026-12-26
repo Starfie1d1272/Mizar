@@ -184,6 +184,14 @@ impl ManagedCs2 {
             _ => Ok(false),
         }
     }
+    pub(crate) fn settle_mulnx_options_writer(&self, pid: u32) -> Result<(), String> {
+        let launcher = self
+            .mulnx_launcher
+            .as_ref()
+            .filter(|launcher| launcher.pid() == pid)
+            .ok_or("运镜启动器身份未确认，启动参数和恢复记录仍保留。")?;
+        launcher.settle_options_writer()
+    }
     fn recovery_identity(&self) -> Result<(PathBuf, PathBuf, u32), String> {
         let (executable, video, steam) = discover(&self.log)?;
         steam.validate(&self.log)?;
