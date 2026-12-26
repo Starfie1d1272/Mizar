@@ -17,7 +17,11 @@ import { backupLegacyConfig } from './legacy-backup.js';
 import { prepareLegacyMigration } from './prepare-migration.js';
 import { createBuiltinModules } from './builtin-modules.js';
 import { portableMusicDraft } from './music-assets.js';
-import { hydrateLegacyCamera, migrateProfileDocument } from './migrate-profile-document.js';
+import {
+  collectBroadcastResources,
+  hydrateLegacyCamera,
+  migrateProfileDocument,
+} from './migrate-profile-document.js';
 import { createBroadcastResolver } from './resolver.js';
 import type { BroadcastRuntimeDependencies } from './runtime.js';
 import type { BroadcastMigrationStatus } from './migration-status.js';
@@ -239,7 +243,33 @@ export function createProfileRuntime(input: {
   return {
     store,
     initialize,
-    confirmStartup: () => store.confirmStartup(),
+    async confirmStartup() {
+      await store.confirmStartup();
+      if (
+        !ready ||
+        !readyMusic ||
+        !store.view.writable ||
+        store.view.migrationBlocked ||
+        (music.builtinPack && !builtinMusic)
+      )
+        return;
+      try {
+        await deps.references.run(async () => {
+          const refs = [
+            ...store.referencedResources(),
+            ...(builtinMusic ? collectBroadcastResources(builtinMusic) : []),
+          ];
+          const ids = new Set(
+            refs
+              .filter((ref) => ref.id.startsWith('local:music:'))
+              .map((ref) => ref.id.slice('local:music:'.length)),
+          );
+          await music.cleanupOrphanTracks(ids);
+        });
+      } catch (error) {
+        input.diagnostic(error);
+      }
+    },
     templates: () => [
       ...templates.flatMap((template) =>
         template.kind === 'hud'

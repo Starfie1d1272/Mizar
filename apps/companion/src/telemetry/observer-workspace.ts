@@ -2,7 +2,7 @@ import { readFile, lstat, mkdir, access } from 'node:fs/promises';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { constants } from 'node:fs';
-import { safePath } from '../resource-store/files.js';
+import { safePath } from '../infrastructure/safe-path.js';
 import { performance } from 'node:perf_hooks';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';

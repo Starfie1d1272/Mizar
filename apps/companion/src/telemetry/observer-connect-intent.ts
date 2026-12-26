@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, open, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { safePath, syncDirectory } from '../resource-store/files.js';
+import { syncDirectory } from '../resource-store/files.js';
+import { safePath } from '../infrastructure/safe-path.js';
 
 /** A marker is created and synced before sending, and never means execution succeeded. */
 export async function reserveObserverConnect(

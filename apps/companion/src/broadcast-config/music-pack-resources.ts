@@ -6,7 +6,8 @@ import { PACK_LIMITS, readPackArchive } from './legacy-pack/manifest.js';
 import type { AssetRef, ResourceRef } from '@mizar/broadcast-config';
 import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
 import { replaceDurableFile } from '../infrastructure/durable-json.js';
-import { ensureDirectory, safePath } from '../resource-store/files.js';
+import { ensureDirectory } from '../resource-store/files.js';
+import { safePath } from '../infrastructure/safe-path.js';
 import { audioBytes } from '../music/archive.js';
 import type { MusicStore } from '../music/store.js';
 

@@ -581,6 +581,9 @@ importers:
 
   packages/hud-config:
     dependencies:
+      '@mizar/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -678,6 +681,9 @@ importers:
 
   packages/testkit:
     dependencies:
+      '@mizar/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       '@mizar/replay':
         specifier: workspace:*
         version: link:../replay

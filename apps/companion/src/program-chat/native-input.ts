@@ -4,7 +4,8 @@ import { constants } from 'node:fs';
 import { lstat, open, realpath, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
-import { atomicJson, safePath } from '../resource-store/files.js';
+import { atomicJson } from '../resource-store/files.js';
+import { safePath } from '../infrastructure/safe-path.js';
 import { ResourceStoreError } from '../resource-store/contract.js';
 import { diagnosticValue, type SessionJournal } from '../infrastructure/logging/session-journal.js';
 

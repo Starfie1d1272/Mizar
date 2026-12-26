@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute, dirname, basename } from 'node:path';
 import { isIP } from 'node:net';
 import { open } from 'node:fs/promises';
-import { safePath } from '../resource-store/files.js';
+import { safePath } from '../infrastructure/safe-path.js';
 import type { GameEventSourceRole } from '@mizar/core/game-events';
 import { createObserverSourceManager, type CstvSourceManager } from './cstv-source-manager.js';
 import { consumeObserverOutput } from './observer-output.js';

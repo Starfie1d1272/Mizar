@@ -31,7 +31,7 @@ import type { ObsRpc } from './reconcile.js';
 import { ObsCaptureWarmupError } from './capture-warmup.js';
 import { obsSceneName } from './desired-state.js';
 import { obsFindingReadiness } from './prepare-readiness.js';
-import { obsReadiness } from '../program-scenes/readiness.js';
+import { obsReadiness } from './readiness-view.js';
 
 const outputMessages: Record<ObsOutputError['code'], string> = {
   obs_output_busy: 'OBS 正在处理操作，请等待状态确认后重试。',

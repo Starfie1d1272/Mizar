@@ -1,4 +1,4 @@
-import { getMap, resolveSnapshot, type MapDefinition } from '@cs2-toolkit/game-data';
+import { getMap, getLatestSnapshot, type MapDefinition } from '@cs2-toolkit/game-data';
 import { canonicalizeCs2MapName } from '@mizar/core/map-name';
 import type { MapGeometry, MapGeometryProvider } from './map-geometry.js';
 
@@ -17,14 +17,7 @@ export const SUPPORTED_RADAR_MAP_KEYS = [
 
 export type SupportedRadarMapKey = (typeof SUPPORTED_RADAR_MAP_KEYS)[number];
 
-const gameDataResolution = resolveSnapshot({
-  mode: 'realtime',
-  allowRealtimeFallback: true,
-});
-if (gameDataResolution.snapshot === null) {
-  throw new Error('Failed to resolve @cs2-toolkit/game-data snapshot for radar');
-}
-const gameDataSnapshot = gameDataResolution.snapshot;
+const gameDataSnapshot = getLatestSnapshot();
 
 /** Preserved external compatibility revision for the 10-map radar contract (e.g. RivalHub radar-view). */
 export const RADAR_CALIBRATION_REVISION = 'cs2-overview/2026-09-16' as const;

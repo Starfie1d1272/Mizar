@@ -1,3 +1,4 @@
+import { canonicalJson } from '@mizar/protocol';
 import { programSnapshotSchema, type ProgramSnapshot } from '@mizar/protocol/program';
 import { radarSnapshotSchema, type RadarSnapshot } from '@mizar/protocol/radar';
 import { PROGRAM_SCHEMA_VERSION } from '@mizar/protocol/version';
@@ -102,20 +103,6 @@ const replayScheduler: ReplaySessionScheduler = {
   setTimeout: (callback, delayMs) => window.setTimeout(callback, delayMs),
   clearTimeout: (handle) => window.clearTimeout(handle as number),
 };
-
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (typeof value !== 'object' || value === null) return value;
-  return Object.fromEntries(
-    Object.entries(value)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, nested]) => [key, canonicalize(nested)]),
-  );
-}
-
-function canonicalJson(value: unknown): string {
-  return JSON.stringify(canonicalize(value));
-}
 
 function sha256Hex(bytes: ArrayBuffer): Promise<string> {
   return globalThis.crypto.subtle

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { computeCiPlan, planFromChangedFiles } from './plan.mjs';
 
-test('missing or zero base, missing head and other events fall back without a diff', (t) => {
+test('missing or zero base, missing head and other events fall back without a diff', () => {
   const fullPlan = { run_build: true, run_native_rust: true, run_web_installer: true };
   for (const overrides of [
     { eventName: 'pull_request', prBase: '' },
@@ -29,7 +29,7 @@ test('missing or zero base, missing head and other events fall back without a di
   }
 });
 
-test('a failed diff falls back to running everything on PRs and pushes', (t) => {
+test('a failed diff falls back to running everything on PRs and pushes', () => {
   for (const eventName of ['pull_request', 'push']) {
     const diff = vi.fn(() => {
       throw new Error('git failed');

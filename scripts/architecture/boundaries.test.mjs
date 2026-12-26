@@ -126,11 +126,7 @@ for (const [filePath, source, ruleId] of [
     'export const getTauri = (window) => window.__TAURI_INTERNALS__;',
     'no-restricted-syntax',
   ],
-  [
-    'apps/web/src/api/desktop-transport.ts',
-    "window.__TAURI_INTERNALS__.invoke('prepare');",
-    null,
-  ],
+  ['apps/web/src/api/desktop-transport.ts', "window.__TAURI_INTERNALS__.invoke('prepare');", null],
 ]) {
   test(`ESLint ${ruleId === null ? 'allows' : 'rejects'} ${source} in ${filePath}`, async () => {
     const [result] = await eslint.lintText(source, { filePath });

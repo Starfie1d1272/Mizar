@@ -105,6 +105,61 @@ export default tseslint.config(
         ]
       : boundary;
   }),
+  importBoundary(
+    ['apps/companion/src/infrastructure/logging/**/*.{ts,js}'],
+    [
+      publicEntry,
+      {
+        regex: String.raw`^\.\./`,
+        message: 'Logging imports only its own primitives and shared protocol.',
+      },
+    ],
+  ),
+  importBoundary(
+    ['apps/companion/src/infrastructure/*.{ts,js}'],
+    [
+      publicEntry,
+      { regex: String.raw`^\.\./`, message: 'Infrastructure must not depend on business domains.' },
+    ],
+  ),
+  importBoundary(
+    ['apps/companion/src/obs/**/*.{ts,js}'],
+    [
+      publicEntry,
+      cstvParser,
+      {
+        regex: String.raw`^\.\./program-scenes(?:/|$)`,
+        message: 'OBS implements device control, not production lifecycle.',
+      },
+    ],
+  ),
+  importBoundary(
+    ['apps/web/src/api/**/*.{ts,tsx,js,jsx}'],
+    [
+      publicEntry,
+      cstvParser,
+      nodeOnly,
+      {
+        regex: String.raw`(?:^|/)(?:features|pages)(?:/|$)`,
+        message: 'API must not depend on product features or page composition.',
+      },
+    ],
+    [desktopIpc],
+    [desktopTransport],
+  ),
+  importBoundary(
+    ['apps/web/src/pages/**/*.{ts,tsx,js,jsx}'],
+    [
+      publicEntry,
+      cstvParser,
+      nodeOnly,
+      {
+        regex: String.raw`^(?:\./|\.\./pages/)[^/]+`,
+        message: 'Pages compose features, not other pages.',
+      },
+    ],
+    [desktopIpc],
+  ),
   {
     files: ['apps/web/**/*.{ts,tsx}', 'packages/hud-view/src/**/*.{ts,tsx}'],
     plugins: {
