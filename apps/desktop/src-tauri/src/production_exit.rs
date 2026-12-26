@@ -27,6 +27,8 @@ pub struct ExitGate {
     active: AtomicBool,
     generation: AtomicU64,
     publication: Mutex<()>,
+    // The single callback authorization and its native cleanup exclusion.
+    workspace: Mutex<Option<u64>>,
 }
 impl ExitGate {
     pub fn begin(&self) -> bool {
@@ -36,6 +38,35 @@ impl ExitGate {
         }
         self.generation.fetch_add(1, Ordering::AcqRel);
         true
+    }
+    fn begin_workspace(&self) -> Result<u64, String> {
+        let mut workspace = self.workspace.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.begin() {
+            return Err("正在退出，请等待收尾结果。".into());
+        }
+        let ticket = self.generation();
+        *workspace = Some(ticket);
+        Ok(ticket)
+    }
+    fn claim_workspace(
+        &self,
+        ticket: u64,
+    ) -> Result<std::sync::MutexGuard<'_, Option<u64>>, String> {
+        let mut workspace = self.workspace.lock().unwrap_or_else(|e| e.into_inner());
+        if *workspace != Some(ticket)
+            || !self.active.load(Ordering::Acquire)
+            || self.generation() != ticket
+        {
+            return Err("退出请求已失效，请重新确认。".into());
+        }
+        // Consume this callback before touching native state; hold through cleanup.
+        *workspace = None;
+        Ok(workspace)
+    }
+    fn end_workspace(&self) {
+        let mut workspace = self.workspace.lock().unwrap_or_else(|e| e.into_inner());
+        *workspace = None;
+        self.cancel();
     }
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
@@ -101,6 +132,19 @@ pub struct WorkspaceExit(std::sync::Mutex<WorkspaceExitStatus>);
 impl WorkspaceExit {
     pub fn status(&self) -> WorkspaceExitStatus {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    fn begin(&self) -> bool {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if state.busy {
+            return false;
+        }
+        *state = WorkspaceExitStatus {
+            busy: true,
+            stage: WorkspaceExitStage::Checking,
+            message: None,
+            window_message: None,
+        };
+        true
     }
     pub fn stage(&self, stage: WorkspaceExitStage) {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = WorkspaceExitStatus {
@@ -174,14 +218,6 @@ pub fn user_facing_failure(error: &str) -> String {
         return "Mizar 后台服务没有完成操作。请重试；仍然失败时导出诊断。".into();
     }
     error.to_string()
-}
-
-/// Releasing a failed or completed workspace operation must also allow retry.
-pub struct WorkspaceExitGuard<'a>(pub &'a ExitGate);
-impl Drop for WorkspaceExitGuard<'_> {
-    fn drop(&mut self) {
-        self.0.cancel();
-    }
 }
 
 pub fn finish_then_restore(
@@ -461,10 +497,6 @@ pub fn finish_companion(log: &DesktopLog) -> Result<(), String> {
     finish_production(log, "shutdown")
 }
 
-pub fn finish_workspace_production(log: &DesktopLog) -> Result<(), String> {
-    finish_production(log, "finish")
-}
-
 pub fn set_exit_intent(log: &DesktopLog, action: &str) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(5);
     let (status, state) = request(log, "GET", "/local/v1/production", "", deadline)?;
@@ -522,6 +554,104 @@ fn finish_production(log: &DesktopLog, action: &str) -> Result<(), String> {
     Err("制作仍在处理操作，请稍后重试退出。".into())
 }
 
+/// Only native work remains here. Companion owns the surrounding production transaction.
+#[derive(Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct NativeExitRequest {
+    ticket: u64,
+    confirm_steam_cancelled: bool,
+    diagnostic_operation_id: Option<String>,
+    diagnostic_task_id: Option<String>,
+    diagnostic_trigger: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NativeExitResult {
+    finish_production: bool,
+    message: Option<String>,
+}
+
+pub(crate) async fn finish_native_workspace(
+    app: tauri::AppHandle,
+    input: NativeExitRequest,
+) -> Result<NativeExitResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<ExitGate>();
+        let _claim = gate.claim_workspace(input.ticket)?;
+        let feedback = app.state::<WorkspaceExit>();
+        let log = app.state::<DesktopLog>();
+        log.with_task(
+            input.diagnostic_task_id.as_deref(),
+            input.diagnostic_operation_id.as_deref(),
+            input.diagnostic_trigger.as_deref(),
+            || {
+                feedback.stage(WorkspaceExitStage::Restoration);
+                let _operation = observer_workspace::cleanup_operation();
+                let managed = app.state::<Mutex<managed_cs2::ManagedCs2>>();
+                let mut cs2 = managed.lock().map_err(|_| "CS2 配置状态不可用。")?;
+                // A still pending Steam submission can consume temporary settings.
+                // Guard this before presenting a recovery window or retiring resources.
+                if !input.confirm_steam_cancelled {
+                    if let Ok(startup) = cs2.startup_recovery_status() {
+                        if startup.uncertain && !startup.running {
+                            return Ok(NativeExitResult {
+                                finish_production: false,
+                                message: Some("CS2 还在启动。请等待启动完成，或先取消启动请求并确认后再结束制作。".into()),
+                            });
+                        }
+                    }
+                }
+                if let Err(error) = workspace_presentation::open_main(app.clone(), None, None) {
+                    log.event("production_finish", "failure", Some(&error));
+                }
+                let activity = app.state::<cs2_activity::Activity>();
+                let mut native_game_finished = false;
+                let game = restore_then_cleanup(
+                    || log.step("workspace_exit_observer", || observer_workspace::finish_locked(&log)),
+                    || -> Result<(), String> {
+                        let restoring_demo = cs2.has_demo_journal()? || demo_test::requires_recovery(&log, None);
+                        let mut finish_game = || -> Result<(), String> {
+                            let _activity = activity.begin(2);
+                            if input.confirm_steam_cancelled {
+                                log.step("workspace_exit_restore_backup", || cs2.restore_backup(true))?;
+                            }
+                            log.step("workspace_exit_game_finish", || {
+                                if restoring_demo { cs2.finish() } else { cs2.finish_for_production() }
+                            })
+                        };
+                        if restoring_demo {
+                            finish_game()?;
+                        } else {
+                            finish_managed_game(&log, finish_game)?
+                                .record_deferred(&log, "workspace_exit_managed_source");
+                        }
+                        native_game_finished = true;
+                        Ok(())
+                    },
+                );
+                workspace_presentation::refresh_finished_window_feedback(&app, &cs2);
+                drop(cs2);
+                if native_game_finished {
+                    crate::workspace_entry::retire_after_exit(&app);
+                }
+                feedback.stage(WorkspaceExitStage::Presentation);
+                let presentation = log.step("workspace_exit_presentation", || {
+                    workspace_presentation::present_production_inner_checked(&app, false, None, None)
+                });
+                Ok(NativeExitResult {
+                    // Companion can restore OBS and end live mode even when native
+                    // recovery remains pending, matching the existing recovery flow.
+                    finish_production: true,
+                    message: cleanup_results(game, presentation).err(),
+                })
+            },
+        )
+    })
+    .await
+    .map_err(|_| "退出任务中断，收尾结果待确认。请重试。".to_owned())?
+}
+
 pub(crate) async fn finish_workspace(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
@@ -530,177 +660,202 @@ pub(crate) async fn finish_workspace(
     diagnostic_operation_id: Option<String>,
     diagnostic_task_id: Option<String>,
     diagnostic_trigger: Option<String>,
-    retire_preparation: fn(&tauri::AppHandle),
 ) -> Result<(), String> {
-    let diagnostic_log = app.state::<DesktopLog>().inner().clone();
-    let command_log = diagnostic_log.clone();
-    let native_operation_id = diagnostic_operation_id.clone();
-    let native_task_id = diagnostic_task_id.clone();
-    let native_trigger = diagnostic_trigger.clone();
-    let diagnostic_result: Result<(), String> = async move {
     if !["main", "workspace-left", "workspace-dock"].contains(&window.label()) {
         return Err("请在准备中心或工作台退出本次制作。".into());
     }
-    let gate = app.state::<crate::production_exit::ExitGate>();
-    if !gate.begin() {
-        return Err("正在退出，请等待收尾结果。".into());
-    }
-    let _gate = crate::production_exit::WorkspaceExitGuard(&gate);
-    let feedback = app.state::<crate::production_exit::WorkspaceExit>();
-    feedback.stage(WorkspaceExitStage::Checking);
-    command_log.with_task(native_task_id.as_deref(), native_operation_id.as_deref(), native_trigger.as_deref(), || app.state::<DesktopLog>().event("workspace_exit", "begin", Some(&serde_json::json!({"phase":"checking", "confirmSteamCancelled":confirm_steam_cancelled}).to_string())));
-    // Keep a visible waiting record if a native lock, process or presentation call stalls.
-    let (waiting_done, waiting) = std::sync::mpsc::channel::<()>();
-    let waiting_host = app.clone();
-    let waiting_log = command_log.clone();
-    let waiting_task = native_task_id.clone();
-    let waiting_trigger = native_trigger.clone();
-    let waiting_operation = native_operation_id.clone();
-    std::thread::spawn(move || waiting_log.with_task(waiting_task.as_deref(), waiting_operation.as_deref(), waiting_trigger.as_deref(), || {
-        let started = std::time::Instant::now();
-        while waiting.recv_timeout(Duration::from_secs(5)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
-            let phase = waiting_host.state::<crate::production_exit::WorkspaceExit>().status().stage;
-            waiting_host.state::<DesktopLog>().event("workspace_exit", "waiting", Some(&serde_json::json!({"phase":phase,"elapsedMs":started.elapsed().as_millis()}).to_string()));
+    // Keep the task alive independently of the WebView that submitted it.
+    tauri::async_runtime::spawn(async move {
+        let log = app.state::<DesktopLog>().inner().clone();
+        let feedback = app.state::<WorkspaceExit>();
+        if !feedback.begin() {
+            return Err("正在退出，请等待收尾结果。".into());
         }
-    }));
-    // This task belongs to Host, so hiding or closing a WebView cannot lose it.
-    let host = app.clone();
-    let output_unconfirmed = std::sync::Arc::new(AtomicBool::new(false));
-    let exit_started = std::sync::Arc::new(AtomicBool::new(false));
-    let result = tauri::async_runtime::spawn_blocking({ let output_unconfirmed = output_unconfirmed.clone(); let exit_started = exit_started.clone(); let command_log = command_log.clone(); let native_operation_id = native_operation_id.clone(); let native_task_id = native_task_id.clone(); let native_trigger = native_trigger.clone(); move || -> Result<(), String> {
-        command_log.with_task(native_task_id.as_deref(), native_operation_id.as_deref(), native_trigger.as_deref(), || {
-        let feedback = host.state::<crate::production_exit::WorkspaceExit>();
-        let log = host.state::<DesktopLog>();
-        let _operation = observer_workspace::cleanup_operation();
-        let managed = host.state::<Mutex<managed_cs2::ManagedCs2>>();
-        let mut cs2 = log.step("workspace_exit_lock", || managed.lock().map_err(|error| command_log.preserve_error("finish_workspace", native_operation_id.as_deref(), &error, "CS2 配置状态不可用。")))?;
-        if let Some(intent) = &output_intent {
-            feedback.stage(WorkspaceExitStage::Production);
-            let body = serde_json::to_string(intent).map_err(|_| "OBS 停止意图格式无效。")?;
-            output_unconfirmed.store(true, Ordering::Release);
-            let (status, result) = request(
-                &log, "POST", "/operator/obs/finish-outputs", &body,
-                Instant::now() + Duration::from_secs(45),
-            )?;
-            if status != 200 || result["ok"] != true {
-                return Err(result["message"].as_str()
-                    .unwrap_or("OBS 停止意图未能确认，请核对后重试。").to_owned());
+        let gate_host = app.clone();
+        let ticket = match tauri::async_runtime::spawn_blocking(move || {
+            gate_host.state::<ExitGate>().begin_workspace()
+        })
+        .await
+        {
+            Ok(Ok(ticket)) => ticket,
+            Ok(Err(error)) => {
+                feedback.complete(&Err(error.clone()));
+                return Err(error);
             }
-            output_unconfirmed.store(false, Ordering::Release);
-        }
-        // Freeze automatic work before local cleanup. Demo recovery and production
-        // finish share Companion's mutation gate, so they must not run concurrently.
-        exit_started.store(true, Ordering::Release);
-        let _ = log.step("workspace_begin_exit", || crate::production_exit::set_exit_intent(&log, "begin-exit"));
-        let activity = host.state::<cs2_activity::Activity>();
-        // Open the visible recovery owner before any potentially slow cleanup.
-        // A presentation failure cannot skip safe production or game cleanup.
-        if let Err(error) = workspace_presentation::open_main(host.clone(), None, None) {
-            log.event(
-                "production_finish",
-                "failure",
-                Some(&format!("phase=workspace_recovery_window; cause={error}")),
-            );
-        }
-        if confirm_steam_cancelled != Some(true) {
-            if let Ok(startup) = cs2.startup_recovery_status() {
-                if startup.uncertain && !startup.running {
-                    return Err("CS2 还在启动。请等待启动完成，或先取消启动请求并确认后再结束制作。".into());
+            Err(_) => {
+                let error = "退出任务未能开始。".to_owned();
+                feedback.complete(&Err(error.clone()));
+                return Err(error);
+            }
+        };
+        let input = NativeExitRequest {
+            ticket,
+            confirm_steam_cancelled: confirm_steam_cancelled == Some(true),
+            diagnostic_operation_id,
+            diagnostic_task_id,
+            diagnostic_trigger,
+        };
+        let host = app.clone();
+        let op_id = input.diagnostic_operation_id.clone();
+        let task_id = input.diagnostic_task_id.clone();
+        let trigger = input.diagnostic_trigger.clone();
+        let result = tauri::async_runtime::spawn_blocking({
+            let log = log.clone();
+            let output_required = output_intent.is_some();
+            let body = serde_json::json!({
+                "ticket": ticket,
+                "confirmSteamCancelled": input.confirm_steam_cancelled,
+                "diagnosticOperationId": op_id,
+                "diagnosticTaskId": task_id,
+                "diagnosticTrigger": trigger,
+            });
+            move || {
+                let mut body = body;
+                // Only a preflight connection failure can permit independent
+                // native recovery. A lost mutation response is never replayed.
+                let revision = if let Some(ref intent) = output_intent {
+                    Ok(intent.expected_revision.clone())
+                } else {
+                    request(
+                        &log,
+                        "GET",
+                        "/local/v1/production",
+                        "",
+                        Instant::now() + Duration::from_secs(5),
+                    )
+                    .and_then(|(status, view)| {
+                        if status != 200 {
+                            return Err("无法读取制作状态，请重试。".into());
+                        }
+                        Ok(crate::lifecycle_contract::production_view(&view)?.revision)
+                    })
+                };
+                let revision = match revision {
+                    Ok(revision) => revision,
+                    Err(error) if output_required => return Err(error),
+                    Err(_) => return Ok(None),
+                };
+                body["expectedRevision"] = revision.into();
+                if let Some(intent) = output_intent {
+                    body["outputIntent"] =
+                        serde_json::to_value(intent).map_err(|_| "OBS 停止意图格式无效。")?;
+                }
+                let token = runtime_token(&log)?;
+                let response = request_with_identity(
+                    &log,
+                    "POST",
+                    "/runtime/desktop-finish",
+                    &body.to_string(),
+                    Instant::now() + Duration::from_secs(300),
+                    Some(&token),
+                );
+                let (status, response) = match response {
+                    Ok(response) => response,
+                    Err(error) if output_required => return Err(error),
+                    Err(error) => {
+                        // If the owned runtime has become unavailable, local recovery
+                        // remains safe. Generation fencing prevents duplicate native
+                        // work if the original callback has already started.
+                        if std::net::TcpStream::connect_timeout(
+                            &"127.0.0.1:3000".parse().unwrap(),
+                            Duration::from_secs(1),
+                        )
+                        .is_err()
+                        {
+                            return Ok(None);
+                        }
+                        return Err(error);
+                    }
+                };
+                if status != 200 || response["ok"] != true {
+                    return Err(response["message"]
+                        .as_str()
+                        .unwrap_or("结束制作未确认，请重试。")
+                        .to_owned());
+                }
+                Ok(Some(()))
+            }
+        })
+        .await
+        .map_err(|_| "退出任务中断，收尾结果待确认。".to_owned())
+        .and_then(|result| result);
+
+        let result = match result {
+            Ok(Some(())) => Ok(()),
+            Ok(None) => {
+                // No Companion request was submitted. The Host's journal still
+                // owns native restoration; never infer that an external game or
+                // an active OBS output belongs to this task.
+                match finish_native_workspace(host, input.clone()).await {
+                    Ok(local) => Err(local.message.unwrap_or_else(|| {
+                        "Mizar 后台不可用；本机游戏收尾已执行，请重新打开 Mizar 核对制作状态。"
+                            .into()
+                    })),
+                    Err(error) => Err(error),
                 }
             }
-        }
-        feedback.stage(WorkspaceExitStage::Restoration);
-        let mut native_game_finished = false;
-        let game = crate::production_exit::restore_then_cleanup(
-        || log.step("workspace_exit_observer", || observer_workspace::finish_locked(&log)),
-        || -> Result<(), String> {
-        // Host-owned recovery evidence determines local work even when Companion is offline.
-        let restoring_demo = cs2.has_demo_journal()? || demo_test::requires_recovery(&log, None);
-        let mut finish_game = || -> Result<(), String> {
-            let _activity = activity.begin(2);
-            if confirm_steam_cancelled == Some(true) {
-                log.step("workspace_exit_restore_backup", || cs2.restore_backup(true))?;
-            }
-            log.step("workspace_exit_game_finish", || {
-                if restoring_demo { cs2.finish() } else { cs2.finish_for_production() }
-            })
+            Err(error) => Err(error),
         };
-        if restoring_demo {
-            finish_game()?;
-        } else {
-            finish_managed_game(&log, finish_game)?
-                .record_deferred(&log, "workspace_exit_managed_source");
-        }
-        native_game_finished = true;
-        Ok(())
-        });
-        workspace_presentation::refresh_finished_window_feedback(&host, &cs2);
-        drop(cs2);
-        if native_game_finished { retire_preparation(&host); }
-        feedback.stage(WorkspaceExitStage::Presentation);
-        // Retry presentation after cleanup; an earlier transient window failure
-        // must not prevent returning to preparation once the game is finished.
-        let presentation = log.step("workspace_exit_presentation", || workspace_presentation::present_production_inner_checked(&host, false, None, None));
-        // Run after local cleanup even if restoration failed; remote work cannot
-        // delay stopping the owned game or restoring its temporary configuration.
-        let production = crate::production_exit::finish_workspace_production(&log);
-        crate::production_exit::cleanup_results(production, crate::production_exit::cleanup_results(game, presentation))
+        // If the HTTP reply was lost while native cleanup was already accepted,
+        // wait for that owner before releasing any new launch or window action.
+        let gate_host = app.clone();
+        let release = tauri::async_runtime::spawn_blocking(move || {
+            gate_host.state::<ExitGate>().end_workspace();
         })
-    } })
-    .await
-    .unwrap_or_else(|error| {
-        app.state::<DesktopLog>().event(
-            "production_finish",
-            "failure",
-            Some(&format!("phase=workspace_task; cause={error}")),
+        .await
+        .map_err(|_| "退出任务尚未完全收尾，请重新打开 Mizar。".to_owned());
+        let result = cleanup_results(result, release);
+        feedback.complete(&result);
+        log.with_task(
+            input.diagnostic_task_id.as_deref(),
+            input.diagnostic_operation_id.as_deref(),
+            input.diagnostic_trigger.as_deref(),
+            || {
+                log.native_outcome(
+                    "finish_workspace",
+                    input.diagnostic_operation_id.as_deref(),
+                    &result,
+                )
+            },
         );
-        Err("退出任务中断，收尾结果待确认。请重试退出；再次失败时导出诊断。".into())
-    });
-    let result = if exit_started.load(Ordering::Acquire) {
-        let intent_host = app.clone();
-        let intent_result = tauri::async_runtime::spawn_blocking(move || {
-            crate::production_exit::set_exit_intent(&intent_host.state::<DesktopLog>(), "cancel-exit")
-        }).await.unwrap_or_else(|_| Err("制作退出状态未能恢复，请重试。".into()));
-        crate::production_exit::cleanup_results(result, intent_result)
-    } else {
-        result
-    };
-    if let Err(error) = &result {
-        app.state::<DesktopLog>().event(
-            "production_finish",
-            "failure",
-            Some(&format!(
-                "phase=workspace_{}; cause={error}",
-                feedback.status().stage.name()
-            )),
-        );
-    }
-    command_log.with_task(native_task_id.as_deref(), native_operation_id.as_deref(), native_trigger.as_deref(), || app.state::<DesktopLog>().event("workspace_exit", if result.is_ok() { "success" } else { "failure" }, Some(&serde_json::json!({"phase":feedback.status().stage,"error":result.as_ref().err()}).to_string())));
-    let _ = waiting_done.send(());
-    feedback.complete(&result);
-    if result.is_err() && !output_unconfirmed.load(Ordering::Acquire) {
-        // OBS reconfirmation stays in the requesting workspace dialog.
-        // Keep the original local failure; never replace it with window errors.
-        let _ = workspace_presentation::open_main(app.clone(), None, None);
-        if let Err(window_error) = workspace_presentation::open_tool(app.clone(), "review".into(), Some("exit".into()), None).await {
-            command_log.event("workspace_exit_alert", "failure", Some(&window_error));
+        // Any native cleanup failure is accessible in recovery. Output rejection
+        // leaves the original workspace confirmation visible with its choices.
+        if result.is_err()
+            && !app
+                .state::<crate::host_state::HostState>()
+                .visible
+                .load(Ordering::Acquire)
+        {
+            let _ = workspace_presentation::open_main(app.clone(), None, None);
         }
-    }
-    // Preserve the command result too; callers must not announce false success.
-    result
+        result
+    })
+    .await
+    .map_err(|_| "退出任务未能完成。".to_owned())?
+}
 
-    }.await;
-    diagnostic_log.with_task(
-        diagnostic_task_id.as_deref(),
-        diagnostic_operation_id.as_deref(),
-        diagnostic_trigger.as_deref(),
-        || {
-            diagnostic_log.native_outcome(
-                "finish_workspace",
-                diagnostic_operation_id.as_deref(),
-                &diagnostic_result,
-            )
-        },
-    );
-    diagnostic_result
+#[cfg(test)]
+mod tests {
+    use super::ExitGate;
+
+    #[test]
+    fn workspace_exit_has_one_native_callback_and_rejects_late_generation() {
+        let gate = ExitGate::default();
+        let before = gate.presentation_ticket().unwrap();
+        let current = gate.begin_workspace().unwrap();
+        assert!(gate.check_ticket(before).is_err());
+        assert!(gate.claim_workspace(before).is_err());
+        {
+            let _accepted = gate.claim_workspace(current).unwrap();
+            assert!(gate.check().is_err());
+        }
+        assert!(gate.claim_workspace(current).is_err());
+        gate.end_workspace();
+        assert!(gate.check().is_ok());
+        assert!(gate.claim_workspace(current).is_err());
+        let next = gate.begin_workspace().unwrap();
+        assert_ne!(current, next);
+        assert!(gate.claim_workspace(current).is_err());
+        gate.end_workspace();
+    }
 }

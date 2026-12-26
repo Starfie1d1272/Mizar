@@ -168,6 +168,8 @@ Companion 认领时发送 `lease: true` 启用短租约，每 15 秒向 RivalHub
 | `GET /local/v1/series-binding`、`POST /operator/series/bind`            | 派生可绑定位置及复核令牌；只接受已核验同名未完成图，不直接改比分或新增图                                                                             |
 | `GET/POST /local/v1/desktop-overlay` / `/operator/desktop-overlay`      | 本机覆盖显隐，不改 OBS                                                                                                                               |
 
+工作台结束制作时由 Companion 统一持有同一退出事务：可选输出意图带制作修订及推流、录像两项的当前修订，按明确选择依次停止，状态变化或停止未确认即要求重新核对，禁止继续静默退出。桌面私有 `/runtime/desktop-finish` 使用本次运行的令牌；Companion 通过随机回环端口的私有 `/workspace/finish` 同步调用 Host。Host 的原生退出门在整个事务期间防止新的游戏启动或窗口进入；原生回调只领取一次。服务不可用时仍可独立恢复受管游戏配置，不推断或停止未知 OBS 输出。
+
 `begin-exit` 冻结新的制作进入并请求释放网站来源。`cancel-exit` 解除本次退出意图。OBS 恢复和本机可靠队列关闭仍由原生命周期处理。精确响应见[合同](../../apps/companion/src/match-context/lifecycle-contract.json)。
 
 导演 `phase` 表示当前节目阶段，`intent` 表示自动或手动意图，`temporaryTakeover` 表示当前阶段的临时人工接管。`next/nextStatus/nextReason` 表示下一场景与条件，`readyToTake` 只在自动切换可执行时有值。`preparing` 供渲染准备，OBS 确认后才提交 `active`。`introRevision` 标识实际开场 Take，恢复自动或场景重对齐不生成新开场；状态中断暂停展示，恢复同步服务端锚点，不建立浏览器游戏时钟。

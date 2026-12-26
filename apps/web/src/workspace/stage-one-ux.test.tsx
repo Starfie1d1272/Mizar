@@ -160,12 +160,17 @@ describe('Stage 1 OBS & finish UX', () => {
             { status: 200 },
           );
         }
-        if (url === '/operator/obs/finish-outputs') {
-          const intent = JSON.parse(String(init?.body)) as {
+        if (url === '/operator/production') {
+          const request = JSON.parse(String(init?.body)) as {
+            action: string;
             expectedRevision: string;
-            stream: { stop: boolean; revision: string | null };
-            record: { stop: boolean; revision: string | null };
+            outputIntent: {
+              expectedRevision: string;
+              stream: { stop: boolean; revision: string | null };
+              record: { stop: boolean; revision: string | null };
+            };
           };
+          const intent = request.outputIntent;
           expect(intent.expectedRevision).toBe('prod-1');
           for (const output of ['stream', 'record'] as const) {
             const command = intent[output];
@@ -178,10 +183,7 @@ describe('Stage 1 OBS & finish UX', () => {
             }
             stopped[output] = true;
           }
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
-        }
-        if (url === '/operator/production') {
-          finishCalls.push(JSON.parse(String(init?.body)));
+          finishCalls.push(request);
           return new Response(JSON.stringify({ mode: 'preparation', revision: 'prod-2' }), {
             status: 200,
           });
