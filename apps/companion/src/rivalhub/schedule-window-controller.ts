@@ -3,10 +3,10 @@ import {
   toScheduleWindowV1,
   validateBroadcastScheduleWindow,
   type ContractDiagnostic,
-} from '@mizar/rivalhub';
+} from './contract/index.js';
 
 import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
-import { SourceLoadError } from './source-error.js';
+import { SourceLoadError } from '../match-context/source-error.js';
 import {
   scheduleMatchesRequest,
   sameScheduleWindowRequest,

@@ -7,7 +7,7 @@ import {
   validateBroadcastManifest,
   type BroadcastManifest,
   type ContractDiagnostic,
-} from '@mizar/rivalhub';
+} from '../rivalhub/contract/index.js';
 import type { MatchContext } from '@mizar/core/match-context';
 
 import {

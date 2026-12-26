@@ -7,11 +7,11 @@ import {
   validateBroadcastManifest,
   type BroadcastManifest,
   type ContractDiagnostic,
-} from '@mizar/rivalhub';
+} from '../rivalhub/contract/index.js';
 import type { ContextEnvelope, MatchDocumentV1 } from '@mizar/core/match-context';
 import { parseMatchDocumentV1 } from '@mizar/protocol/context';
-import { localDocumentBindingManifest } from './local-document-adapter.js';
-import type { LocalTournamentStore } from './local-tournament-store.js';
+import { localDocumentBindingManifest } from '../local-tournament/local-document-adapter.js';
+import type { LocalTournamentStore } from '../local-tournament/local-tournament-store.js';
 import type { LocalBo3BpRules } from '@mizar/protocol/bp';
 
 import { SerialCommitQueue } from '../infrastructure/serial-commit.js';

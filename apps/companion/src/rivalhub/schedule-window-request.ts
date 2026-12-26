@@ -1,4 +1,4 @@
-import type { BroadcastScheduleWindowV1 } from '@mizar/rivalhub';
+import type { BroadcastScheduleWindowV1 } from './contract/index.js';
 
 /** The acquisition identity for one requested ScheduleWindow. */
 export interface ScheduleWindowRequest {

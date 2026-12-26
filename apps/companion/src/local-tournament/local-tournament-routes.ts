@@ -1,12 +1,12 @@
 import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import { errorEvidence } from '../infrastructure/logging/diagnostic-value.js';
-import { rosterCandidate, mergeObservedStarters } from './roster-capture.js';
+import { rosterCandidate, mergeObservedStarters } from '../match-context/roster-capture.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
 import type { FastifyInstance } from 'fastify';
 import { deriveScheduleNeighborhood } from '@mizar/core/match-context';
 import { DEFAULT_LOCAL_BP_MAP_POOL } from '@mizar/core/projection';
 import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';
-import type { MatchContextController } from './controller.js';
+import type { MatchContextController } from '../match-context/controller.js';
 import { LocalTournamentStore } from './local-tournament-store.js';
 import { localDocumentBindingManifest } from './local-document-adapter.js';
 import { localBo3BpRulesSchema } from '@mizar/protocol/bp';

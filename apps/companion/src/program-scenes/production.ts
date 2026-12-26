@@ -21,7 +21,7 @@ import type { CameraDirector } from '../orchestration/director.js';
 import type { ObserverSettingsStore } from '../telemetry/observer-settings.js';
 import type { DemoTestController } from '../demo-test/controller.js';
 import type { MatchContextBinding } from '../match-context/index.js';
-import { statsTarget, type RivalHubConnection } from '../match-context/rivalhub-connection.js';
+import { statsTarget, type RivalHubConnection } from '../rivalhub/rivalhub-connection.js';
 
 export type ProductionDependencies = {
   scenes: Pick<

@@ -1,17 +1,17 @@
-import type { MatchContextBinding } from './index.js';
+import type { MatchContextBinding } from '../match-context/index.js';
 import { bindHistoricalStats, projectHistoricalStats } from '../projections/historical-stats.js';
 import { projectHistoricalProgram } from '../projections/historical-program.js';
 import type { ProgramPresentation, ProgramSceneId } from '@mizar/protocol/program-scenes';
 import type { FastifyInstance } from 'fastify';
 import type { LiveSnapshotV1 } from '@mizar/protocol/output';
 import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';
-import type { MatchContextController } from './controller.js';
+import type { MatchContextController } from '../match-context/controller.js';
 import {
   OFFICIAL_RIVALHUB_URL,
   statsTarget,
   type RivalHubConnection,
 } from './rivalhub-connection.js';
-import { isStandaloneLocalMatch } from './lkg-store.js';
+import { isStandaloneLocalMatch } from '../match-context/lkg-store.js';
 import type { LiveSnapshotStatus } from '../output/service.js';
 
 export function registerRivalHubConnectionRoutes(
@@ -682,7 +682,7 @@ export function registerHistoricalStatsPresentationRoute(
   app: FastifyInstance,
   options: {
     connection: RivalHubConnection | undefined;
-    getBinding: () => import('./lkg-store.js').MatchContextBinding | undefined;
+    getBinding: () => import('../match-context/lkg-store.js').MatchContextBinding | undefined;
   },
 ) {
   app.get('/local/v1/broadcast-stats-presentation', async (_request, reply) => {
@@ -715,7 +715,7 @@ export function registerHistoricalStatsProgramRoute(
   app: FastifyInstance,
   options: {
     connection: RivalHubConnection | undefined;
-    getBinding: () => import('./lkg-store.js').MatchContextBinding | undefined;
+    getBinding: () => import('../match-context/lkg-store.js').MatchContextBinding | undefined;
     getProgram: () => ProgramPresentation | null;
     getScene: () => ProgramSceneId;
   },

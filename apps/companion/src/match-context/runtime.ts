@@ -12,14 +12,14 @@ import {
   MatchManifestLkgStore,
   type MatchContextBinding,
 } from './index.js';
-import { registerLocalAssetRoutes } from './local-assets.js';
-import { registerLocalMatchExitRoutes } from './local-match-exit.js';
-import { registerLocalTournamentRoutes } from './local-tournament-routes.js';
-import { LocalTournamentStore } from './local-tournament-store.js';
-import { registerManagedSourceRoutes } from './managed-source.js';
-import { registerOnlineManifestRoutes } from './online-routes.js';
-import type { RivalHubConnection } from './rivalhub-connection.js';
-import { registerRivalHubConnectionRoutes } from './rivalhub-routes.js';
+import { registerLocalAssetRoutes } from '../local-tournament/local-assets.js';
+import { registerLocalMatchExitRoutes } from '../local-tournament/local-match-exit.js';
+import { registerLocalTournamentRoutes } from '../local-tournament/local-tournament-routes.js';
+import { LocalTournamentStore } from '../local-tournament/local-tournament-store.js';
+import { registerManagedSourceRoutes } from '../telemetry/managed-source.js';
+import { registerOnlineManifestRoutes } from '../rivalhub/online-routes.js';
+import type { RivalHubConnection } from '../rivalhub/rivalhub-connection.js';
+import { registerRivalHubConnectionRoutes } from '../rivalhub/rivalhub-routes.js';
 import { registerMatchDocument } from './runtime-binding.js';
 
 export function createMatchContext(

@@ -4,8 +4,8 @@ import { fileURLToPath, URL } from 'node:url';
 import process from 'node:process';
 import console from 'node:console';
 import { resolve } from 'node:path';
-import { validateBroadcastManifest, validateBroadcastScheduleWindow } from '@mizar/rivalhub';
-import { localDocumentBindingManifest } from '../../src/match-context/local-document-adapter.ts';
+import { validateBroadcastManifest, validateBroadcastScheduleWindow } from '../../src/rivalhub/contract/index.js';
+import { localDocumentBindingManifest } from '../../src/local-tournament/local-document-adapter.ts';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const read = async (path) => JSON.parse(await readFile(resolve(root, path), 'utf8'));

@@ -4,17 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { parseLiveSnapshotV1 } from '@mizar/protocol/output';
-import { RivalHubConnection } from '../src/match-context/rivalhub-connection.js';
-import { RivalHubReadClient } from '../src/match-context/rivalhub-read-client.js';
+import { RivalHubConnection } from '../src/rivalhub/rivalhub-connection.js';
+import { RivalHubReadClient } from '../src/rivalhub/rivalhub-read-client.js';
 
 import Fastify from 'fastify';
-import { registerRivalHubConnectionRoutes } from '../src/match-context/rivalhub-routes.js';
+import { registerRivalHubConnectionRoutes } from '../src/rivalhub/rivalhub-routes.js';
 
 test('manifest refresh bounds automatic retries, allows explicit recovery, and honors Retry-After', async () => {
   const fixture = async (name: string) =>
     JSON.parse(
       await readFile(
-        new URL(`../../../packages/rivalhub/test/fixtures/${name}`, import.meta.url),
+        new URL(`./fixtures/rivalhub/${name}`, import.meta.url),
         'utf8',
       ),
     );

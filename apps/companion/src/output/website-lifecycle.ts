@@ -7,7 +7,7 @@ import { diagnosticValue, type SessionJournal } from '../infrastructure/logging/
 import type { BusinessJournal } from '../support/business-journal.js';
 import { registerOutputRoutes } from './routes.js';
 import { ReliableOutbox, outboxLocalError } from './reliable-outbox.js';
-import type { RivalHubConnection } from '../match-context/rivalhub-connection.js';
+import type { RivalHubConnection } from '../rivalhub/rivalhub-connection.js';
 import { OutputService, type OutputServiceOptions } from './service.js';
 
 export async function closeWebsiteOutput(

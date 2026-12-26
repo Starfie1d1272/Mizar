@@ -1,7 +1,7 @@
 import { MatchContextController } from '../src/match-context/controller.js';
 import { MatchManifestLkgStore } from '../src/match-context/lkg-store.js';
 import { MatchSelectionStore } from '../src/match-context/selection-store.js';
-import { LocalTournamentStore } from '../src/match-context/local-tournament-store.js';
+import { LocalTournamentStore } from '../src/local-tournament/local-tournament-store.js';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { test, type TestContext } from 'node:test';
 import fastify from 'fastify';
 import { buildApp } from '../src/app.js';
-import type { RivalHubConnection } from '../src/match-context/rivalhub-connection.js';
+import type { RivalHubConnection } from '../src/rivalhub/rivalhub-connection.js';
 import { ReliableOutbox } from '../src/output/reliable-outbox.js';
 import { DemoTestController, readDemoTestRecovery } from '../src/demo-test/controller.js';
 import { createProgramRuntime } from '../src/runtime/program-runtime.js';
@@ -22,7 +22,7 @@ import { ObsVideoError } from '../src/obs/video-transaction.js';
 import { registerUpdateRoutes } from '../src/updates/routes.js';
 import { UpdateManager } from '../src/updates/manager.js';
 import { updateManifestSchema } from '../src/updates/contract.js';
-import { RivalHubLibrary } from '../src/match-context/rivalhub-library.js';
+import { RivalHubLibrary } from '../src/rivalhub/rivalhub-library.js';
 import { createProduction } from '../src/program-scenes/production.js';
 import { registerProductStop } from '../src/runtime/product-runtime.js';
 import { registerCompanionShutdown } from '../src/runtime/shutdown.js';
@@ -1950,7 +1950,7 @@ test('website refresh preserves the authored BP across restart until the online 
   const manifest = JSON.parse(
     await readFile(
       new URL(
-        '../../../packages/rivalhub/test/fixtures/broadcast-manifest-v1.valid.json',
+        './fixtures/rivalhub/broadcast-manifest-v1.valid.json',
         import.meta.url,
       ),
       'utf8',

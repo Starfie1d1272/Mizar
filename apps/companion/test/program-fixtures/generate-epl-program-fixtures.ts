@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { format } from 'prettier';
-import { localDocumentBindingManifest } from '../../src/match-context/local-document-adapter.js';
+import { localDocumentBindingManifest } from '../../src/local-tournament/local-document-adapter.js';
 import { sameReplayCursor } from '../../src/replay/production-replay-composition.js';
 import { replayRealProgram, REPOSITORY_ROOT } from '../support/real-program-replay.js';
 

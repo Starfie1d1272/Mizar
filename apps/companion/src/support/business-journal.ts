@@ -1,4 +1,4 @@
-import type { RivalHubConnection } from '../match-context/rivalhub-connection.js';
+import type { RivalHubConnection } from '../rivalhub/rivalhub-connection.js';
 import type { FastifyBaseLogger } from 'fastify';
 import { SessionJournal } from '../infrastructure/logging/session-journal.js';
 import { seriesWinnerSide } from '@mizar/core/projection';

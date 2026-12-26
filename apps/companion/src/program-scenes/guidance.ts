@@ -3,7 +3,7 @@ import { BilibiliStatus } from '../platform/bilibili.js';
 import type { ProductionGuidance, ProgramPhase } from '@mizar/protocol/program-scenes';
 import type { ProjectionBundle } from '../projections/projection-coordinator.js';
 import type { MatchContextBinding } from '../match-context/index.js';
-import { OFFICIAL_RIVALHUB_URL } from '../match-context/rivalhub-connection.js';
+import { OFFICIAL_RIVALHUB_URL } from '../rivalhub/rivalhub-connection.js';
 
 /** One current-match reminder clock; canonical results stay in SeriesProgress/MatchContext. */
 export class ProductionGuidanceStore {

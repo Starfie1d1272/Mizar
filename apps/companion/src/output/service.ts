@@ -1,7 +1,7 @@
 import type { RuntimeReduceResult } from '@mizar/core/runtime';
 import type { LiveSnapshotV1 } from '@mizar/protocol/output';
 import type { MatchContextBinding } from '../match-context/index.js';
-import type { ExactSource } from '../match-context/rivalhub-source.js';
+import type { ExactSource } from '../rivalhub/rivalhub-source.js';
 import type { ProgramCommitResult } from '../runtime/program-runtime.js';
 import type { ProjectionBundle } from '../projections/projection-coordinator.js';
 import { createLatestWinsConsumer, type LatestWinsConsumer } from '../runtime/latest-wins.js';

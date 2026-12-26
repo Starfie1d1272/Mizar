@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { buildApp } from './app.js';
 import { UpdateManager } from './updates/manager.js';
 import { configuredHttpOutputs } from './output/http-sink.js';
-import { RivalHubConnection } from './match-context/rivalhub-connection.js';
+import { RivalHubConnection } from './rivalhub/rivalhub-connection.js';
 import { createProgramRuntime } from './runtime/program-runtime.js';
 import { JsonSeriesProgressCheckpointStore } from './series-progress/checkpoint-store.js';
 import {

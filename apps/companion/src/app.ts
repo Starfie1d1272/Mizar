@@ -15,7 +15,7 @@ import { createHudConfigRuntime, registerHudRuntimeRoutes } from './hud-config/r
 import { createLocalHttpHost } from './local-web/http-host.js';
 import { registerLocalWebRuntime } from './local-web/runtime.js';
 import { defaultWebRoot } from './local-web/static-host.js';
-import { registerMatchRehearsal } from './match-context/rivals-rehearsal.js';
+import { registerMatchRehearsal } from './rivalhub/rivals-rehearsal.js';
 import { subscribeRuntimeMatchBinding } from './match-context/runtime-binding.js';
 import {
   createMatchContext,

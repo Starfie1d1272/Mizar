@@ -5,7 +5,7 @@ import {
   validateBroadcastManifest,
   validateBroadcastScheduleWindow,
   toMatchDocumentV1,
-} from '@mizar/rivalhub';
+} from './contract/index.js';
 type MatchDocumentV1 = ReturnType<typeof toMatchDocumentV1>;
 
 type Schedule = Extract<ReturnType<typeof validateBroadcastScheduleWindow>, { ok: true }>['value'];

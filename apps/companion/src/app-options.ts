@@ -6,7 +6,7 @@ import type { BroadcastRuntimeDependencies } from './broadcast-config/runtime.js
 import type { HudConfigStore } from './hud-config/store.js';
 import type { OnlineManifestConfig } from './match-context/http-source.js';
 import type { MatchContextBinding } from './match-context/index.js';
-import type { RivalHubConnection } from './match-context/rivalhub-connection.js';
+import type { RivalHubConnection } from './rivalhub/rivalhub-connection.js';
 import type { SteamAvatars } from './media/steam-avatars.js';
 import type { ObsNativeEvidence } from './obs/native-evidence.js';
 import type { OutputServiceOptions } from './output/service.js';

@@ -6,11 +6,11 @@ import { format } from 'prettier';
 
 import { programSnapshotSchema, type ProgramSnapshot } from '@mizar/protocol/program';
 import { radarSnapshotSchema, type RadarSnapshot } from '@mizar/protocol/radar';
-import { toMatchContext } from '@mizar/rivalhub';
+import { toMatchContext } from '../../src/rivalhub/contract/index.js';
 import { canonicalJsonLine } from '@mizar/testkit';
 
 import { replayRealProgram, REPOSITORY_ROOT } from '../support/real-program-replay.js';
-import { localDocumentBindingManifest } from '../../src/match-context/local-document-adapter.js';
+import { localDocumentBindingManifest } from '../../src/local-tournament/local-document-adapter.js';
 
 const SOURCES = [
   {

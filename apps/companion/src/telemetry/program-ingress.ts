@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { DemoTestController } from '../demo-test/controller.js';
 import type { MatchContextBinding } from '../match-context/index.js';
-import type { registerManagedSourceRoutes } from '../match-context/managed-source.js';
+import type { registerManagedSourceRoutes } from './managed-source.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
 import type { DebugEvidenceStore } from '../runtime/debug-state.js';
 import type { createObservationDriver } from '../runtime/observation-driver.js';

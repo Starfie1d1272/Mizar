@@ -8,12 +8,12 @@ import {
   validateBroadcastScheduleWindow,
   type BroadcastManifest,
   type BroadcastScheduleWindowV1,
-} from '@mizar/rivalhub';
+} from './contract/index.js';
 import { adaptGsiPayload } from '@mizar/telemetry-gsi';
 import type { TelemetryObservation } from '@mizar/core/telemetry';
 import type { MatchContext } from '@mizar/core/match-context';
 import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';
-import type { MatchContextController } from './controller.js';
+import type { MatchContextController } from '../match-context/controller.js';
 import type { ProgramSceneController } from '../program-scenes/controller.js';
 
 export const STAGES = [

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
-import type { BroadcastManifest } from '@mizar/rivalhub';
+import type { BroadcastManifest } from '../rivalhub/contract/index.js';
 
 /** Existing scores or completion evidence cannot be removed by local plan editing. */
 export function isPlayedMap(

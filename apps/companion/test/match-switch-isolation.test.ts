@@ -15,7 +15,7 @@ import {
 import type { TelemetryObservation } from '@mizar/core/telemetry';
 import type { MatchContextBinding } from '../src/match-context/index.js';
 import { createLocalWebOriginPolicy } from '../src/local-web/origin-policy.js';
-import { registerManagedSourceRoutes } from '../src/match-context/managed-source.js';
+import { registerManagedSourceRoutes } from '../src/telemetry/managed-source.js';
 import { registerOperatorCommandRoutes } from '../src/operator/controller.js';
 import { OutputService } from '../src/output/service.js';
 import { ReliableOutbox } from '../src/output/reliable-outbox.js';

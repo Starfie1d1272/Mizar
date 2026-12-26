@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { normalizeObserverGameEvent } from '../src/normalize/observer.js';
+import { normalizeObserverGameEvent } from '../src/telemetry/cstv/normalize/observer.js';
 
 const fixture = {
   kind: 'event',

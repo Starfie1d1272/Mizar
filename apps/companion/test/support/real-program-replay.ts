@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 
 import { programSnapshotSchema, type ProgramSnapshot } from '@mizar/protocol/program';
 import { radarSnapshotSchema, type RadarSnapshot } from '@mizar/protocol/radar';
-import { toMatchContext, type BroadcastManifest } from '@mizar/rivalhub';
+import { toMatchContext, type BroadcastManifest } from '../../src/rivalhub/contract/index.js';
 import {
   iterateCaptureFrames,
   replayCapture,
@@ -27,7 +27,7 @@ export const REPOSITORY_ROOT = fileURLToPath(new URL('../../../../', import.meta
 export async function readReplayManifest(): Promise<BroadcastManifest> {
   return JSON.parse(
     await readFile(
-      resolve(REPOSITORY_ROOT, 'packages/rivalhub/test/fixtures/broadcast-manifest-v1.valid.json'),
+      resolve(REPOSITORY_ROOT, 'apps/companion/test/fixtures/rivalhub/broadcast-manifest-v1.valid.json'),
       'utf8',
     ),
   ) as BroadcastManifest;

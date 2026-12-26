@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import type { MatchDocumentV1 } from '@mizar/core/match-context';
 import { parseMatchDocumentV1 } from '@mizar/protocol/context';
-import { validateBroadcastManifest, type BroadcastManifest } from '@mizar/rivalhub';
+import { validateBroadcastManifest, type BroadcastManifest } from '../rivalhub/contract/index.js';
 
 /** Compatibility view for existing BP/Runtime consumers; local storage never uses this shape. */
 export function localDocumentBindingManifest(input: unknown): BroadcastManifest {

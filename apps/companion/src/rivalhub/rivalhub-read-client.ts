@@ -4,11 +4,11 @@ import {
   toScheduleWindowV1,
   validateBroadcastScheduleWindow,
   validateBroadcastManifest,
-} from '@mizar/rivalhub';
+} from './contract/index.js';
 import { broadcastStatsSchema, type BroadcastStats } from '@mizar/protocol/broadcast-stats';
-import { createOnlineManifestSource, readOnlineManifestResponse } from './http-source.js';
+import { createOnlineManifestSource, readOnlineManifestResponse } from '../match-context/http-source.js';
 import { RivalHubLibrary } from './rivalhub-library.js';
-import { SourceLoadError, sourceErrorEvidence } from './source-error.js';
+import { SourceLoadError, sourceErrorEvidence } from '../match-context/source-error.js';
 import { RepeatedDiagnostic } from '../infrastructure/logging/repeated-diagnostic.js';
 import { CONTROL_TIMEOUT_MS, type Installation } from './rivalhub-authorization.js';
 

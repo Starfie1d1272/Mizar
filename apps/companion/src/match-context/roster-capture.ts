@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { MatchDocumentV1 } from '@mizar/core/match-context';
 import { observedPlayerDisplayName } from '@mizar/core/projection';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
-import type { LocalTeamV1 } from './local-tournament-store.js';
+import type { LocalTeamV1 } from '../local-tournament/local-tournament-store.js';
 
 type Evidence = NonNullable<ReturnType<ProjectionCoordinator['getRosterEvidence']>>;
 type Players = MatchDocumentV1['entrants']['a']['players'];

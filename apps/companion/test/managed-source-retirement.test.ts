@@ -6,7 +6,7 @@ import Fastify, {
   type InjectOptions,
   type LightMyRequestResponse,
 } from 'fastify';
-import { registerManagedSourceRoutes } from '../src/match-context/managed-source.js';
+import { registerManagedSourceRoutes } from '../src/telemetry/managed-source.js';
 
 const TOKEN = 'a'.repeat(64);
 

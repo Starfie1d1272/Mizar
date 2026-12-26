@@ -10,7 +10,7 @@ import {
 
 import { durableJsonByteLength, replaceDurableJson } from '../infrastructure/durable-json.js';
 import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
-import { isPlayedMap } from './manifest-plan.js';
+import { isPlayedMap } from '../match-context/manifest-plan.js';
 import type { LocalBo3BpRules } from '@mizar/protocol/bp';
 
 const MAX_STORE_BYTES = 2_000_000;

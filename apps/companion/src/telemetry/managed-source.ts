@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { seriesCheckpointIdentity } from '@mizar/core/series-progress';
-import type { MatchContextController } from './controller.js';
+import type { MatchContextController } from '../match-context/controller.js';
 import type { ProgramCommitResult, ProgramRuntime } from '../runtime/program-runtime.js';
 
 const identitySchema = z.strictObject({

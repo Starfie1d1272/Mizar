@@ -19,8 +19,6 @@
     "@mizar/protocol": "workspace:*",
     "@mizar/radar": "workspace:*",
     "@mizar/resource-pack-contract": "workspace:*",
-    "@mizar/rivalhub": "workspace:*",
-    "@mizar/telemetry-cstv": "workspace:*",
     "@mizar/telemetry-gsi": "workspace:*",
     "fastify": "catalog:",
     "fflate": "0.8.4",

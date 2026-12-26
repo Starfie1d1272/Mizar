@@ -1,8 +1,8 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { lifecycleErrors, qualificationSchema } from './lifecycle-contract.js';
-import type { MatchContextController } from './controller.js';
+import { lifecycleErrors, qualificationSchema } from '../match-context/lifecycle-contract.js';
+import type { MatchContextController } from '../match-context/controller.js';
 import type { ProgramRuntime } from '../runtime/program-runtime.js';
 
 const commandSchema = z.discriminatedUnion('action', [

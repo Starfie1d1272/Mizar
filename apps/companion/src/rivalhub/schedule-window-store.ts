@@ -6,7 +6,7 @@ import {
   validateBroadcastScheduleWindow,
   type BroadcastScheduleWindowV1,
   type ContractDiagnostic,
-} from '@mizar/rivalhub';
+} from './contract/index.js';
 import type { ScheduleWindow } from '@mizar/core/match-context';
 
 import {
@@ -19,7 +19,7 @@ import {
   scheduleWindowRequest,
   type ScheduleWindowRequest,
 } from './schedule-window-request.js';
-import type { ContextFreshness, ContextOrigin } from './lkg-store.js';
+import type { ContextFreshness, ContextOrigin } from '../match-context/lkg-store.js';
 
 export type ScheduleWindowOrigin = Exclude<ContextOrigin, 'cache' | 'local'>;
 
