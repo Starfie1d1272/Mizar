@@ -110,9 +110,9 @@ pub fn prepare_mulnx_with_demo(
     Ok(value)
 }
 
-// Once submitted, transient readers must not abort observation of the same launch.
+// Transient readers must not abort an otherwise valid launch.
 // Never resend the launch request while waiting for this process-local state.
-fn confirmation_lock<'a, T>(
+fn wait_for_cs2_lock<'a, T>(
     state: &'a Mutex<T>,
     deadline: Instant,
     check: impl Fn() -> Result<(), String>,
@@ -120,11 +120,11 @@ fn confirmation_lock<'a, T>(
     loop {
         check()?;
         if Instant::now() >= deadline {
-            return Err("MulNX 启动确认等待超时；请检查游戏状态后重试准备。".into());
+            return Err("CS2 状态等待超时；请检查游戏状态后重试准备。".into());
         }
         match state.try_lock() {
             Ok(value) => return Ok(value),
-            Err(TryLockError::Poisoned(_)) => return Err("CS2 状态锁异常，启动结果待确认。".into()),
+            Err(TryLockError::Poisoned(_)) => return Err("CS2 状态锁异常，请检查游戏状态。".into()),
             Err(TryLockError::WouldBlock) => {
                 std::thread::sleep(
                     Duration::from_millis(50)
@@ -471,8 +471,14 @@ fn launch_operation(
     app.state::<production_exit::ExitGate>().check()?;
     app.state::<updates::PendingUpdate>().check()?;
     let managed = app.state::<Mutex<managed_cs2::ManagedCs2>>();
+    let lock_for_launch = || {
+        wait_for_cs2_lock(&managed, Instant::now() + Duration::from_secs(5), || {
+            guard.check()?;
+            verify_exit()
+        })
+    };
     let no_game = || -> Result<(), String> {
-        let cs2 = managed.try_lock().map_err(|_| "CS2 正忙，请稍后重试。")?;
+        let cs2 = lock_for_launch()?;
         let status = cs2.mulnx_handoff_status()?;
         if !status["processes"]
             .as_array()
@@ -492,10 +498,7 @@ fn launch_operation(
             return Ok(receipt);
         }
     }
-    let status = managed
-        .try_lock()
-        .map_err(|_| "CS2 正忙，请稍后重试。")?
-        .status()?;
+    let status = lock_for_launch()?.status()?;
     if preserve && !status.can_preserve {
         return Err("请先完成未结束的启动或恢复，再保留画质与帧率启动。".into());
     }
@@ -529,27 +532,17 @@ fn launch_operation(
     }
     let results = log.state_root.join("data/mulnx-launch");
     if automatic && results.join("pending.json").exists() {
-        let actual = managed
-            .try_lock()
-            .map_err(|_| "CS2 正忙，请稍后重试。")?
-            .mulnx_handoff_status()?;
+        let actual = lock_for_launch()?.mulnx_handoff_status()?;
         if !actual["processes"].as_array().is_some_and(|p| p.is_empty()) {
             return Err("上次 MulNX 启动结果待确认；请检查并退出 CS2 和启动器后重试。".into());
         }
-        if managed
-            .try_lock()
-            .map_err(|_| "CS2 正忙，请稍后重试。")?
-            .mulnx_launcher_running()?
-        {
+        if lock_for_launch()?.mulnx_launcher_running()? {
             return Err("上次 MulNX 启动结果待确认；请关闭启动器并检查游戏后重试。".into());
         }
         std::fs::remove_file(results.join("pending.json")).map_err(|e| e.to_string())?;
     }
     if automatic {
-        let actual = managed
-            .try_lock()
-            .map_err(|_| "CS2 正忙，请稍后重试。")?
-            .mulnx_handoff_status()?;
+        let actual = lock_for_launch()?.mulnx_handoff_status()?;
         if actual["processes"]
             .as_array()
             .is_some_and(|processes| !processes.is_empty())
@@ -566,10 +559,11 @@ fn launch_operation(
                         .as_str()
                         .and_then(|s| s.parse::<u64>().ok())
                         .ok_or("无法确认游戏，请稍后重试。")?;
-                    let matched = managed
-                        .try_lock()
-                        .map_err(|_| "CS2 正忙，请稍后重试。")?
-                        .mulnx_observer_receipt_matches(pid, created, &executable)?;
+                    let matched = lock_for_launch()?.mulnx_observer_receipt_matches(
+                        pid,
+                        created,
+                        &executable,
+                    )?;
                     validate_observer_reuse(status.spectator_recovery_pending, matched, || {
                         cleanup_then_mark(
                             || {
@@ -582,12 +576,7 @@ fn launch_operation(
                                 )
                                 .map(|_| ())
                             },
-                            || {
-                                managed
-                                    .try_lock()
-                                    .map_err(|_| "CS2 正忙，请稍后重试。".to_string())?
-                                    .mark_observer_mulnx_options_clean()
-                            },
+                            || lock_for_launch()?.mark_observer_mulnx_options_clean(),
                         )
                     })?;
                     log.event("mulnx_launch_reuse", "success", Some(&receipt.to_string()));
@@ -601,12 +590,7 @@ fn launch_operation(
         return Err("请先完成上次游戏配置恢复。".into());
     }
     no_game()?;
-    if automatic
-        && managed
-            .try_lock()
-            .map_err(|_| "CS2 正忙，请稍后重试。")?
-            .mulnx_launcher_running()?
-    {
+    if automatic && lock_for_launch()?.mulnx_launcher_running()? {
         return Err("MulNX 启动器仍在运行，请先关闭它，再重试启动。".into());
     }
     let prepared = prepare_launcher(
@@ -657,7 +641,7 @@ fn launch_operation(
         }
     };
     let journal_result = (|| {
-        let mut cs2 = managed.try_lock().map_err(|_| "CS2 正忙，请稍后重试。")?;
+        let mut cs2 = lock_for_launch()?;
         if let Some((path, id)) = demo {
             cs2.prepare_managed_mulnx_demo(&executable, preserve, path, id)
         } else {
@@ -807,6 +791,7 @@ fn launch_operation(
             .env_remove("NODE_OPTIONS")
             .env_remove("NODE_PATH")
             .creation_flags(0x08000000);
+        let cs2 = lock_for_launch()?;
         let response = guard.commit(|| {
             let mut record = std::fs::File::create(&pending).map_err(|e| e.to_string())?;
             record
@@ -817,10 +802,8 @@ fn launch_operation(
                 )
                 .and_then(|()| record.sync_all())
                 .map_err(|e| e.to_string())?;
-            managed
-                .try_lock()
-                .map_err(|_| "CS2 正忙，请稍后重试。")?
-                .submit_managed_mulnx()?;
+            cs2.submit_managed_mulnx()?;
+            drop(cs2);
             submitted = true;
             Ok(powershell::run(
                 request,
@@ -841,7 +824,7 @@ fn launch_operation(
         log.event("mulnx_launch_confirmation", "begin", None);
         let result = loop {
             let actual =
-                confirmation_lock(&managed, deadline, || guard.check())?.observe_mulnx_handoff()?;
+                wait_for_cs2_lock(&managed, deadline, || guard.check())?.observe_mulnx_handoff()?;
             let Some(actual) = actual else {
                 // The request is already submitted. Wait for the same bounded
                 // confirmation; an unreadable image grants no game authority.
@@ -862,7 +845,7 @@ fn launch_operation(
                             .as_str()
                             .and_then(|value| value.parse::<u64>().ok())
                             .ok_or("游戏创建时间缺失。")?;
-                        let owner = confirmation_lock(&managed, deadline, || guard.check())?
+                        let owner = wait_for_cs2_lock(&managed, deadline, || guard.check())?
                             .verified_mulnx_process(pid, created, &executable)?;
                         let positioned = guard.commit(|| {
                             let position = || {
@@ -908,7 +891,7 @@ fn launch_operation(
             .as_str()
             .and_then(|s| s.parse::<u64>().ok())
             .ok_or("无法确认游戏，请稍后重试。")?;
-        let cs2 = confirmation_lock(&managed, deadline, || guard.check())?;
+        let cs2 = wait_for_cs2_lock(&managed, deadline, || guard.check())?;
         guard.commit(|| cs2.bind_managed_mulnx(pid, created, &executable))?;
         drop(cs2);
         let temporary = results.join(format!("current-{}.tmp", log.session_id));
@@ -1111,7 +1094,7 @@ fn validate_game_identity(status: &Value, result: &Value, executable: &Path) -> 
         || processes[0]["created"] != result["created"]
         || !processes[0]["executable"]
             .as_str()
-            .is_some_and(|path| path.eq_ignore_ascii_case(&executable.to_string_lossy()))
+            .is_some_and(|path| crate::cs2_process::same_executable(executable, path))
     {
         return Err("记录的 CS2 实例与本机实际进程不一致，请检查游戏状态。".into());
     }
@@ -1199,7 +1182,13 @@ pub(crate) fn observer_gateway_available(
 }
 
 pub fn observer_control_available(cs2: &managed_cs2::ManagedCs2, log: &DesktopLog) -> bool {
-    observer_control_snapshot(cs2, log).is_some_and(|game| observer_gateway_available(&game, log))
+    match controlled_game(cs2, log) {
+        Ok(game) => observer_gateway_available(&game, log),
+        Err(error) => {
+            log.event("mulnx_observer_identity", "failure", Some(&error));
+            false
+        }
+    }
 }
 
 /// Stop this owned MulNX injection before closing its game. An uncertain result
@@ -1276,4 +1265,69 @@ pub fn stop_managed_for_exit(
         Some(&format!("pid={} created={}", game.pid, game.created)),
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{validate_game_identity, wait_for_cs2_lock};
+    use serde_json::json;
+    use std::path::Path;
+    use std::{
+        sync::{mpsc, Mutex},
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn launch_lock_waits_for_reader_but_respects_cancellation() {
+        let state = Mutex::new(7);
+        let held = state.lock().unwrap();
+        let (waiting, entered) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                let checks = std::cell::Cell::new(0);
+                wait_for_cs2_lock(&state, Instant::now() + Duration::from_secs(5), || {
+                    checks.set(checks.get() + 1);
+                    if checks.get() == 2 {
+                        waiting.send(()).unwrap();
+                    }
+                    Ok(())
+                })
+                .map(|value| *value)
+            });
+            let observed_contention = entered.recv_timeout(Duration::from_secs(5));
+            drop(held);
+            observed_contention.unwrap();
+            assert_eq!(waiter.join().unwrap().unwrap(), 7);
+        });
+
+        let _held = state.lock().unwrap();
+        let checks = std::cell::Cell::new(0);
+        let result = wait_for_cs2_lock(&state, Instant::now() + Duration::from_secs(5), || {
+            checks.set(checks.get() + 1);
+            if checks.get() > 1 {
+                Err("cancelled".into())
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(result.unwrap_err(), "cancelled");
+        assert_eq!(checks.get(), 2);
+    }
+    #[test]
+    fn managed_game_identity_accepts_canonical_path_representation_only() {
+        let receipt = json!({"pid": 42, "created": "100"});
+        let status = json!({"processes": [{
+            "pid": 42, "created": "100", "executable": r"D:\Games\CS2\cs2.exe"
+        }]});
+        assert!(
+            validate_game_identity(&status, &receipt, Path::new(r"\\?\D:\Games\CS2\cs2.exe"))
+                .is_ok()
+        );
+        assert!(validate_game_identity(&status, &receipt, Path::new(r"D:\Other\cs2.exe")).is_err());
+        let stale = json!({"pid": 42, "created": "101"});
+        assert!(
+            validate_game_identity(&status, &stale, Path::new(r"\\?\D:\Games\CS2\cs2.exe"))
+                .is_err()
+        );
+    }
 }
