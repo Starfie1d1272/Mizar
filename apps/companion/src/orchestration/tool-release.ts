@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { lstat, mkdir, open, readdir, readFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { safePath } from '../resource-store/files.js';
+import { safePath } from '../infrastructure/safe-path.js';
 
 export const MULNX_REPOSITORY = 'Co1Swet/takesense';
 const LEGACY_REPOSITORY = 'Co1Swet/MulNX_CS2';
