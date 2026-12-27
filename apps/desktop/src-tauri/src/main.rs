@@ -1253,6 +1253,9 @@ fn start_gui(
         }
     }
     log.event(cleanup_stage, "success", None);
+    // The process-wide panic hook retains a log clone beyond main.
+    // Persist the final GUI shutdown transaction before returning or handing off.
+    log.flush();
     outcome.map(|()| pending_update.take_ready())
 }
 
