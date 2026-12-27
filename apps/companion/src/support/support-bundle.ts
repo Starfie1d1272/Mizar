@@ -5,7 +5,7 @@ import { gunzipSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import { zip, strToU8, type AsyncZippable } from 'fflate';
 import { collectObsNativeEvidence, redactObsNativeText } from '../obs/native-evidence.js';
-import { diagnosticEvidence } from './diagnostic-value.js';
+import { diagnosticEvidence } from '../infrastructure/logging/diagnostic-value.js';
 
 const MIB = 1024 * 1024;
 const DEFAULT_MAX_ZIP_BYTES = 10 * MIB;

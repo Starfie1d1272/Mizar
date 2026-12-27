@@ -2,13 +2,13 @@ import type { FastifyInstance } from 'fastify';
 import type { ProgramPhase } from '@mizar/protocol/program-scenes';
 import type { ScheduleWindow } from '@mizar/core/match-context';
 import type { MatchContextBinding, MatchContextController } from '../match-context/index.js';
-import type { RivalHubConnection } from '../match-context/rivalhub-connection.js';
+import type { RivalHubConnection } from '../rivalhub/rivalhub-connection.js';
 import { hasLineupMismatchOnly } from '../output/lineup-mismatch.js';
 import {
   registerBroadcastStatsRoutes,
   registerHistoricalStatsProgramRoute,
   registerHistoricalStatsPresentationRoute,
-} from '../match-context/rivalhub-routes.js';
+} from '../rivalhub/rivalhub-routes.js';
 import type {
   ProjectionBundle,
   ProjectionCoordinator,

@@ -89,3 +89,5 @@ export type {
 } from './broadcast-stats-presentation.js';
 
 export * from './diagnostics.js';
+
+export { canonicalJson } from './canonical-json.js';

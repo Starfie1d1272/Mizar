@@ -1,3 +1,4 @@
+import type { DesktopControl } from './program-scenes/desktop-preparation.js';
 import type { UpdateManager } from './updates/manager.js';
 import type { SeriesProgressCheckpointStore } from '@mizar/core/series-progress';
 import type { OfficialResourceManifest } from '@mizar/resource-pack-contract';
@@ -5,7 +6,7 @@ import type { BroadcastRuntimeDependencies } from './broadcast-config/runtime.js
 import type { HudConfigStore } from './hud-config/store.js';
 import type { OnlineManifestConfig } from './match-context/http-source.js';
 import type { MatchContextBinding } from './match-context/index.js';
-import type { RivalHubConnection } from './match-context/rivalhub-connection.js';
+import type { RivalHubConnection } from './rivalhub/rivalhub-connection.js';
 import type { SteamAvatars } from './media/steam-avatars.js';
 import type { ObsNativeEvidence } from './obs/native-evidence.js';
 import type { OutputServiceOptions } from './output/service.js';
@@ -15,7 +16,7 @@ import type { DebugEvidenceStore, DebugRuntimeClock } from './runtime/debug-stat
 import type { LatestWinsConsumerHealth } from './runtime/latest-wins.js';
 import type { ProductRuntime } from './runtime/product-runtime.js';
 import type { ProgramRuntime } from './runtime/program-runtime.js';
-import type { SessionJournal } from './support/session-journal.js';
+import type { SessionJournal } from './infrastructure/logging/session-journal.js';
 import type { CaptureRecorder } from './telemetry/capture-recorder.js';
 import type { CstvSourceManagers } from './telemetry/cstv-source-manager.js';
 import type {
@@ -27,6 +28,7 @@ import type {
 import type { WorkspaceObserver } from './telemetry/observer-workspace.js';
 
 export interface CompanionAppOptions {
+  readonly desktopControl?: DesktopControl;
   readonly resources?: {
     readonly root: string;
     readonly required?: boolean;

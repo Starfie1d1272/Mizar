@@ -1,10 +1,10 @@
 //! Desktop command adapters; domain owners retain operation state and side effects.
+use crate::powershell;
 use crate::{
     cs2_host, demo_host, desktop_types, gsi_host, obs_configuration, production_exit,
     support_export, updates, window_presentation, workspace_presentation,
 };
-use crate::{entry_intent::EntryIntent, host_state::HostState, startup_log::DesktopLog};
-use crate::{powershell, preparation_task};
+use crate::{host_state::HostState, startup_log::DesktopLog, workspace_presentation::EntryIntent};
 use std::sync::atomic::Ordering;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
@@ -168,6 +168,7 @@ pub(crate) async fn finish_workspace(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     confirm_steam_cancelled: Option<bool>,
+    output_intent: Option<desktop_types::ExitOutputIntent>,
     diagnostic_operation_id: Option<String>,
     diagnostic_task_id: Option<String>,
     diagnostic_trigger: Option<String>,
@@ -176,10 +177,10 @@ pub(crate) async fn finish_workspace(
         window,
         app,
         confirm_steam_cancelled,
+        output_intent,
         diagnostic_operation_id,
         diagnostic_task_id,
         diagnostic_trigger,
-        preparation_task::retire_after_exit,
     )
     .await
 }
@@ -234,7 +235,7 @@ pub(crate) fn entry_document(
     intent_id: String,
 ) -> Result<String, String> {
     window_presentation::check_demo_main(&window)?;
-    crate::entry_intent::validate_id(&intent_id)?;
+    crate::workspace_presentation::validate_id(&intent_id)?;
     app.state::<EntryIntent>().issue_document(intent_id)
 }
 
@@ -244,7 +245,7 @@ pub(crate) fn cancel_entry_intent(
     intent_id: String,
 ) -> Result<(), String> {
     window_presentation::check_demo_main(&window)?;
-    crate::entry_intent::validate_id(&intent_id)?;
+    crate::workspace_presentation::validate_id(&intent_id)?;
     app.state::<EntryIntent>().cancel(&intent_id)
 }
 
@@ -268,11 +269,17 @@ pub(crate) async fn finish_demo_test(
 }
 
 pub(crate) async fn cs2_console_status(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     diagnostic_operation_id: Option<String>,
     diagnostic_task_id: Option<String>,
     diagnostic_trigger: Option<String>,
 ) -> Result<desktop_types::ConsoleStatus, String> {
+    if window.label() == "tool-window"
+        && !workspace_presentation::tool_page(&window, &["/debug", "/workspace/review"])
+    {
+        return Err("请在对应的 Mizar 工具页面操作。".into());
+    }
     cs2_host::console_settings(
         app,
         None,
@@ -306,12 +313,18 @@ pub(crate) async fn set_cs2_console_capture(
 }
 
 pub(crate) async fn set_cs2_preferences(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     quality_preset: desktop_types::QualityPreset,
     frame_rate_limit: desktop_types::FrameRateLimit,
     prefer_mulnx: Option<bool>,
     diagnostic_operation_id: Option<String>,
 ) -> Result<(), String> {
+    if window.label() == "tool-window"
+        && !workspace_presentation::tool_page(&window, &["/workspace/game-picture"])
+    {
+        return Err("请在对应的 Mizar 工具页面操作。".into());
+    }
     cs2_host::set_preferences(
         app,
         quality_preset.name().to_owned(),
@@ -376,10 +389,10 @@ pub(crate) async fn recover_program_overlay(
 // Review windows are centered on the workspace monitor, independently of the left panel.
 
 pub(crate) fn close_review(window: tauri::WebviewWindow) -> Result<(), String> {
-    if window.label() != "tool-review" {
+    if !workspace_presentation::tool_page(&window, &["/workspace/review"]) {
         return Err("只能关闭当前核对窗口。".into());
     }
-    window.destroy().map_err(|e| e.to_string())
+    window.hide().map_err(|error| error.to_string())
 }
 
 pub(crate) async fn open_tool(
@@ -740,6 +753,7 @@ pub(crate) async fn gsi_status(
 }
 
 pub(crate) async fn control_cs2_frame_rate(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     action: desktop_types::FrameRateAction,
     frame_rate_limit: Option<desktop_types::FrameRateLimit>,
@@ -747,6 +761,9 @@ pub(crate) async fn control_cs2_frame_rate(
     diagnostic_task_id: Option<String>,
     diagnostic_trigger: Option<String>,
 ) -> Result<desktop_types::FrameRateReading, String> {
+    if !workspace_presentation::tool_page(&window, &["/workspace/game-picture"]) {
+        return Err("请在对应的 Mizar 工具页面操作。".into());
+    }
     cs2_host::control_frame_rate(
         app,
         action.name().to_owned(),
@@ -771,10 +788,16 @@ pub(crate) async fn persist_diagnostic_events(
 }
 
 pub(crate) async fn save_support_bundle(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     export_id: String,
     diagnostic_operation_id: Option<String>,
 ) -> Result<bool, String> {
+    if window.label() == "tool-window"
+        && !workspace_presentation::tool_page(&window, &["/debug", "/workspace/review"])
+    {
+        return Err("请在对应的 Mizar 工具页面操作。".into());
+    }
     let diagnostic_log = app.state::<DesktopLog>().inner().clone();
     diagnostic_log.event(
         "support_save",
@@ -861,7 +884,15 @@ pub(crate) async fn save_support_bundle(
     result
 }
 
-pub(crate) async fn save_local_logs(app: tauri::AppHandle) -> Result<bool, String> {
+pub(crate) async fn save_local_logs(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<bool, String> {
+    if window.label() == "tool-window"
+        && !workspace_presentation::tool_page(&window, &["/debug", "/workspace/review"])
+    {
+        return Err("请在对应的 Mizar 工具页面操作。".into());
+    }
     let root = app.state::<DesktopLog>().state_root.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let name = format!(

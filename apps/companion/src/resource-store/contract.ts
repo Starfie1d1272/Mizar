@@ -23,12 +23,4 @@ export interface StoreOptions {
   activateWhenSafe?: (commit: () => Promise<void>) => Promise<boolean>;
 }
 
-export class ResourceStoreError extends Error {
-  constructor(
-    public readonly code: string,
-    public readonly totalBytes?: number,
-    options?: ErrorOptions,
-  ) {
-    super(code, options);
-  }
-}
+export { ResourceStoreError } from '../infrastructure/resource-error.js';

@@ -1,13 +1,6 @@
-import { resolveMapId, resolveSnapshot } from '@cs2-toolkit/game-data';
+import { resolveMapId, getLatestSnapshot } from '@cs2-toolkit/game-data';
 
-const gameDataResolution = resolveSnapshot({
-  mode: 'realtime',
-  allowRealtimeFallback: true,
-});
-if (gameDataResolution.snapshot === null) {
-  throw new Error('Failed to resolve @cs2-toolkit/game-data snapshot for map-name');
-}
-const gameDataSnapshot = gameDataResolution.snapshot;
+const gameDataSnapshot = getLatestSnapshot();
 
 /**
  * Normalizes a CS2 map name via @cs2-toolkit/game-data while retaining

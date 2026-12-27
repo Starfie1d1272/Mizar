@@ -1,5 +1,5 @@
-import { RepeatedDiagnostic } from '../support/repeated-diagnostic.js';
-import { diagnosticValue } from '../support/session-journal.js';
+import { RepeatedDiagnostic } from '../infrastructure/logging/repeated-diagnostic.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import { musicFailure } from './failure.js';
 import { randomUUID } from 'node:crypto';
 import type {

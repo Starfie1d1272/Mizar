@@ -4,7 +4,7 @@ import {
   validateBroadcastManifest,
   toMatchContext,
   type BpDemoFormat,
-} from '@mizar/rivalhub';
+} from '../rivalhub/contract/index.js';
 import type { BpProjection } from '@mizar/core/projection';
 
 const projections = new Map<BpDemoFormat, BpProjection>();

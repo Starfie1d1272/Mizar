@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MatchContext } from '@mizar/core/match-context';
+import type { LiveSnapshotV1 } from '@mizar/protocol/output';
 import {
   createSeriesProgress,
   makeSeriesProgressCheckpoint,
@@ -14,7 +16,7 @@ import {
 import type { TelemetryObservation } from '@mizar/core/telemetry';
 import type { MatchContextBinding } from '../src/match-context/index.js';
 import { createLocalWebOriginPolicy } from '../src/local-web/origin-policy.js';
-import { registerManagedSourceRoutes } from '../src/match-context/managed-source.js';
+import { registerManagedSourceRoutes } from '../src/telemetry/managed-source.js';
 import { registerOperatorCommandRoutes } from '../src/operator/controller.js';
 import { OutputService } from '../src/output/service.js';
 import { ReliableOutbox } from '../src/output/reliable-outbox.js';
@@ -587,12 +589,10 @@ describe('Direct match switching & source continuity isolation', () => {
         payload,
       });
 
-    const p1 = (await post({ action: 'prepare', requestId: 'req-1' })).json() as {
-      ticket: string;
-      sourceId: string;
-    };
+    const sourceId = '11111111-1111-4111-8111-111111111111';
     const id1 = { pid: 101, created: '1', executable: 'cs2.exe' };
-    await post({ action: 'commit', ticket: p1.ticket, managedSessionIdentity: id1 });
+    const session = { action: 'session', sourceId, managedSessionIdentity: id1 };
+    expect((await post(session)).statusCode).toBe(200);
 
     coordinator.setMatchContextBinding(makeBinding(match), runtime.bindContext(match, 'online'));
     coordinator.afterRuntimeMutation(
@@ -602,28 +602,24 @@ describe('Direct match switching & source continuity isolation', () => {
 
     // Repeat commit on already-active source is strictly idempotent.
     const beforeRepeat = runtime.getCurrentState();
-    await post({ action: 'commit', ticket: p1.ticket, managedSessionIdentity: id1 });
+    expect((await post(session)).statusCode).toBe(200);
     expect(runtime.getCurrentState().programSource.generation).toBe(
       beforeRepeat.programSource.generation,
     );
     expect(runtime.getCurrentState().map.epoch).toBe(beforeRepeat.map.epoch);
 
     // Retire dead CS2 and reconnect a new managed source on map 2 (de_inferno).
-    const ret = (
-      await post({ action: 'retire', phase: 'prepare', expectedSourceId: p1.sourceId })
-    ).json() as { ticket: string };
-    await post({ action: 'retire', phase: 'settle', ticket: ret.ticket });
-    await post({ action: 'retire', phase: 'confirm', ticket: ret.ticket });
-
-    const p2 = (await post({ action: 'prepare', requestId: 'req-2' })).json() as {
-      ticket: string;
-      sourceId: string;
-    };
-    await post({
-      action: 'commit',
-      ticket: p2.ticket,
-      managedSessionIdentity: { pid: 202, created: '2', executable: 'cs2.exe' },
-    });
+    expect((await post({ action: 'forget-session', sourceId })).statusCode).toBe(200);
+    expect((await post({ action: 'forget-session', sourceId })).statusCode).toBe(200);
+    expect(
+      (
+        await post({
+          action: 'session',
+          sourceId: '22222222-2222-4222-8222-222222222222',
+          managedSessionIdentity: { pid: 202, created: '2', executable: 'cs2.exe' },
+        })
+      ).statusCode,
+    ).toBe(200);
 
     const afterReplace = runtime.getCurrentState();
     expect(afterReplace.programSource.generation).toBeGreaterThan(
@@ -726,8 +722,11 @@ describe('Direct match switching & source continuity isolation', () => {
       let pending = 0;
       let deliver: Parameters<typeof observer.source.subscribeLiveGameEvents>[0] | undefined;
       let firstEvent: Parameters<NonNullable<typeof deliver>>[0] | undefined;
-      observer.source.subscribeLiveGameEvents((event) => {
-        firstEvent = event;
+      const firstEventReceived = new Promise<void>((resolve) => {
+        observer.source.subscribeLiveGameEvents((event) => {
+          firstEvent = event;
+          resolve();
+        });
       });
       const subscribeEvents = observer.source.subscribeLiveGameEvents.bind(observer.source);
       vi.spyOn(observer.source, 'subscribeLiveGameEvents').mockImplementation((listener) => {
@@ -761,7 +760,22 @@ describe('Direct match switching & source continuity isolation', () => {
           runtime.acceptObservation(makeObservation(1, 'de_mirage', ROSTER_A, 0, 0, 'warmup')),
         );
         await observer.start(process.execPath, connection.earlyEndpoint, connection.password);
-        await vi.waitFor(() => expect(pending).toBe(1));
+        // The child is asynchronous; wait for the actual first live event, rather
+        // than imposing a one-second process startup budget on the test runner.
+        const deadline = new AbortController();
+        try {
+          await Promise.race([
+            firstEventReceived,
+            delay(3000, undefined, { signal: deadline.signal }).then(() => {
+              throw new Error(
+                `Observer first event missing: ${JSON.stringify(observer.source.getHealth())}`,
+              );
+            }),
+          ]);
+        } finally {
+          deadline.abort();
+        }
+        expect(pending).toBe(1);
         const stop = vi.spyOn(observer, 'stop');
         now = firstEvent!.cursor.observedMonotonicMs + 116_000;
         coordinator.refreshAssist();
@@ -1024,4 +1038,57 @@ describe('Direct match switching & source continuity isolation', () => {
     await app.close();
     await runtime.close();
   });
+});
+
+it('shares LIVE publication variants and timestamp without caching across frames', async ({
+  onTestFinished,
+}) => {
+  const match = makeMatch('11111111-1111-4111-8111-111111111114', ['de_mirage'], ROSTER_A);
+  const binding = makeBinding(match);
+  const runtime = createProgramRuntime('prod-shared-live', {
+    liveSession: { kind: 'bound', liveSessionId: 'live-1' },
+  });
+  const coordinator = createProjectionCoordinator({
+    programRuntime: runtime,
+    cstvSources: createCstvSourceManagers(),
+    matchContextBinding: binding,
+    nowMonotonicMs: () => 2000,
+  });
+  let now = Date.parse('2026-12-26T12:00:00.000Z');
+  const output = new OutputService({ now: () => new Date(now++) });
+  onTestFinished(async () => {
+    await output.close();
+    await coordinator.close();
+    await runtime.close();
+  });
+  const received: LiveSnapshotV1[][] = [[], [], [], []];
+  for (const [index, snapshots] of received.entries()) {
+    output.subscribe(
+      {
+        send: async (snapshot) => {
+          snapshots.push(snapshot);
+        },
+      },
+      index >= 2,
+    );
+  }
+  coordinator.setMatchContextBinding(binding, runtime.bindContext(match, 'online'));
+  const publish = (sequence: number) => {
+    const result = runtime.acceptObservation(
+      makeObservation(sequence, 'de_mirage', ROSTER_A, 3, 1),
+    );
+    output.setCurrent(coordinator.afterRuntimeMutation(result), binding);
+  };
+  publish(1);
+  expect(received[0]!).toHaveLength(1);
+  expect(received[0]![0]).toBe(received[1]![0]);
+  expect(received[2]![0]).toBe(received[3]![0]);
+  expect(received[0]![0]).not.toBe(received[2]![0]);
+  expect(received[0]![0]!.producedAt).toBe(received[2]![0]!.producedAt);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  publish(2);
+  expect(received[0]!).toHaveLength(2);
+  expect(received[0]![0]).not.toBe(received[0]![1]);
+  expect(received[0]![1]).toBe(received[1]![1]);
+  expect(received[0]![1]!.producedAt).toBe(received[2]![1]!.producedAt);
 });

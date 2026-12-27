@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import test from 'node:test';
+import { test } from 'vitest';
 import type { RuntimeReduceResult } from '@mizar/core/runtime';
 import type { ReliableEventV2 } from '@mizar/protocol/output';
 import type { MatchContextBinding } from '../src/match-context/index.js';
@@ -212,7 +212,7 @@ const claimedSource = {
 
 test('map_ended across unrelated maps and offline workbench exit delivers map_ended with inline players on reconnect (no series_ended)', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-v2-outbox-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
 
   let nowMs = Date.parse('2026-11-28T10:00:00.000Z');
   let online = true;
@@ -241,7 +241,7 @@ test('map_ended across unrelated maps and offline workbench exit delivers map_en
     now: () => new Date(nowMs),
     exactSource: () => claimedSource,
   });
-  t.after(() => output.close());
+  t.onTestFinished(() => output.close());
   await output.start();
 
   const binding = makeBinding();
@@ -325,7 +325,7 @@ test('map_ended across unrelated maps and offline workbench exit delivers map_en
 
 test('stale binding at map end still enqueues map_ended with cached roster, and taking over map 2 never re-uploads historical map 1', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-v2-stale-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
 
   const outbox = new ReliableOutbox(join(dir, 'outbox.json'));
   const output = new OutputService({
@@ -333,7 +333,7 @@ test('stale binding at map end still enqueues map_ended with cached roster, and 
     exactSource: () => claimedSource,
     now: () => new Date('2026-11-28T10:00:00.000Z'),
   });
-  t.after(() => output.close());
+  t.onTestFinished(() => output.close());
   await output.start();
 
   // Warmup on de_nuke with wrong/placeholder players must not pollute mapRosterCache.
@@ -403,7 +403,7 @@ test('stale binding at map end still enqueues map_ended with cached roster, and 
 
 test('legacy SQLite metadata.active migrates pending map_ended once and ignores legacy boundary events', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-v2-migrate-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
 
   const outboxPath = join(dir, 'reliable-outbox.json');
   const db = new DatabaseSync(`${outboxPath}.sqlite`);
@@ -495,7 +495,7 @@ test('legacy SQLite metadata.active migrates pending map_ended once and ignores 
     .digest('hex');
 
   const outbox = new ReliableOutbox(outboxPath);
-  t.after(() => outbox.close());
+  t.onTestFinished(() => outbox.close());
   await outbox.load();
   const records = outbox.records();
   assert.equal(records.length, 1);
@@ -512,10 +512,10 @@ test('legacy SQLite metadata.active migrates pending map_ended once and ignores 
 
 test('HTTP 400 rejection marks one event rejected without blocking subsequent events', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-v2-nonblock-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
 
   const outbox = new ReliableOutbox(join(dir, 'outbox.json'));
-  t.after(() => outbox.close());
+  t.onTestFinished(() => outbox.close());
   await outbox.load();
 
   const binding = makeBinding();
@@ -609,10 +609,10 @@ test('idempotencyKey is deterministic and stable within one authority and map ep
 
 test('map_started expires after 24h while map_ended is retained up to 7 days', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-v2-expire-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
 
   const outbox = new ReliableOutbox(join(dir, 'outbox.json'));
-  t.after(() => outbox.close());
+  t.onTestFinished(() => outbox.close());
   await outbox.load();
 
   const startEvent = buildReliableEventV2({
@@ -660,7 +660,7 @@ test('map_started expires after 24h while map_ended is retained up to 7 days', a
 
 test('lineup-mismatch display-only mode still enqueues map_ended when binding.freshness is stale', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-v2-sub-stale-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
 
   const outbox = new ReliableOutbox(join(dir, 'outbox.json'));
   const output = new OutputService({
@@ -668,7 +668,7 @@ test('lineup-mismatch display-only mode still enqueues map_ended when binding.fr
     exactSource: () => claimedSource,
     now: () => new Date('2026-11-28T10:00:00.000Z'),
   });
-  t.after(() => output.close());
+  t.onTestFinished(() => output.close());
   await output.start();
 
   const binding = makeBinding('rev-1', 'stale');
@@ -721,7 +721,7 @@ test('lineup-mismatch display-only mode still enqueues map_ended when binding.fr
 
 test('match_started retries after a failed insert and deduplicates after SQLite commits', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'mizar-v2-match-start-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
 
   const outbox = new ReliableOutbox(join(dir, 'outbox.json'));
   const output = new OutputService({
@@ -729,7 +729,7 @@ test('match_started retries after a failed insert and deduplicates after SQLite 
     exactSource: () => claimedSource,
     now: () => new Date('2026-11-28T10:00:00.000Z'),
   });
-  t.after(() => output.close());
+  t.onTestFinished(() => output.close());
   await output.start();
 
   const binding = makeBinding('rev-1', 'fresh');

@@ -1,5 +1,5 @@
-import type { PerformanceWindow } from './performance-window.js';
-import type { SessionJournal } from './session-journal.js';
+import type { PerformanceWindow } from '../infrastructure/logging/performance-window.js';
+import type { SessionJournal } from '../infrastructure/logging/session-journal.js';
 
 type CloseAction = () => unknown;
 

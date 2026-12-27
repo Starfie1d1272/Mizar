@@ -4,19 +4,24 @@ import {
   lifecycleErrors,
   productionViewSchema,
 } from '../match-context/lifecycle-contract.js';
-import { cancelPreparation, preparationCancelled } from './preparation-cancellation.js';
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { ProgramSceneController } from './controller.js';
 import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 
 import type { ObsAdapter } from '../obs/adapter.js';
+import {
+  finishOutputIntentSchema,
+  stopSelectedOutputs,
+  type FinishOutputIntent,
+  type NativeExitResult,
+} from './workspace-exit.js';
 import type { CameraDirector } from '../orchestration/director.js';
 import type { ObserverSettingsStore } from '../telemetry/observer-settings.js';
 import type { DemoTestController } from '../demo-test/controller.js';
 import type { MatchContextBinding } from '../match-context/index.js';
-import { statsTarget, type RivalHubConnection } from '../match-context/rivalhub-connection.js';
+import { statsTarget, type RivalHubConnection } from '../rivalhub/rivalhub-connection.js';
 
 export type ProductionDependencies = {
   scenes: Pick<
@@ -38,7 +43,7 @@ export type ProductionDependencies = {
         | 'resumeAutomatic'
         | 'startRecovery'
       > &
-        Partial<Pick<ObsAdapter, 'clearOutputOwnership'>>)
+        Partial<Pick<ObsAdapter, 'clearOutputOwnership' | 'outputStatus' | 'outputCommand'>>)
     | undefined;
   camera: () => Pick<CameraDirector, 'beginProduction' | 'finishProduction'> | undefined;
   demo: () => Pick<DemoTestController, 'openFormalBoundary' | 'finish'> | undefined;
@@ -81,11 +86,16 @@ export function createProduction(options: ProductionDependencies) {
   let revision = randomUUID();
   let busy = false;
   let shuttingDown = false;
+  let workspaceExitPending = false;
   let exitIntentGeneration = 0;
   let updatePending = false;
   let mulnxSelectionPending = false;
   let trialPending = false;
   let preparationGeneration = 0;
+  // Scope cancellation to this Companion, not a global set shared by isolated
+  // builds and tests. In-flight operations keep their revision fence.
+  const cancelledPreparations = new Set<string>();
+  const isPreparationCancelled = (id: string) => cancelledPreparations.has(id);
   let sessionGeneration = 0;
   let sessionId = randomUUID();
   let lastEnteredId: string | null = null;
@@ -208,7 +218,7 @@ export function createProduction(options: ProductionDependencies) {
       revision,
       sessionId,
       obsExitState,
-      canEnter: !trialPending && !shuttingDown && !updatePending,
+      canEnter: !trialPending && !workspaceExitPending && !shuttingDown && !updatePending,
     };
     productionViewSchema.parse(current);
     return current;
@@ -220,7 +230,7 @@ export function createProduction(options: ProductionDependencies) {
     const obsOnlyRetry =
       body?.action === 'finish' && mode === 'preparation' && obsExitState === 'unconfirmed';
     const entryId = body.preparationId;
-    if (entryId && preparationCancelled(entryId))
+    if (entryId && isPreparationCancelled(entryId))
       return {
         ok: false as const,
         failure: 'preparationCancelled' as const,
@@ -247,7 +257,7 @@ export function createProduction(options: ProductionDependencies) {
         if (timer) clearTimeout(timer);
       }
     }
-    if (entryId && preparationCancelled(entryId))
+    if (entryId && isPreparationCancelled(entryId))
       return {
         ok: false as const,
         failure: 'preparationCancelled' as const,
@@ -536,15 +546,90 @@ export function createProduction(options: ProductionDependencies) {
       if (activeExitChange === pending) activeExitChange = undefined;
     }
   }
+  async function finishWorkspace(
+    expectedRevision: string,
+    outputIntent?: FinishOutputIntent,
+    native?: () => Promise<NativeExitResult>,
+  ) {
+    const fail = (message: string) => ({ ok: false as const, message });
+    if (
+      workspaceExitPending ||
+      activeExitChange ||
+      shuttingDown ||
+      busy ||
+      updatePending ||
+      expectedRevision !== revision ||
+      (outputIntent && outputIntent.expectedRevision !== expectedRevision)
+    )
+      return fail('制作状态已变化，请刷新后重试。');
+    workspaceExitPending = true;
+    // Reserve before the first OBS query. New output starts/preparation/broadcast applies
+    // cannot cross this decision; the pre-existing OBS output may still be externally changed.
+    const generation = sessionGeneration;
+    const valid = () =>
+      generation === sessionGeneration && revision === expectedRevision && !busy && !shuttingDown;
+    let frozen = false;
+    try {
+      if (outputIntent) {
+        const adapter = options.obs;
+        await stopSelectedOutputs(
+          adapter?.outputStatus && adapter.outputCommand
+            ? {
+                outputStatus: (include) => adapter.outputStatus!(include),
+                outputCommand: (command, isValid) => adapter.outputCommand!(command, isValid),
+              }
+            : undefined,
+          outputIntent,
+          valid,
+        );
+      }
+      await options.waitForBroadcast();
+      if (!valid()) return fail('制作状态已变化，请刷新后重试。');
+      const begin = await change({ action: 'begin-exit', expectedRevision, preparationId: null });
+      if (!begin.ok) return fail(begin.message);
+      frozen = true;
+      let local: NativeExitResult | undefined;
+      if (native) {
+        local = await native();
+        if (!local.finishProduction) return fail(local.message ?? '本机退出操作尚未完成，请重试。');
+      }
+      // Demo cleanup can advance revision. It belongs to this reserved exit, not a new session.
+      const result = await dispatchChange({
+        action: 'finish',
+        expectedRevision: revision,
+        preparationId: null,
+      });
+      if (!result.ok) return fail([local?.message, result.message].filter(Boolean).join('\n'));
+      if (local?.message) return fail(local.message);
+      return { ok: true as const };
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : '结束制作未完成，请重试。');
+    } finally {
+      if (frozen) {
+        await change({ action: 'cancel-exit', expectedRevision: revision, preparationId: null });
+      }
+      workspaceExitPending = false;
+      options.onResourceActivationAvailable?.();
+    }
+  }
   const production = {
     get: view,
     statsActive: () => statsActive,
     entered: (id: string) => lastEnteredId === id && mode !== 'preparation',
+    isPreparationCancelled,
     cancelPreparation: (id: string) => {
-      cancelPreparation(id);
+      cancelledPreparations.add(id);
       return { entered: lastEnteredId === id && mode !== 'preparation' };
     },
-    change: dispatchChange,
+    change: (body: ProductionCommand) =>
+      workspaceExitPending
+        ? Promise.resolve({
+            ok: false as const,
+            failure: 'productionConflict' as const,
+            message: '制作状态正在收尾，请稍后重试。',
+          })
+        : dispatchChange(body),
+    finishWorkspace,
     // Closing the service can join this task without making OBS a condition
     // for the Host's local game cleanup or for accepting the exit command.
     waitForObsExit: async () => {
@@ -560,8 +645,8 @@ export function createProduction(options: ProductionDependencies) {
       const generation = sessionGeneration;
       return () => generation === sessionGeneration && mode !== 'preparation' && !shuttingDown;
     },
-    canControl: () => !busy && !shuttingDown,
-    sessionAllowed: () => mode !== 'preparation' && !busy && !shuttingDown,
+    canControl: () => !busy && !shuttingDown && !workspaceExitPending,
+    sessionAllowed: () => mode !== 'preparation' && !busy && !shuttingDown && !workspaceExitPending,
     presentationAllowed: () =>
       production.sessionAllowed() && !exitFrozen && !updatePending && !trialPending,
     // Session intent only. Scene, music and audio owners validate their own
@@ -582,13 +667,14 @@ export function createProduction(options: ProductionDependencies) {
       (task
         ? mode !== 'preparation' &&
           !busy &&
+          !workspaceExitPending &&
           !shuttingDown &&
           !exitFrozen &&
           !updatePending &&
           !trialPending &&
           lastEnteredId === task.id &&
           revision === task.revision &&
-          !preparationCancelled(task.id)
+          !isPreparationCancelled(task.id)
         : mode === 'preparation'),
     // Exit restores owned launch options before finishing the production state.
     canCleanupMulnx: () => mode === 'preparation' || (exitFrozen && shuttingDown),
@@ -596,6 +682,7 @@ export function createProduction(options: ProductionDependencies) {
       if (
         expectedRevision !== revision ||
         busy ||
+        workspaceExitPending ||
         shuttingDown ||
         updatePending ||
         trialPending ||
@@ -606,13 +693,23 @@ export function createProduction(options: ProductionDependencies) {
       commit();
     },
     configureBroadcast: async <T>(commit: (canCommit: () => boolean) => Promise<T>): Promise<T> => {
-      if (shuttingDown || updatePending) throw new Error('production_busy');
+      if (workspaceExitPending || shuttingDown || updatePending) throw new Error('production_busy');
       const generation = sessionGeneration;
-      return commit(() => generation === sessionGeneration && !shuttingDown && !updatePending);
+      return commit(
+        () =>
+          generation === sessionGeneration &&
+          !workspaceExitPending &&
+          !shuttingDown &&
+          !updatePending,
+      );
     },
     isTrialPending: () => trialPending,
     reserveTrialOperation: (allowShutdownCleanup = false) => {
-      if (!trialPending || busy || ((shuttingDown || updatePending) && !allowShutdownCleanup))
+      if (
+        !trialPending ||
+        busy ||
+        ((workspaceExitPending || shuttingDown || updatePending) && !allowShutdownCleanup)
+      )
         return false;
       busy = true;
       return true;
@@ -645,6 +742,7 @@ export function createProduction(options: ProductionDependencies) {
       if (
         mode !== 'preparation' ||
         busy ||
+        workspaceExitPending ||
         shuttingDown ||
         updatePending ||
         trialPending ||
@@ -669,6 +767,7 @@ export function createProduction(options: ProductionDependencies) {
       if (
         mode !== 'preparation' ||
         trialPending ||
+        workspaceExitPending ||
         shuttingDown ||
         updatePending ||
         mulnxSelectionPending
@@ -688,6 +787,7 @@ export function createProduction(options: ProductionDependencies) {
         trialPending ||
         mode !== 'preparation' ||
         busy ||
+        workspaceExitPending ||
         shuttingDown ||
         updatePending ||
         options.scenes.get().active !== 'waiting' ||
@@ -707,10 +807,15 @@ export function createProduction(options: ProductionDependencies) {
     },
     outputStartValidity: () => {
       const generation = sessionGeneration;
-      return () => generation === sessionGeneration && !busy && !shuttingDown && !updatePending;
+      return () =>
+        generation === sessionGeneration &&
+        !workspaceExitPending &&
+        !busy &&
+        !shuttingDown &&
+        !updatePending;
     },
     reserveUpdate: (requirePreparationIdle = false) => {
-      if (shuttingDown || updatePending) return false;
+      if (workspaceExitPending || shuttingDown || updatePending) return false;
       if (requirePreparationIdle && (mode !== 'preparation' || busy || trialPending)) return false;
       updatePending = true;
       return true;
@@ -720,6 +825,15 @@ export function createProduction(options: ProductionDependencies) {
       options.onResourceActivationAvailable?.();
     },
     shutdown: async () => {
+      if (workspaceExitPending)
+        return {
+          result: {
+            ok: false as const,
+            failure: 'productionConflict' as const,
+            message: '制作状态正在收尾，请稍后重试。',
+          },
+          cancel: async () => {},
+        };
       let cancel: () => Promise<unknown> = () => Promise.resolve();
       const result = await dispatchChange(
         { action: 'shutdown', expectedRevision: revision, preparationId: null },
@@ -788,6 +902,7 @@ export function registerProductionRoutes(
         .code(lifecycleErrors.operatorForbidden.status)
         .send(lifecycleErrors.operatorForbidden);
     const body = request.body as {
+      outputIntent?: unknown;
       action?: unknown;
       expectedRevision?: unknown;
       preparationId?: unknown;
@@ -800,6 +915,13 @@ export function registerProductionRoutes(
       action === 'shutdown' ||
       action === 'begin-exit' ||
       action === 'cancel-exit';
+    if (action === 'finish' && body?.outputIntent !== undefined) {
+      const intent = finishOutputIntentSchema.safeParse(body.outputIntent);
+      if (!intent.success || typeof body.expectedRevision !== 'string')
+        return reply.code(400).send({ message: 'OBS 操作格式有误。' });
+      const result = await production.finishWorkspace(body.expectedRevision, intent.data);
+      return reply.code(result.ok ? 200 : 409).send(result.ok ? production.get() : result);
+    }
     // Keep conflict and cancellation precedence for malformed actions.
     const result = await production.change({
       action: validAction ? action : 'invalid',

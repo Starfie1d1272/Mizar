@@ -10,7 +10,9 @@ import {
   type MusicConfig,
   type MusicGroup,
 } from '@mizar/protocol/music';
-import { atomicJson, ensureDirectory, safePath } from '../resource-store/files.js';
+import { atomicJson, ensureDirectory } from '../resource-store/files.js';
+import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
+import { safePath } from '../infrastructure/safe-path.js';
 import { audioBytes, MUSIC_MAX_BYTES, readMusicPack } from './archive.js';
 import type { MusicLayer } from './device.js';
 
@@ -116,6 +118,9 @@ export class MusicStore {
     pause: null,
     consumed: [],
   };
+  private readonly trackWrites = new SerialCommitQueue();
+  private readonly installedThisRun = new Set<string>();
+  private startupTracks = new Set<string>();
   private trackCache = new Map<string, string>();
   private queue: Promise<unknown> = Promise.resolve();
   constructor(
@@ -165,6 +170,42 @@ export class MusicStore {
       if (/^[a-f0-9]{64}\.(?:wav|mp3|ogg|flac|m4a)\.damaged-[a-f0-9]{64}-[a-f0-9-]{36}$/.test(name))
         await unlink(join(directory, name)).catch(() => undefined);
     }
+  }
+  async captureStartupTracks(): Promise<void> {
+    const names = await readdir(join(this.directory, 'tracks')).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+        return [];
+      },
+    );
+    this.startupTracks = new Set(names);
+  }
+  /** Remove only content-addressed tracks proven unreferenced after a complete startup read. */
+  async cleanupOrphanTracks(referenced: ReadonlySet<string>): Promise<void> {
+    return this.trackWrites.run(async () => {
+      if (!this.ready || this.failure || !this.runtimeAvailable || this.importing) return;
+      const keep = new Set(referenced);
+      for (const group of MUSIC_GROUPS)
+        for (const track of this.state.config.groups[group].tracks) keep.add(track.id);
+      for (const layer of ['bgm', 'stinger'] as const) {
+        const playback = this.state[layer];
+        if (playback) keep.add(playback.track.id);
+      }
+      const directory = join(this.directory, 'tracks');
+      for (const entry of await readdir(directory, { withFileTypes: true })) {
+        if (
+          !entry.isFile() ||
+          !/^[a-f0-9]{64}\.(?:wav|mp3|ogg|flac|m4a)$/.test(entry.name) ||
+          keep.has(entry.name) ||
+          !this.startupTracks.has(entry.name) ||
+          this.installedThisRun.has(entry.name)
+        )
+          continue;
+        await unlink(join(directory, entry.name));
+        this.trackCache.delete(entry.name);
+      }
+      this.startupTracks.clear();
+    });
   }
   private async loadState(defaultConfig?: () => Promise<MusicConfig | undefined>) {
     await ensureDirectory(this.directory);
@@ -395,48 +436,51 @@ export class MusicStore {
       if (!audioBytes(name, bytes)) throw new Error('music_track_invalid');
     });
     const id = `${createHash('sha256').update(bytes).digest('hex')}.${name.split('.').at(-1)!.toLowerCase()}`;
-    const track = musicTrackSchema.parse({ id, name: basename(name) });
-    const target = join(this.directory, 'tracks', id);
-    const temporary = join(this.directory, 'tracks', `tmp-${randomUUID()}`);
-    await ensureDirectory(join(this.directory, 'tracks'));
-    await safePath(join(this.directory, 'tracks'));
-    try {
-      // OBS may hold the existing media file open on Windows. Reuse it only
-      // after the same integrity and path checks used for playback.
-      await this.trackPath(id);
-      return track;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        if (!repair || !(error instanceof Error) || error.message !== 'music_track_invalid')
-          throw error;
-      }
-    }
-    const fd = await this.stage('music_open_track', { name, id, target, temporary }, () =>
-      open(temporary, 'wx', 0o600),
-    );
-    try {
-      await this.stage('music_write', { name, id, bytes: bytes.length }, async () => {
-        await fd.writeFile(bytes);
-        await fd.sync();
-      });
-    } finally {
-      await fd.close();
-    }
-    try {
-      await this.stage('music_commit_track', { name, id }, async () => {
-        try {
-          await rename(temporary, target);
-        } catch (error) {
-          if (!['EEXIST', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? ''))
+    this.installedThisRun.add(id);
+    return this.trackWrites.run(async () => {
+      const track = musicTrackSchema.parse({ id, name: basename(name) });
+      const target = join(this.directory, 'tracks', id);
+      const temporary = join(this.directory, 'tracks', `tmp-${randomUUID()}`);
+      await ensureDirectory(join(this.directory, 'tracks'));
+      await safePath(join(this.directory, 'tracks'));
+      try {
+        // OBS may hold the existing media file open on Windows. Reuse it only
+        // after the same integrity and path checks used for playback.
+        await this.trackPath(id);
+        return track;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          if (!repair || !(error instanceof Error) || error.message !== 'music_track_invalid')
             throw error;
-          // A concurrent import may have installed these bytes first.
-          await this.trackPath(id);
         }
-      });
-    } finally {
-      await unlink(temporary).catch(() => undefined);
-    }
-    return track;
+      }
+      const fd = await this.stage('music_open_track', { name, id, target, temporary }, () =>
+        open(temporary, 'wx', 0o600),
+      );
+      try {
+        await this.stage('music_write', { name, id, bytes: bytes.length }, async () => {
+          await fd.writeFile(bytes);
+          await fd.sync();
+        });
+      } finally {
+        await fd.close();
+      }
+      try {
+        await this.stage('music_commit_track', { name, id }, async () => {
+          try {
+            await rename(temporary, target);
+          } catch (error) {
+            if (!['EEXIST', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? ''))
+              throw error;
+            // A concurrent import may have installed these bytes first.
+            await this.trackPath(id);
+          }
+        });
+      } finally {
+        await unlink(temporary).catch(() => undefined);
+      }
+      return track;
+    });
   }
   async trackPath(id: string) {
     if (!/^[a-f0-9]{64}\.(wav|mp3|ogg|flac|m4a)$/.test(id)) throw new Error('music_track_invalid');

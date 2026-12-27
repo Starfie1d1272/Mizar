@@ -1,5 +1,5 @@
 import { UPDATE_METADATA_CACHE_NAME } from './contract.js';
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import {

@@ -323,9 +323,6 @@ importers:
       '@mizar/broadcast-config':
         specifier: workspace:*
         version: link:../../packages/broadcast-config
-      '@mizar/broadcast-pack':
-        specifier: workspace:*
-        version: link:../../packages/broadcast-pack
       '@mizar/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -344,12 +341,6 @@ importers:
       '@mizar/resource-pack-contract':
         specifier: workspace:*
         version: link:../../packages/resource-pack-contract
-      '@mizar/rivalhub':
-        specifier: workspace:*
-        version: link:../../packages/rivalhub
-      '@mizar/telemetry-cstv':
-        specifier: workspace:*
-        version: link:../../packages/telemetry-cstv
       '@mizar/telemetry-gsi':
         specifier: workspace:*
         version: link:../../packages/telemetry-gsi
@@ -359,6 +350,9 @@ importers:
       fflate:
         specifier: 0.8.4
         version: 0.8.4
+      jsonc-parser:
+        specifier: 3.3.1
+        version: 3.3.1
       obs-websocket-js:
         specifier: 5.0.8
         version: 5.0.8(supports-color@10.2.2)
@@ -563,25 +557,6 @@ importers:
         specifier: 'catalog:'
         version: typescript@7.0.2
 
-  packages/broadcast-pack:
-    dependencies:
-      '@mizar/broadcast-config':
-        specifier: workspace:*
-        version: link:../broadcast-config
-      jsonc-parser:
-        specifier: 3.3.1
-        version: 3.3.1
-      zod:
-        specifier: 'catalog:'
-        version: 4.6.7
-    devDependencies:
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.11
-      '@typescript/native':
-        specifier: 'catalog:'
-        version: typescript@7.0.2
-
   packages/core:
     dependencies:
       '@cs2-toolkit/game-data':
@@ -606,6 +581,9 @@ importers:
 
   packages/hud-config:
     dependencies:
+      '@mizar/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -686,34 +664,7 @@ importers:
         specifier: 'catalog:'
         version: typescript@7.0.2
 
-  packages/rivalhub:
-    dependencies:
-      '@mizar/core':
-        specifier: workspace:*
-        version: link:../core
-      '@mizar/protocol':
-        specifier: workspace:*
-        version: link:../protocol
-      zod:
-        specifier: 'catalog:'
-        version: 4.6.7
-    devDependencies:
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.11
-      '@typescript/native':
-        specifier: 'catalog:'
-        version: typescript@7.0.2
 
-  packages/telemetry-cstv:
-    dependencies:
-      '@mizar/core':
-        specifier: workspace:*
-        version: link:../core
-    devDependencies:
-      '@typescript/native':
-        specifier: 'catalog:'
-        version: typescript@7.0.2
 
   packages/telemetry-gsi:
     dependencies:
@@ -730,6 +681,9 @@ importers:
 
   packages/testkit:
     dependencies:
+      '@mizar/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       '@mizar/replay':
         specifier: workspace:*
         version: link:../replay

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { replaceDurableJson } from './durable-json.js';
+import { replaceDurableJson } from '../infrastructure/durable-json.js';
 
 const selectionSchema = z
   .strictObject({

@@ -4,7 +4,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { isLoopbackBindHost } from '../local-web/origin-policy.js';
-import { replaceDurableJson } from '../match-context/durable-json.js';
+import { replaceDurableJson } from '../infrastructure/durable-json.js';
 import type { createProduction } from '../program-scenes/production.js';
 
 export interface ProductRuntime {

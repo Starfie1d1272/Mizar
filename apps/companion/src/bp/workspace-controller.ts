@@ -1,4 +1,4 @@
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import type { FastifyInstance } from 'fastify';
 import { DEFAULT_LOCAL_BP_MAP_POOL, LOCAL_BP_MAP_CATALOG } from '@mizar/core/projection';
 import { bpWorkspaceSchema, localBpDraftSchema } from '@mizar/protocol/bp';
@@ -10,9 +10,9 @@ import {
 } from './local-draft.js';
 import { localAuthoringMode } from '../match-context/lkg-store.js';
 import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';
-import { toMatchDocumentV1 } from '@mizar/rivalhub';
+import { toMatchDocumentV1 } from '../rivalhub/contract/index.js';
 import type { MatchDocumentV1 } from '@mizar/core/match-context';
-import type { LocalTournamentStore } from '../match-context/local-tournament-store.js';
+import type { LocalTournamentStore } from '../local-tournament/local-tournament-store.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
 import type { BpDemoStateController } from './demo-state.js';
 

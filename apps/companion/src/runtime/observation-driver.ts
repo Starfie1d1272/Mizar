@@ -1,7 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import type { TelemetryObservation } from '@mizar/core/telemetry';
-import type { PerformanceWindow } from '../support/performance-window.js';
-import { diagnosticValue, type SessionJournal } from '../support/session-journal.js';
+import type { PerformanceWindow } from '../infrastructure/logging/performance-window.js';
+import { diagnosticValue, type SessionJournal } from '../infrastructure/logging/session-journal.js';
 import type { DebugEvidenceStore } from './debug-state.js';
 import type { createObservationCommit } from './observation-commit.js';
 import type { ProgramRuntime } from './program-runtime.js';

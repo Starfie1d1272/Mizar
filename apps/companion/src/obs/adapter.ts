@@ -1,4 +1,4 @@
-import { RepeatedDiagnostic } from '../support/repeated-diagnostic.js';
+import { RepeatedDiagnostic } from '../infrastructure/logging/repeated-diagnostic.js';
 
 import type { ObsConnection, ObsConnectionState } from './connection.js';
 import { gameBackgroundReady } from './game-background.js';

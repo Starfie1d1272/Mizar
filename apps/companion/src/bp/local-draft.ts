@@ -9,7 +9,7 @@ import {
   type Bo3BpRules,
 } from '@mizar/core/projection';
 import { localBpDraftSchema, type LocalBpDraft } from '@mizar/protocol/bp';
-import type { BroadcastManifest, BroadcastSide } from '@mizar/rivalhub';
+import type { BroadcastManifest, BroadcastSide } from '../rivalhub/contract/index.js';
 import { canonicalizeCs2MapName } from '@mizar/core/map-name';
 import type { MatchContextBinding } from '../match-context/index.js';
 import { isLocalBinding, localAuthoringMode } from '../match-context/lkg-store.js';

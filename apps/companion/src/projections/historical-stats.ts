@@ -1,5 +1,5 @@
 import type { BroadcastStats } from '@mizar/protocol/broadcast-stats';
-import type { BroadcastManifest } from '@mizar/rivalhub';
+import type { BroadcastManifest } from '../rivalhub/contract/index.js';
 import {
   broadcastStatsPresentationSchema,
   type BroadcastStatsPresentation,

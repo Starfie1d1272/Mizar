@@ -4,9 +4,9 @@ import { createReadStream } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertReleaseIdentity } from '../qualification/release-identity.mjs';
-import { buildUpdateManifest } from '../qualification/update-manifest.mjs';
-import { verifyPayload } from '../qualification/product-runtime.mjs';
+import { assertReleaseIdentity } from '../release/release-identity.mjs';
+import { buildUpdateManifest } from '../release/update-manifest.mjs';
+import { verifyPayload } from '../build/product-runtime.mjs';
 
 async function identity(path) {
   const hash = createHash('sha256');

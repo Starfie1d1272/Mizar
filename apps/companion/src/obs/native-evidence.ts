@@ -9,7 +9,7 @@ import {
   type ObsNativeLogEvent,
 } from './native-capture-log.js';
 import { readObsNativeProcesses, type ObsNativeProcess } from './native-process.js';
-import { redactDiagnosticText } from '../updates/diagnostics.js';
+import { redactDiagnosticText } from '../infrastructure/logging/redact-diagnostic-text.js';
 
 const limits = {
   scanBytes: 8 * 1024 * 1024,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import type { MusicPreviewRequest } from '@mizar/protocol/music';
 import { desiredMusicMonitorMode, type MusicTruth } from '../src/music/cues.js';
 import type { MusicDevice, MusicMonitorMode } from '../src/music/device.js';
@@ -16,12 +16,12 @@ import { OBS_COLLECTION, obsDesiredScenes } from '../src/obs/desired-state.js';
 import { createMusicDevice } from '../src/obs/music-device.js';
 
 async function createMusicRig(
-  t: import('node:test').TestContext,
+  t: import('vitest').TestContext,
   truth: () => MusicTruth,
   overrides: Partial<MusicDevice> & { epoch?: () => number; onClose?: () => void } = {},
 ) {
   const directory = await mkdtemp(join(await realpath(tmpdir()), 'mizar-music-rig-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const store = new MusicStore(directory);
   await store.load();
   const device: Partial<MusicDevice> = {
@@ -536,7 +536,7 @@ test('monitorPreference is the single source of truth across mixed/failed writes
 
 test('legacy music state keeps controls and drops retired source initialization', async (t) => {
   const directory = await mkdtemp(join(await realpath(tmpdir()), 'mizar-legacy-upgrade-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(directory, { recursive: true, force: true }));
 
   const store = new MusicStore(directory);
   await store.load();
@@ -583,7 +583,7 @@ test('legacy music state keeps controls and drops retired source initialization'
 
 test('legacy runtime source scopes do not block reusing or replacing a managed music input', async (t) => {
   const directory = await mkdtemp(join(await realpath(tmpdir()), 'mizar-music-scope-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const store = new MusicStore(directory);
   const { config, configRevision: revision, ...runtime } = store.state;
   const path = join(directory, 'runtime.json');
@@ -646,7 +646,7 @@ test('legacy runtime source scopes do not block reusing or replacing a managed m
 test('automatic music recovers after an offline connection, and manual pause and seek fail safely', async (t) => {
   // Offline OBS produces zero automatic RPCs and recovers cleanly on reconnect.
   const directory = await mkdtemp(join(await realpath(tmpdir()), 'mizar-music-offline-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const store = new MusicStore(directory);
   await store.load();
   await store.update((s) => {
@@ -933,7 +933,7 @@ test('legacy external hold is released on startup recovery', async (t) => {
 
 test('music prepares an owned audio-only source idempotently after a lost transform response', async (t) => {
   const directory = await mkdtemp(join(await realpath(tmpdir()), 'mizar-music-prepare-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const store = new MusicStore(directory);
   await store.load();
 

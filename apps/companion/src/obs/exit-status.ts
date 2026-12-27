@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
-import { replaceDurableJson } from '../match-context/durable-json.js';
+import { replaceDurableJson } from '../infrastructure/durable-json.js';
 
 function previouslyUnconfirmed(path: string | undefined): boolean {
   if (!path) return false;

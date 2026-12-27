@@ -71,11 +71,11 @@ jobs:
       - name: Validate tag, source identity, and source CI
         shell: pwsh
         run: |
-          node scripts/qualification/app-version.mjs "$env:RELEASE_TAG"
+          node scripts/release/app-version.mjs "$env:RELEASE_TAG"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/qualification/release-identity.mjs release
+          node scripts/release/release-identity.mjs release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/qualification/verify-source-ci.mjs --sha "$env:GITHUB_SHA"
+          node scripts/ci/verify-source-ci.mjs --sha "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify existing tag target before build (if tag already exists)
@@ -124,9 +124,9 @@ jobs:
         env:
           MIZAR_OFFICIAL_RESOURCE_MANIFEST: ${{ github.workspace }}/.agent-tmp/release-resources/official-resource-manifest.json
         run: |
-          node scripts/qualification/build.mjs --output "$env:RELEASE_BUILD_ROOT" --label "$env:RELEASE_TAG"
+          node scripts/build/build.mjs --output "$env:RELEASE_BUILD_ROOT" --label "$env:RELEASE_TAG"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/qualification/core-candidate.mjs "$env:RELEASE_BUILD_ROOT"
+          node scripts/smoke/core-candidate.mjs "$env:RELEASE_BUILD_ROOT"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $releaseManifest = Get-Content -Raw "$env:RELEASE_BUILD_ROOT/release-manifest.json" | ConvertFrom-Json
@@ -137,7 +137,7 @@ jobs:
           choco install nsis --version=3.11 -y --no-progress
           if ($LASTEXITCODE -ne 0) { throw 'Pinned NSIS installation failed' }
 
-          pwsh -File scripts/qualification/create-windows-setup.ps1 `
+          pwsh -File scripts/installer/create-windows-setup.ps1 `
             -BundleRoot $fullDir `
             -OutputRoot $env:RELEASE_BUILD_ROOT `
             -ExtractRoot "$env:RUNNER_TEMP\setup-full-extract" `
@@ -145,7 +145,7 @@ jobs:
             -DistributionName distribution-manifest.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          pwsh -File scripts/qualification/create-windows-setup.ps1 `
+          pwsh -File scripts/installer/create-windows-setup.ps1 `
             -BundleRoot $coreDir `
             -OutputRoot $env:RELEASE_BUILD_ROOT `
             -ExtractRoot "$env:RUNNER_TEMP\setup-core-extract" `
@@ -153,7 +153,7 @@ jobs:
             -DistributionName core-distribution-manifest.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          node scripts/qualification/update-manifest.mjs $env:RELEASE_BUILD_ROOT "$env:RESOURCE_BUILD_ROOT/build-report.json"
+          node scripts/release/update-manifest.mjs $env:RELEASE_BUILD_ROOT "$env:RESOURCE_BUILD_ROOT/build-report.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           if ($env:RELEASE_TAG -notmatch '-') {
@@ -223,7 +223,7 @@ jobs:
           }
 
           $packVer = if ('${{ inputs.resource_pack_version }}') { '${{ inputs.resource_pack_version }}' } else { $appVersion.Split('-')[0] }
-          $verifiedJson = node scripts/qualification/release-assets.mjs verify-local "$root" "$env:RESOURCE_BUILD_ROOT" "$env:RELEASE_TAG" "$packVer"
+          $verifiedJson = node scripts/release/release-assets.mjs verify-local "$root" "$env:RESOURCE_BUILD_ROOT" "$env:RELEASE_TAG" "$packVer"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $verifiedList = @($verifiedJson | ConvertFrom-Json)
 
@@ -246,7 +246,7 @@ jobs:
           $verifiedList | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$root/verified-assets.json" -Encoding utf8
 
           $notesPath = "$root/release-notes.md"
-          node scripts/qualification/release-notes.mjs $appVersion $env:GITHUB_SHA $env:GITHUB_RUN_ID $notesPath
+          node scripts/release/release-notes.mjs $appVersion $env:GITHUB_SHA $env:GITHUB_RUN_ID $notesPath
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload verified dry-run update-envelope.json artifact
@@ -280,7 +280,7 @@ jobs:
           $draft = $releases | Where-Object { $_.draft -and $_.tag_name -eq $env:RELEASE_TAG } | Select-Object -First 1
           if (!$draft) { throw "Draft release not found for $env:RELEASE_TAG" }
           $draft | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath "$root/draft-release.json" -Encoding utf8
-          node scripts/qualification/release-assets.mjs verify-remote "$root/draft-release.json" - "$root/verified-assets.json" "$env:RELEASE_TAG" "$env:GITHUB_SHA" draft
+          node scripts/release/release-assets.mjs verify-remote "$root/draft-release.json" - "$root/verified-assets.json" "$env:RELEASE_TAG" "$env:GITHUB_SHA" draft
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           gh api --method PATCH "repos/$env:GH_REPO/releases/$($draft.id)" -F draft=false
@@ -290,7 +290,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           gh api "repos/$env:GH_REPO/git/ref/tags/$env:RELEASE_TAG" | Set-Content -LiteralPath "$root/published-ref.json" -Encoding utf8
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $summaryJson = node scripts/qualification/release-assets.mjs verify-remote "$root/published-release.json" "$root/published-ref.json" "$root/verified-assets.json" "$env:RELEASE_TAG" "$env:GITHUB_SHA" published
+          $summaryJson = node scripts/release/release-assets.mjs verify-remote "$root/published-release.json" "$root/published-ref.json" "$root/verified-assets.json" "$env:RELEASE_TAG" "$env:GITHUB_SHA" published
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $summary = $summaryJson | ConvertFrom-Json
           if ($summary.immutable -ne $true) {

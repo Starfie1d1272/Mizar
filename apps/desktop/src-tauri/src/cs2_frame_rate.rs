@@ -1,14 +1,12 @@
-//! Plan bounded startup CFG edits under the existing restoration transaction.
-//! Never rewrite Steam launch options or execute commands found in user files.
+//! Configuration parsing and scoped FPS recovery. Personal CFGs are read only
+//! for verifying existing recovery records, never changed by a new launch.
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeSet,
     fs,
     path::{Component, Path, PathBuf},
 };
 
 const FILE_LIMIT: usize = 256 * 1024;
-const TOTAL_LIMIT: usize = 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Token {
@@ -356,85 +354,50 @@ pub fn compatible_restore(backup: &str, current: &str) -> Result<String, String>
     Ok(output)
 }
 
-struct ConfigScript {
-    applied: String,
-    includes: Vec<(String, bool)>,
-    aliases: BTreeSet<String>,
-    commands: BTreeSet<String>,
-}
-fn patch_script(text: &str, limit: Option<u16>) -> Result<ConfigScript, String> {
+// Versions 1.17.x and earlier saved original/applied bytes for personal CFGs.
+// Keep their transformation check on the recovery path only.
+fn legacy_applied_cfg(text: &str, limit: Option<u16>) -> Result<String, String> {
     let tokens = lex(text, true).map_err(|error| format!("启动 CFG / 解析命令：{error}"))?;
+    let mut applied = text.to_string();
     let mut edits = Vec::new();
-    let mut includes = Vec::new();
-    let mut aliases = BTreeSet::new();
-    let mut commands = BTreeSet::new();
     for command in tokens
         .split(|t| !t.quoted && t.value == ";")
         .filter(|c| !c.is_empty())
     {
-        commands.insert(command[0].value.to_ascii_lowercase());
         match command[0].value.to_ascii_lowercase().as_str() {
             "fps_max" => {
-                let Some(limit) = limit else {
-                    continue;
-                };
+                let Some(limit) = limit else { continue };
                 if command.len() != 2 || fps_number(&command[1].value).is_err() {
-                    return Err("启动配置包含无法可靠修改的 fps_max 命令，请改为直接赋值。".into());
+                    return Err("旧启动配置的帧率记录无效。".into());
                 }
-                edits.push((
-                    command[1].start,
-                    command[1].end,
-                    if command[1].quoted {
-                        format!("\"{limit}\"")
-                    } else {
-                        limit.to_string()
-                    },
-                ));
+                let value = &command[1];
+                let replacement = if value.quoted {
+                    format!("\"{limit}\"")
+                } else {
+                    limit.to_string()
+                };
+                edits.push((value.start, value.end, replacement));
             }
-            "exec" | "execifexists" => {
-                if command.len() != 2 {
-                    return Err("启动配置包含无法可靠解析的 exec 命令。".into());
-                }
-                includes.push((
-                    command[1].value.clone(),
-                    command[0].value.eq_ignore_ascii_case("execifexists"),
-                ));
+            "exec" | "execifexists" if command.len() != 2 => {
+                return Err("旧启动配置的 exec 记录无效。".into());
             }
-            "exec_async" => {
-                return Err(
-                    "启动配置使用异步执行，无法保证本次帧率上限，请先移除该启动命令。".into(),
-                )
-            }
-            "alias" => {
-                // Definitions and key bindings do not execute their bodies.
-                // Refuse startup invocations after scanning all referenced cfgs.
-                if let Some(name) = command.get(1) {
-                    aliases.insert(name.value.to_ascii_lowercase());
-                }
-            }
-            "incrementvar" | "toggle" => {
+            "exec_async" => return Err("旧启动配置含有异步执行。".into()),
+            "incrementvar" | "toggle"
                 if limit.is_some()
-                    && command.iter().skip(1).any(|t| {
-                        let value = t.value.to_ascii_lowercase();
-                        value.contains("fps_max")
-                    })
-                {
-                    return Err("启动配置包含动态帧率命令，请先改为 fps_max 直接赋值。".into());
-                }
+                    && command
+                        .iter()
+                        .skip(1)
+                        .any(|token| token.value.to_ascii_lowercase().contains("fps_max")) =>
+            {
+                return Err("旧启动配置含有动态帧率命令。".into());
             }
             _ => {}
         }
     }
-    let mut applied = text.to_string();
-    for (start, end, value) in edits.into_iter().rev() {
-        applied.replace_range(start..end, &value);
+    for (start, end, replacement) in edits.into_iter().rev() {
+        applied.replace_range(start..end, &replacement);
     }
-    Ok(ConfigScript {
-        applied,
-        includes,
-        aliases,
-        commands,
-    })
+    Ok(applied)
 }
 
 fn read_bounded(path: &Path, limit: usize) -> Result<String, String> {
@@ -456,29 +419,6 @@ fn cfg_root(executable: &Path) -> Result<PathBuf, String> {
         .map(|game| game.join("csgo/cfg"))
         .ok_or_else(|| "CS2 程序目录无效。".into())
 }
-pub(crate) fn included_path(root: &Path, name: &str) -> Result<PathBuf, String> {
-    let relative = Path::new(name);
-    if relative
-        .components()
-        .any(|c| !matches!(c, Component::Normal(_)))
-        || name.contains(':')
-        || name.is_empty()
-    {
-        return Err("启动配置只能引用 CS2 cfg 目录内的相对文件。".into());
-    }
-    let relative = if relative.extension().is_none() {
-        relative.with_extension("cfg")
-    } else {
-        relative.to_path_buf()
-    };
-    if !relative
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("cfg"))
-    {
-        return Err("启动配置只支持 cfg 文件。".into());
-    }
-    Ok(root.join(relative))
-}
 fn canonical_inside(path: &Path, root: &Path) -> Result<PathBuf, String> {
     let path = fs::canonicalize(path).map_err(|_| "找不到引用的 CS2 启动配置。")?;
     let root = fs::canonicalize(root).map_err(|_| "CS2 cfg 目录不可用。")?;
@@ -488,200 +428,23 @@ fn canonical_inside(path: &Path, root: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Prepare every backup before the caller changes any file.
-pub fn prepare(video: &Path, executable: &Path, limit: u16) -> Result<Vec<Value>, String> {
-    prepare_with_observer(video, executable, limit, false)
-}
-pub(crate) fn prepare_with_observer(
-    video: &Path,
-    executable: &Path,
-    limit: u16,
-    observer: bool,
-) -> Result<Vec<Value>, String> {
+/// Prepare only the machine ConVar backup. The normal launcher supplies its
+/// own +fps_max and +exec arguments; it never visits user startup files.
+pub fn prepare(video: &Path, limit: u16) -> Result<Vec<Value>, String> {
     if crate::desktop_types::FrameRateLimit::try_from(limit).is_err() {
         return Err("帧率选项无效。".into());
     }
     let directory = video.parent().ok_or("CS2 配置目录不可用。")?;
-    let convars = directory.join("cs2_machine_convars.vcfg");
-    let original = read_bounded(&convars, FILE_LIMIT)?;
+    let path = directory.join("cs2_machine_convars.vcfg");
+    let original = read_bounded(&path, FILE_LIMIT)?;
     let applied = patch_convars(&original, limit)?;
-    let mut files =
-        vec![json!({"kind":"convars", "path":convars, "original":original, "applied":applied})];
-    files.extend(prepare_scripts(
-        video,
-        executable,
-        Some(limit),
-        observer,
-        original.len(),
-    )?);
-    Ok(files)
+    Ok(vec![
+        json!({"kind":"convars", "path":path, "original":original, "applied":applied}),
+    ])
 }
 
-const OBSERVER_SUFFIX: &str =
+const LEGACY_OBSERVER_SUFFIX: &str =
     "\n// Mizar session: restore the saved startup file on exit.\nexec mizar_observer.cfg\n";
-
-fn observer_script(text: &str, observer: bool) -> Result<String, String> {
-    let result = if observer {
-        format!("{text}{OBSERVER_SUFFIX}")
-    } else {
-        text.to_string()
-    };
-    if result.len() > FILE_LIMIT {
-        return Err("CS2 启动配置超过修改上限。".into());
-    }
-    Ok(result)
-}
-
-/// Standalone spectator mode owns only the final fixed +exec, never FPS values.
-pub(crate) fn prepare_observer_scripts(
-    video: &Path,
-    executable: &Path,
-) -> Result<Vec<Value>, String> {
-    prepare_scripts(video, executable, None, true, 0)
-}
-
-fn prepare_scripts(
-    video: &Path,
-    executable: &Path,
-    limit: Option<u16>,
-    observer: bool,
-    mut total: usize,
-) -> Result<Vec<Value>, String> {
-    let directory = video.parent().ok_or("CS2 配置目录不可用。")?;
-    let mut files = Vec::new();
-    let account = directory
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .ok_or("Steam 账号目录不可用。")?;
-    let localconfig = account.join("config/localconfig.vdf");
-    let mut includes = vec![("autoexec.cfg".to_string(), true)];
-    let mut aliases = BTreeSet::new();
-    let mut commands = BTreeSet::new();
-    if localconfig.exists() {
-        // Read only. Never put this file, its other fields, or tokens in a journal.
-        let local = read_bounded(&localconfig, 16 * 1024 * 1024)?;
-        if let Some(options) = field(
-            &local,
-            &[
-                "UserLocalConfigStore",
-                "Software",
-                "Valve",
-                "Steam",
-                "Apps",
-                "730",
-                "LaunchOptions",
-            ],
-        )
-        .map_err(|error| format!("localconfig.vdf / 读取启动项：{error}"))?
-        {
-            // This offset belongs to the decoded field, not the original VDF.
-            let tokens = lex(&options.value, true)
-                .map_err(|error| format!("localconfig.vdf / LaunchOptions 解码后字段：{error}"))?;
-            for (index, token) in tokens.iter().enumerate() {
-                if let Some(command) = token.value.strip_prefix('+') {
-                    commands.insert(command.to_ascii_lowercase());
-                }
-                if ["+exec_async", "+alias"]
-                    .iter()
-                    .any(|name| token.value.eq_ignore_ascii_case(name))
-                    || (["+toggle", "+incrementvar"]
-                        .iter()
-                        .any(|name| token.value.eq_ignore_ascii_case(name))
-                        && tokens
-                            .get(index + 1)
-                            .is_some_and(|t| t.value.eq_ignore_ascii_case("fps_max")))
-                {
-                    return Err(
-                        "Steam 启动项包含动态配置命令，无法保证帧率上限，请先移除该启动项。".into(),
-                    );
-                }
-                if observer
-                    && [
-                        "+bind",
-                        "+binddefaults",
-                        "+unbind",
-                        "+unbindall",
-                        "+spec_usenumberkeys_nobinds",
-                    ]
-                    .iter()
-                    .any(|name| token.value.eq_ignore_ascii_case(name))
-                {
-                    return Err(
-                        "Steam 启动项直接修改观战键位，无法保证本次解说配置，请先移除冲突项。"
-                            .into(),
-                    );
-                }
-                if token.value.eq_ignore_ascii_case("+exec")
-                    || token.value.eq_ignore_ascii_case("+execifexists")
-                {
-                    let name = tokens.get(index + 1).ok_or("Steam 启动配置缺少文件名。")?;
-                    includes.push((
-                        name.value.clone(),
-                        token.value.eq_ignore_ascii_case("+execifexists"),
-                    ));
-                }
-                if let Some(limit) = limit.filter(|_| token.value.eq_ignore_ascii_case("+fps_max"))
-                {
-                    if tokens
-                        .get(index + 1)
-                        .and_then(|t| fps_number(&t.value).ok())
-                        != Some(f64::from(limit))
-                    {
-                        return Err(
-                            "Steam 启动项中的 +fps_max 与本次帧率上限冲突，请先移除该启动项。"
-                                .into(),
-                        );
-                    }
-                }
-            }
-        }
-    }
-    let root = cfg_root(executable)?;
-    let mut visited = BTreeSet::new();
-    while let Some((name, optional)) = includes.pop() {
-        let path = included_path(&root, &name)?;
-        if optional && !path.exists() {
-            continue;
-        }
-        let canonical = canonical_inside(&path, &root)?;
-        // Never append an exec of the managed file to itself.
-        if observer
-            && path.parent() == Some(root.as_path())
-            && path
-                .file_name()
-                .is_some_and(|name| name.eq_ignore_ascii_case(crate::cs2_spectator::CFG_NAME))
-        {
-            continue;
-        }
-        if !visited.insert(canonical.to_string_lossy().to_lowercase()) {
-            continue;
-        }
-        if visited.len() > 32 {
-            return Err("CS2 启动配置引用过多，未修改游戏设置。".into());
-        }
-        let original = read_bounded(&path, FILE_LIMIT)?;
-
-        total += original.len();
-        if total > TOTAL_LIMIT {
-            return Err("CS2 启动配置总量超过上限。".into());
-        }
-        let script = patch_script(&original, limit)?;
-        aliases.extend(script.aliases);
-        commands.extend(script.commands);
-        includes.extend(script.includes);
-        let applied = observer_script(&script.applied, observer)?;
-        if applied != original {
-            files.push(
-                json!({"kind":"cfg", "path":path, "original":original, "applied":applied,"observerCfg":observer}),
-            );
-        }
-    }
-    if !aliases.is_disjoint(&commands) {
-        return Err("启动配置调用了自定义别名，无法保证帧率上限，请改为直接命令后重试。".into());
-    }
-    Ok(files)
-}
 
 pub fn validated<'a>(
     record: &'a Value,
@@ -743,7 +506,11 @@ pub(crate) fn validated_script<'a>(
             {
                 return Err("观战启动记录不得修改固定 CFG。".into());
             }
-            observer_script(&patch_script(original, limit)?.applied, observer)?
+            let mut expected = legacy_applied_cfg(original, limit)?;
+            if observer {
+                expected.push_str(LEGACY_OBSERVER_SUFFIX);
+            }
+            expected
         }
         _ => return Err("帧率恢复类型无效。".into()),
     };

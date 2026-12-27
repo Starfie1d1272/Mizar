@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { MatchContextBinding } from './index.js';
 import type { MatchContextController } from './controller.js';
-import { statsTarget, type RivalHubConnection } from './rivalhub-connection.js';
+import { statsTarget, type RivalHubConnection } from '../rivalhub/rivalhub-connection.js';
 
 export function subscribeRuntimeMatchBinding(
   controller: MatchContextController | null,

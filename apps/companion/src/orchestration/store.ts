@@ -7,7 +7,8 @@ import {
   orchestrationPresetSchema,
   type OrchestrationPreset,
 } from '@mizar/protocol/orchestration';
-import { atomicJson, ensureDirectory, safePath } from '../resource-store/files.js';
+import { atomicJson, ensureDirectory } from '../resource-store/files.js';
+import { safePath } from '../infrastructure/safe-path.js';
 
 const catalogBytes = 9 * 1024 * 1024;
 export const cameraCatalogSchema = z

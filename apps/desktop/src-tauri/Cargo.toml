@@ -5,6 +5,11 @@ edition = "2021"
 build = "build.rs"
 
 [dependencies]
+getrandom = "=0.4.3"
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.0", features = ["client", "http1", "server"] }
+hyper-util = { version = "=0.1.21", features = ["tokio"] }
+tokio = { version = "=1.54.1", features = ["macros", "net", "rt", "sync", "time"] }
 tauri = { version = "^2.13.0", features = ["tray-icon"] }
 serde = { version = "^1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -13,6 +18,7 @@ sha2 = "^0.10.9"
 chrono = { version = "^0.4.45", default-features = false, features = ["clock"] }
 tauri-plugin-dialog = "=2.9.0"
 webview2-com = "^0.39.1"
+winreg = "=0.56.0"
 windows = { version = "^0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]

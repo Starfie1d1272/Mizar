@@ -1,7 +1,7 @@
 //! The native host selects the installation and opens the managed upstream launcher.
 use crate::companion_http::{request_with_identity, runtime_token};
 use crate::{
-    cs2_activity, gsi_host::gsi_script, managed_cs2, powershell, production_exit,
+    cs2_activity, gsi_host::native_status, managed_cs2, powershell, production_exit,
     startup_log::DesktopLog, updates,
 };
 use serde_json::{json, Value};
@@ -414,7 +414,7 @@ fn prepare_launcher(
     console_journal: Option<&Value>,
 ) -> Result<Value, String> {
     let preparation = preparation_id
-        .map(crate::preparation_task::mulnx_context)
+        .map(|id| crate::preparation_evidence::mulnx_context(log, id))
         .transpose()?;
     prepare_mulnx_with_demo(
         log,
@@ -507,8 +507,7 @@ fn launch_operation(
     }
     let activity = app.state::<cs2_activity::Activity>();
     let _activity = activity.begin(3);
-    let output = gsi_script("gsi-status.ps1", None, Duration::from_secs(20), log)?;
-    let gsi = powershell::parse(log, "MulNX 游戏安装位置", &output)?;
+    let gsi = native_status(log)?;
     if gsi["detected"] != true
         || gsi["installed"] != true
         || gsi["conflict"] != false
@@ -578,7 +577,7 @@ fn launch_operation(
                                     log,
                                     &executable,
                                     preparation_id.and_then(|id| {
-                                        crate::preparation_task::mulnx_context(id).ok()
+                                        crate::preparation_evidence::mulnx_context(log, id).ok()
                                     }),
                                 )
                                 .map(|_| ())
@@ -949,7 +948,7 @@ fn launch_operation(
     let cleanup = cleanup_mulnx(
         log,
         &executable,
-        preparation_id.and_then(|id| crate::preparation_task::mulnx_context(id).ok()),
+        preparation_id.and_then(|id| crate::preparation_evidence::mulnx_context(log, id).ok()),
     );
     if let Err(error) = cleanup {
         return crate::preparation_gate::recover_unsubmitted(
@@ -1045,7 +1044,7 @@ fn resume_pending_launch(
         cleanup_mulnx(
             log,
             &executable,
-            preparation_id.and_then(|id| crate::preparation_task::mulnx_context(id).ok()),
+            preparation_id.and_then(|id| crate::preparation_evidence::mulnx_context(log, id).ok()),
         )?;
         std::fs::remove_file(&pending).map_err(|e| e.to_string())?;
         log.event("mulnx_launch_reuse", "success", Some(&result.to_string()));

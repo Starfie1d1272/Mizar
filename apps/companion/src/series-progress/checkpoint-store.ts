@@ -7,8 +7,8 @@ import {
   type SeriesProgressCheckpointStore,
 } from '@mizar/core/series-progress';
 
-import { replaceDurableJson } from '../match-context/durable-json.js';
-import { SerialCommitQueue } from '../match-context/serial-commit.js';
+import { replaceDurableJson } from '../infrastructure/durable-json.js';
+import { SerialCommitQueue } from '../infrastructure/serial-commit.js';
 
 export interface SeriesProgressCheckpointStoreOptions {
   readonly filePath: string;
