@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import type { LiveSnapshotV1 } from '@mizar/protocol/output';
-import { RivalHubEventTransport } from '../src/match-context/rivalhub-event-transport.js';
-import type { RivalHubTransportSource } from '../src/match-context/rivalhub-event-transport.js';
+import { RivalHubEventTransport } from '../src/rivalhub/rivalhub-event-transport.js';
+import type { RivalHubTransportSource } from '../src/rivalhub/rivalhub-event-transport.js';
 import { createLatestWinsConsumer } from '../src/runtime/latest-wins.js';
 
 function makeSnapshot(matchId = 'match-1'): LiveSnapshotV1 {

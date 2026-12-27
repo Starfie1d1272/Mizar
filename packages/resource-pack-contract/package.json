@@ -10,6 +10,10 @@
     "./content": {
       "types": "./dist/content.d.ts",
       "import": "./dist/content.js"
+    },
+    "./zip32": {
+      "types": "./dist/zip32.d.ts",
+      "import": "./dist/zip32.js"
     }
   },
   "scripts": {

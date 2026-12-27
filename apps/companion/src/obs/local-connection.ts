@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { open, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
-import { safePath } from '../resource-store/files.js';
+import { safePath } from '../infrastructure/safe-path.js';
 import type { ObsConfig } from './config.js';
 
 // Read only the process identity, flags that affect configuration, and listener ports.

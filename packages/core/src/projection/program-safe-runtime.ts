@@ -1,3 +1,4 @@
+import { sourceFreshness, type ProgramSourceFreshness } from '../runtime/source-freshness.js';
 import type {
   MapPlayerStatsAccumulator,
   RuntimeContinuityPolicy,
@@ -7,7 +8,7 @@ import type {
 import type { TelemetryObservation } from '../telemetry/observation.js';
 import { projectionCursorFromRuntimeState, type ProjectionCursor } from './cursor.js';
 
-export type ProgramSafeRuntimeFreshness = 'awaiting' | 'fresh' | 'stale';
+export type ProgramSafeRuntimeFreshness = ProgramSourceFreshness;
 
 export interface ProgramSafeRuntimeView {
   readonly cursor: ProjectionCursor;
@@ -40,33 +41,15 @@ export function selectProgramSafeRuntimeView(state: RuntimeState): ProgramSafeRu
   };
 }
 
-function assertPolicy(policy: RuntimeContinuityPolicy): void {
-  if (!Number.isFinite(policy.staleAfterMs) || policy.staleAfterMs < 0) {
-    throw new RangeError('staleAfterMs must be a finite non-negative number');
-  }
-}
-
 export function getProgramSafeRuntimeFreshness(
   view: ProgramSafeRuntimeView,
   nowMonotonicMs: number,
   policy: RuntimeContinuityPolicy,
 ): ProgramSafeRuntimeFreshness {
-  assertPolicy(policy);
-  if (!Number.isFinite(nowMonotonicMs)) {
-    throw new RangeError('nowMonotonicMs must be a finite number');
-  }
-
-  const lastAccepted = view.programSourceLastAccepted;
-  if (lastAccepted !== null && nowMonotonicMs < lastAccepted.receivedMonotonicMs) {
-    throw new RangeError(
-      'nowMonotonicMs must not precede the program source receive monotonic time',
-    );
-  }
-  if (view.telemetry === null || lastAccepted === null) {
-    return 'awaiting';
-  }
-
-  return nowMonotonicMs - lastAccepted.receivedMonotonicMs > policy.staleAfterMs
-    ? 'stale'
-    : 'fresh';
+  return sourceFreshness(
+    view.telemetry !== null,
+    view.programSourceLastAccepted?.receivedMonotonicMs,
+    nowMonotonicMs,
+    policy.staleAfterMs,
+  );
 }

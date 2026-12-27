@@ -4,7 +4,8 @@ import {
   MAX_OBJECTIVE_CLOCK_LEASE_MS,
 } from './objective-timing.js';
 
-export type ProgramSourceFreshness = 'awaiting' | 'fresh' | 'stale';
+import { sourceFreshness, type ProgramSourceFreshness } from './source-freshness.js';
+export type { ProgramSourceFreshness } from './source-freshness.js';
 
 export function assertRuntimeContinuityPolicy(policy: RuntimeContinuityPolicy): void {
   if (!Number.isFinite(policy.staleAfterMs) || policy.staleAfterMs < 0) {
@@ -33,23 +34,17 @@ export function getProgramSourceFreshness(
   policy: RuntimeContinuityPolicy,
 ): ProgramSourceFreshness {
   assertRuntimeContinuityPolicy(policy);
-  if (!Number.isFinite(nowMonotonicMs)) {
-    throw new RangeError('nowMonotonicMs must be a finite number');
-  }
-
   const cursor = state.programSource.lastAccepted;
+  // Preserve receive-time validation even when this cursor belongs to an old generation.
   if (cursor !== undefined && nowMonotonicMs < cursor.receivedMonotonicMs) {
     throw new RangeError(
       'nowMonotonicMs must not precede the program source receive monotonic time',
     );
   }
-  if (
-    state.programTelemetry === undefined ||
-    cursor === undefined ||
-    cursor.generation !== state.programSource.generation
-  ) {
-    return 'awaiting';
-  }
-
-  return nowMonotonicMs - cursor.receivedMonotonicMs > policy.staleAfterMs ? 'stale' : 'fresh';
+  return sourceFreshness(
+    state.programTelemetry !== undefined,
+    cursor?.generation === state.programSource.generation ? cursor.receivedMonotonicMs : undefined,
+    nowMonotonicMs,
+    policy.staleAfterMs,
+  );
 }

@@ -364,7 +364,7 @@ it('freezes halftime and permits only same-execution final evidence to settle', 
   const fixture = JSON.parse(
     readFileSync(
       new URL(
-        '../../web/src/program/fixtures/generated/real-program-fixtures.generated.json',
+        '../../web/src/features/program/fixtures/generated/real-program-fixtures.generated.json',
         import.meta.url,
       ),
       'utf8',
@@ -594,7 +594,7 @@ it('keeps frozen halftime scores by historical sides after a side swap', async (
   const fixture = JSON.parse(
     readFileSync(
       new URL(
-        '../../web/src/program/fixtures/generated/real-program-fixtures.generated.json',
+        '../../web/src/features/program/fixtures/generated/real-program-fixtures.generated.json',
         import.meta.url,
       ),
       'utf8',
@@ -946,7 +946,7 @@ it('freezes a halftime score without allPlayers and backfills before the next li
   const fixture = JSON.parse(
     readFileSync(
       new URL(
-        '../../web/src/program/fixtures/generated/real-program-fixtures.generated.json',
+        '../../web/src/features/program/fixtures/generated/real-program-fixtures.generated.json',
         import.meta.url,
       ),
       'utf8',

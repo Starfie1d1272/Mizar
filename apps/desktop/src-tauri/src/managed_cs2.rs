@@ -95,18 +95,20 @@ fn managed_session_identity(pid: u32, created: u64, executable: &str) -> Value {
     json!({"pid": pid, "created": created.to_string(), "executable": executable})
 }
 
-fn retire_expected_source(
-    log: &crate::startup_log::DesktopLog,
-    source_id: &str,
-) -> Result<(), String> {
-    let prepared = crate::production_exit::managed_source_request(
-        log,
-        json!({"action": "retire", "phase": "prepare", "expectedSourceId": source_id}),
-    )?;
-    let ticket = prepared["ticket"]
-        .as_str()
-        .ok_or("游戏配置恢复没有完成。请重试。")?;
-    crate::production_exit::confirm_retirement(log, ticket)
+fn new_managed_source() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| "无法生成游戏会话身份。")?;
+    bytes[6] = (bytes[6] & 0xf) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let mut id = String::with_capacity(36);
+    use std::fmt::Write;
+    for (index, byte) in bytes.iter().enumerate() {
+        if [4, 6, 8, 10].contains(&index) {
+            id.push('-');
+        }
+        write!(id, "{byte:02x}").expect("writing a source ID into a String cannot fail");
+    }
+    Ok(id)
 }
 
 fn replacement_decision(
@@ -325,7 +327,7 @@ impl ManagedCs2 {
             crate::production_exit::finish_managed_game(&self.log.clone(), || {
                 guard.check()?;
                 self.finish_with_guard(false, guard)?;
-                self.confirm_game_stopped()
+                self.confirm_production_stopped()
             })?
             .confirm()?;
         } else {
@@ -578,7 +580,6 @@ impl ManagedCs2 {
             .gsi_source
             .as_ref()
             .ok_or("游戏配置恢复没有完成。请重新打开工作台后再试。")?;
-        let ticket = source.ticket.clone();
         let source_id = source.source_id.clone();
         if cs2_pids(&self.log)? != vec![pid] {
             return Err("游戏身份不唯一。".into());
@@ -587,22 +588,20 @@ impl ManagedCs2 {
             return Err("游戏已退出或身份已变化。".into());
         }
         let committed = source.committed;
-        let action = if committed { "resume" } else { "commit" };
         let runtime_instance = fs::read(self.log.state_root.join("data/runtime.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             .and_then(|runtime| runtime["instanceId"].as_str().map(str::to_owned));
-        let cache_key = runtime_instance
+        let key = runtime_instance
             .as_deref()
-            .map(|instance| format!("{instance}:{action}:{ticket}:{source_id}:{pid}:{created}"));
+            .map(|instance| format!("{instance}:{source_id}:{pid}:{created}"));
         if !allow_rebind {
-            if let Some(key) = cache_key.as_deref() {
+            if let Some(key) = key.as_deref() {
                 if let Ok(state) = self.source_resume.lock() {
-                    if let Some((last, at, cached_result)) = state.as_ref() {
-                        if last == key
-                            && (cached_result.is_ok() || at.elapsed() < Duration::from_secs(15))
+                    if let Some((last, at, result)) = state.as_ref() {
+                        if last == key && (result.is_ok() || at.elapsed() < Duration::from_secs(15))
                         {
-                            return cached_result.clone();
+                            return result.clone();
                         }
                     }
                 }
@@ -611,60 +610,19 @@ impl ManagedCs2 {
             *state = None;
         }
         let identity = managed_session_identity(pid, created, &executable);
+        let cache_key = key;
         let mut request = json!({
-            "action": action,
-            "ticket": ticket,
-            "managedSessionIdentity": identity
+            "action": "session", "sourceId": source_id,
+            "managedSessionIdentity": identity, "rebind": allow_rebind
         });
-        if committed {
-            request["sourceId"] = json!(source_id);
+        if let Some(id) = journal.preparation_id.as_deref() {
+            request["preparationId"] = json!(id);
         }
-        let mut deterministic_conflict = false;
-        let outcome = match crate::production_exit::managed_source_request_detail(
-            &self.log,
-            request.clone(),
-        )? {
-            Ok(response) => Ok(response),
-            Err((409, response, message)) => {
-                let error_code = response["error"].as_str().unwrap_or("");
-                if error_code == "managed_retirement_in_progress"
-                    && response["retirementSourceId"].is_null()
-                {
-                    if let Some(stale_ticket) = response["retirementTicket"].as_str() {
-                        crate::production_exit::abort_retirement(&self.log, stale_ticket);
-                    }
-                    crate::production_exit::managed_source_request(&self.log, request)
-                } else if allow_rebind
-                    && matches!(
-                        error_code,
-                        "managed_source_selection_changed" | "managed_source_resume_unavailable"
-                    )
-                {
-                    crate::production_exit::managed_source_request(
-                        &self.log,
-                        json!({
-                            "action": "rebind",
-                            "ticket": ticket,
-                            "sourceId": source_id,
-                            "managedSessionIdentity": identity
-                        }),
-                    )
-                } else {
-                    deterministic_conflict = matches!(
-                        error_code,
-                        "managed_source_selection_changed"
-                            | "managed_source_resume_unavailable"
-                            | "managed_source_identity_changed"
-                            | "managed_source_not_retired"
-                            | "managed_retirement_in_progress"
-                            | "managed_source_already_retired"
-                            | "managed_source_pending"
-                    );
-                    Err(message)
-                }
-            }
-            Err((_, _, message)) => Err(message),
-        };
+        let (outcome, deterministic_conflict) =
+            match crate::production_exit::managed_source_request_detail(&self.log, request)? {
+                Ok(response) => (Ok(response), false),
+                Err((status, _, message)) => (Err(message), status == 409),
+            };
         let status_result = outcome.and_then(|response| {
             if response["ok"] == true {
                 Ok(())
@@ -680,12 +638,15 @@ impl ManagedCs2 {
             }
         }
         status_result?;
-        if !committed {
-            journal
-                .gsi_source
-                .as_mut()
-                .ok_or("游戏配置恢复没有完成。请重试。".to_owned())?
-                .committed = true;
+        let source = journal
+            .gsi_source
+            .as_mut()
+            .ok_or("游戏配置恢复没有完成。请重试。")?;
+        if !source.committed || !source.ticket.is_empty() {
+            source.committed = true;
+            source.ticket.clear();
+            journal.managed_source_request_id = None;
+            journal.source_cancel_ticket = None;
             self.store.save(journal)?;
         }
         Ok(())
@@ -695,10 +656,17 @@ impl ManagedCs2 {
         let Some(request) = self.store.pending_source_cancel()? else {
             return Ok(());
         };
-        let response = crate::production_exit::managed_source_request(&self.log, request)?;
-        if response["ok"] != true {
-            return Err("游戏配置恢复没有完成。请重试。".into());
+        self.confirm_game_stopped()?;
+        if request["action"] != "cancel"
+            || ![request["ticket"].as_str(), request["requestId"].as_str()]
+                .iter()
+                .flatten()
+                .any(|value| valid_preparation_id(value))
+        {
+            return Err("旧游戏启动记录无效，原文件仍保留。".into());
         }
+        // Legacy pending reservations lived in the previous Companion process.
+        // There is no pending slot after upgrade; no remote cancellation is needed.
         self.store.clear_source_cancel()
     }
 
@@ -711,7 +679,13 @@ impl ManagedCs2 {
             .as_str()
             .ok_or("游戏配置恢复记录无效。请重新打开 Mizar。")?
             .to_owned();
-        retire_expected_source(&self.log, &source_id)?;
+        let response = crate::production_exit::managed_source_request(
+            &self.log,
+            json!({"action":"forget-session", "sourceId":source_id}),
+        )?;
+        if response["ok"] != true {
+            return Err("游戏配置恢复没有完成。请重试。".into());
+        }
         self.store.clear_source_retire()
     }
 
@@ -741,7 +715,7 @@ impl ManagedCs2 {
             let preparation = value
                 .preparation_id
                 .as_deref()
-                .and_then(|id| crate::preparation_task::mulnx_context(id).ok());
+                .and_then(|id| crate::preparation_evidence::mulnx_context(&self.log, id).ok());
             crate::mulnx_launch::cleanup_mulnx(&self.log, Path::new(executable), preparation)?;
             std::fs::remove_file(self.log.state_root.join("data/mulnx-launch/pending.json"))
                 .map_err(|_| "MulNX 启动记录无法清理，原备份仍保留。")?;
@@ -790,35 +764,46 @@ impl ManagedCs2 {
         if let Some(source) = value.gsi_source.as_ref() {
             let source_id = source.source_id.clone();
             self.confirm_game_stopped()?;
-            self.store
-                .remember_source_retire(&json!({"sourceId":source_id}))?;
-            if !source.committed {
-                let ticket = source.ticket.clone();
-                value.source_cancel_ticket = Some(ticket);
-            } else {
-                value.managed_source_request_id = None;
+            if value
+                .pending_source_detach
+                .as_ref()
+                .is_some_and(|id| id != &source_id)
+            {
+                return Err("游戏来源恢复记录冲突，原备份仍保留。".into());
             }
+            value.pending_source_detach = Some(source_id);
+            value.managed_source_request_id = None;
+            value.source_cancel_ticket = None;
             self.store.save(&value)?;
             self.store.restore_gsi_source(&mut value)?;
         }
         if self.retry_source_retire().is_err() {
             self.log
-                .event("managed_source", "pending", Some("stage=retire"));
+                .event("managed_source", "pending", Some("stage=retire-legacy"));
         }
-        if let Some(request_id) = value.managed_source_request_id.as_deref() {
-            let request = if let Some(ticket) = value.source_cancel_ticket.as_deref() {
-                json!({"action":"cancel","ticket":ticket})
-            } else {
-                json!({"action":"cancel","requestId":request_id})
-            };
-            self.store.remember_source_cancel(&request)?;
-            if self.retry_source_cancel().is_err() {
-                self.log
-                    .event("managed_source", "pending", Some("stage=cancel"));
-            }
+        if self.retry_source_cancel().is_err() {
+            self.log
+                .event("managed_source", "pending", Some("stage=cancel-legacy"));
+        }
+        if value.managed_source_request_id.is_some() || value.source_cancel_ticket.is_some() {
+            self.confirm_game_stopped()?;
             value.managed_source_request_id = None;
             value.source_cancel_ticket = None;
             self.store.save(&value)?;
+        }
+        if let Some(id) = value.pending_source_detach.as_deref() {
+            self.confirm_game_stopped()?;
+            let retired = crate::production_exit::managed_source_request(
+                &self.log,
+                json!({"action":"forget-session", "sourceId":id}),
+            );
+            if retired.is_ok_and(|answer| answer["ok"] == true) {
+                value.pending_source_detach = None;
+                self.store.save(&value)?;
+            } else {
+                self.log
+                    .event("managed_source", "pending", Some("stage=detach"));
+            }
         }
         if value.version() == 4 {
             let (_, video, steam) = discover(&self.log)?;
@@ -1314,80 +1299,15 @@ impl ManagedCs2 {
             true
         };
         if demo.is_none() && !source_uninstalled {
-            let request_id = preparation_id.map(str::to_owned).unwrap_or_else(|| {
-                format!(
-                    "managed-{}-{}",
-                    std::process::id(),
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_nanos()
-                )
-            });
-            journal.managed_source_request_id = Some(request_id.clone());
-            self.store.save(&journal)?;
-            let mut request = json!({"action":"prepare","requestId":request_id});
-            if let Some(id) = preparation_id {
-                request["preparationId"] = json!(id);
-            }
-            let source = (|| -> Result<(String, String, String), String> {
-                let prepared = match crate::production_exit::managed_source_request_detail(
-                    &self.log,
-                    request.clone(),
-                )? {
-                    Ok(value) => value,
-                    Err((409, response, message))
-                        if response["error"] == "managed_source_not_retired"
-                            && !any_cs2_running(&self.log)? =>
-                    {
-                        if let Some(stale_ticket) = response["retirementTicket"].as_str() {
-                            if response["retirementSourceId"].is_null()
-                                && response["activeSourceId"].is_null()
-                            {
-                                crate::production_exit::abort_retirement(&self.log, stale_ticket);
-                            } else {
-                                let _ = crate::production_exit::confirm_retirement(
-                                    &self.log,
-                                    stale_ticket,
-                                );
-                            }
-                        }
-                        if let Some(old_source_id) = response["activeSourceId"].as_str() {
-                            retire_expected_source(&self.log, old_source_id)?;
-                        }
-                        crate::production_exit::managed_source_request(&self.log, request)?
-                    }
-                    Err((_, _, message)) => return Err(message),
-                };
-                Ok((
-                    prepared["ticket"]
-                        .as_str()
-                        .ok_or("游戏连接没有准备好。请重新打开工作台后再试。")?
-                        .to_owned(),
-                    prepared["sourceId"]
-                        .as_str()
-                        .ok_or("游戏连接没有准备好。请重新打开工作台后再试。")?
-                        .to_owned(),
-                    prepared["gsiUri"]
-                        .as_str()
-                        .ok_or("游戏连接没有准备好。请重新打开工作台后再试。")?
-                        .to_owned(),
-                ))
-            })();
-            let (ticket, source_id, uri) = match source {
-                Ok(source) => source,
-                Err(error) => return self.fail_with_recovery(error),
-            };
-            if let Err(error) =
-                self.store
-                    .prepare_gsi_source(&mut journal, &ticket, &source_id, &uri)
+            // One stable native session is written before mutating GSI. The
+            // service gets its identity only after a unique PROCESS handle is
+            // verified; no speculative HTTP reservation is necessary.
+            let source_id = new_managed_source()?;
+            let uri = format!("http://127.0.0.1:3000/gsi?source={source_id}");
+            if let Err(error) = self
+                .store
+                .prepare_gsi_source(&mut journal, "", &source_id, &uri)
             {
-                let _ = crate::production_exit::managed_source_request(
-                    &self.log,
-                    json!({"action":"cancel","ticket":ticket}),
-                );
-                // The source plan is durable before touching GSI. Restore any
-                // partially applied config before returning the launch error.
                 return self.fail_with_recovery(error);
             }
         }
@@ -1882,6 +1802,20 @@ impl ManagedCs2 {
         Ok(())
     }
 
+    // The global stop proof alone is insufficient when the recovered sender is
+    // still registered. Retain the recovery manifest until exact detach succeeds.
+    fn confirm_production_stopped(&self) -> Result<(), String> {
+        self.confirm_game_stopped()?;
+        if self.store.load()?.as_ref().is_some_and(|record| {
+            record.pending_source_detach.is_some() || record.gsi_source.is_some()
+        }) {
+            return Err("游戏已退出，但遥测来源尚未确认收尾。请重试恢复。".into());
+        }
+        self.retry_source_retire()?;
+        self.retry_source_cancel()?;
+        self.confirm_game_stopped()
+    }
+
     /// Read-only feedback retirement; absent journal alone is not a stop proof.
     pub fn window_session_finished(&self) -> Result<bool, String> {
         Ok(self.store.load()?.is_none() && !any_cs2_running(&self.log)?)
@@ -1893,8 +1827,9 @@ impl ManagedCs2 {
 
     pub fn finish_for_production(&mut self) -> Result<(), String> {
         self.finish()?;
-        self.log
-            .step("workspace_exit_stop_proof", || self.confirm_game_stopped())
+        self.log.step("workspace_exit_stop_proof", || {
+            self.confirm_production_stopped()
+        })
     }
     /// Only the verified service-stop path can skip the lease expiry wait.
     pub fn finish_with_service_stopped(&mut self, service_stopped: bool) -> Result<(), String> {

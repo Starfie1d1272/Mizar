@@ -7,14 +7,14 @@ import type { ObsNativeEvidence } from '../obs/native-evidence.js';
 import { registerObsRoutes } from '../obs/routes.js';
 import type { createObsRuntime } from '../obs/runtime.js';
 import type { ProjectionCoordinator } from '../projections/projection-coordinator.js';
-import type { SessionJournal } from '../support/session-journal.js';
+import type { SessionJournal } from '../infrastructure/logging/session-journal.js';
 import { ProgramSceneController } from './controller.js';
 import type { createProduction } from './production.js';
 
 import { obsFailureKind } from '../obs/prepare-readiness.js';
 import type { ObsConnection } from '../obs/connection.js';
 import { obsSceneName } from '../obs/desired-state.js';
-import { RepeatedDiagnostic } from '../support/repeated-diagnostic.js';
+import { RepeatedDiagnostic } from '../infrastructure/logging/repeated-diagnostic.js';
 
 type ObsRuntime = ReturnType<typeof createObsRuntime>;
 
@@ -147,6 +147,7 @@ export function connectProgramScenes(
       : {}),
     activeScene: () => sceneController.get().active,
     preparationValid: (revision) => production.preparationValid(revision),
+    preparationCancelled: production.isPreparationCancelled,
     outputStartValidity: production.outputStartValidity,
   });
 }

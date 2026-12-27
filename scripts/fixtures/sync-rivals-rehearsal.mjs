@@ -7,7 +7,7 @@ const { fetch, AbortSignal } = globalThis;
 import {
   validateBroadcastManifest,
   validateBroadcastScheduleWindow,
-} from '../../packages/rivalhub/dist/index.js';
+} from '../../apps/companion/dist/rivalhub/contract/index.js';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const output = resolve(root, 'fixtures/rivals-rehearsal/rivals-rehearsal.generated.json');

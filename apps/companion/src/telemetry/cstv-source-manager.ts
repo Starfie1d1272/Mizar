@@ -6,7 +6,7 @@ import {
   type CstvDiagnostic,
   type CstvDiagnosticCode,
   type CstvObservationClock,
-} from '@mizar/telemetry-cstv';
+} from './cstv/index.js';
 
 export const CSTV_RECENT_GAME_EVENTS_MAX = 64;
 export const CSTV_RECENT_DIAGNOSTICS_MAX = 32;

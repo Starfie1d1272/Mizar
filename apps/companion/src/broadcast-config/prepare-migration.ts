@@ -11,7 +11,12 @@ import type { MusicStore } from '../music/store.js';
 import type { OrchestrationStore } from '../orchestration/store.js';
 import { migrateLegacyBroadcast, type LegacyBroadcastMigration } from './migrate.js';
 import { portableMusicDraft } from './music-assets.js';
-import type { PendingLegacyCamera } from './store.js';
+import type { CameraCatalog } from '../orchestration/store.js';
+type PendingLegacyCamera = {
+  catalog: CameraCatalog;
+  automaticEnabled: boolean;
+  reason: 'camera_identity_unavailable';
+};
 
 export type PreparedLegacyMigration =
   | { state: 'ready'; document: BroadcastConfigDocument; pendingLegacyCamera?: PendingLegacyCamera }

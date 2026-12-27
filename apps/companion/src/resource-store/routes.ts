@@ -4,7 +4,7 @@ import { PACK_ID, REPLAY_IDS, type OfficialResourceManifest } from '@mizar/resou
 import type { FastifyInstance } from 'fastify';
 import { checkLocalWebOrigin, type LocalWebOriginPolicy } from '../local-web/origin-policy.js';
 import type { MulnxTool } from '../orchestration/tool.js';
-import { diagnosticValue } from '../support/session-journal.js';
+import { diagnosticValue } from '../infrastructure/logging/session-journal.js';
 import { ResourceStoreError } from './contract.js';
 import { prepareCurrentResource } from './recovery.js';
 import type { ResourceStore } from './store.js';

@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { RepeatedDiagnostic } from './repeated-diagnostic.js';
+import { RepeatedDiagnostic } from '../infrastructure/logging/repeated-diagnostic.js';
 import { object } from './business-evidence.js';
-import { diagnosticValue, type SessionJournal } from './session-journal.js';
+import { diagnosticValue, type SessionJournal } from '../infrastructure/logging/session-journal.js';
 
 type ControlState = {
   production: unknown;

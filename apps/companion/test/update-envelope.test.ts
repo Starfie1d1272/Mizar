@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -10,16 +10,16 @@ import { preferredInstaller, updateManifestSchema } from '../src/updates/contrac
 import { installerUrl, StableSource } from '../src/updates/source.js';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore untyped build script
-import { buildUpdateManifest } from '../../../scripts/qualification/update-manifest.mjs';
+import { buildUpdateManifest } from '../../../scripts/release/update-manifest.mjs';
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 
 test('buildUpdateManifest output validates against updateManifestSchema and StableSource mirror fallback', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'mizar-update-e2e-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
 
   const releaseMeta = JSON.parse(
-    readFileSync(join(process.cwd(), 'scripts/qualification/update-release.json'), 'utf8'),
+    readFileSync(join(process.cwd(), 'scripts/release/update-release.json'), 'utf8'),
   ) as { version: string; minimumVersion: string; maximumVersionExclusive: string };
   const version = releaseMeta.version;
   const gitSha = 'a'.repeat(40);

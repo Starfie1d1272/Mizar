@@ -26,7 +26,7 @@ export function registerCompanionShutdown(
     closeRuntime: CloseAction;
     closeTransport: CloseAction;
     hudConfigStore: Pick<HudConfigStore, 'flush' | 'getState'>;
-    flushBroadcastReceipts: CloseAction;
+    flushBroadcastConfiguration: CloseAction;
     recorder: CaptureRecorder;
     readBusinessJournal: () => BusinessJournal | undefined;
     closeSupport: (closeDiagnostic: (action: CloseAction) => Promise<void>) => Promise<void>;
@@ -100,7 +100,7 @@ export function registerCompanionShutdown(
       if (owners.hudConfigStore.getState().persistenceError)
         throw new Error('hud_config_close_unconfirmed');
     });
-    await closeStep(owners.flushBroadcastReceipts);
+    await closeStep(owners.flushBroadcastConfiguration);
     await closeStep(async () => {
       const { recorder } = owners;
       await recorder.finalize();

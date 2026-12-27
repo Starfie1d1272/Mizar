@@ -2,22 +2,17 @@ import assert from 'node:assert/strict';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test, type TestContext } from 'node:test';
+import { test, vi, type TestContext } from 'vitest';
 import { parseLiveSnapshotV1 } from '@mizar/protocol/output';
-import { RivalHubConnection } from '../src/match-context/rivalhub-connection.js';
-import { RivalHubReadClient } from '../src/match-context/rivalhub-read-client.js';
+import { RivalHubConnection } from '../src/rivalhub/rivalhub-connection.js';
+import { RivalHubReadClient } from '../src/rivalhub/rivalhub-read-client.js';
 
 import Fastify from 'fastify';
-import { registerRivalHubConnectionRoutes } from '../src/match-context/rivalhub-routes.js';
+import { registerRivalHubConnectionRoutes } from '../src/rivalhub/rivalhub-routes.js';
 
 test('manifest refresh bounds automatic retries, allows explicit recovery, and honors Retry-After', async () => {
   const fixture = async (name: string) =>
-    JSON.parse(
-      await readFile(
-        new URL(`../../../packages/rivalhub/test/fixtures/${name}`, import.meta.url),
-        'utf8',
-      ),
-    );
+    JSON.parse(await readFile(new URL(`./fixtures/rivalhub/${name}`, import.meta.url), 'utf8'));
   const manifest = await fixture('broadcast-manifest-v1.valid.json');
   const schedule = await fixture('broadcast-schedule-window-v1.valid.json');
   const installation = {
@@ -100,7 +95,7 @@ async function setup(t: TestContext, fetcher: typeof fetch) {
     }),
   );
   const connection = new RivalHubConnection(path, fetcher);
-  t.after(async () => {
+  t.onTestFinished(async () => {
     await connection.shutdownSource();
     await rm(dir, { recursive: true, force: true });
   });
@@ -114,8 +109,11 @@ test('background maintenance records blocked sync without opening its status pag
   const app = Fastify({
     logger: { stream: { write: (line: string) => logs.push(JSON.parse(line)) } },
   });
-  t.after(() => app.close());
-  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.onTestFinished(() => app.close());
+  vi.useFakeTimers({ toFake: ['setInterval'] });
+  t.onTestFinished(() => {
+    vi.useRealTimers();
+  });
   let snapshot: typeof h.snapshot | null = null;
   registerRivalHubConnectionRoutes(app, {
     connection: h.connection,
@@ -126,13 +124,13 @@ test('background maintenance records blocked sync without opening its status pag
   await app.ready();
   const evidence = () =>
     logs.filter((entry) => entry.msg === 'Website sync prerequisites and health changed');
-  t.mock.timers.tick(10_000);
+  vi.advanceTimersByTime(10_000);
   assert.equal(evidence().length, 1);
   assert.equal(evidence()[0]?.diagnostic?.snapshotAvailable, false);
-  t.mock.timers.tick(10_000);
+  vi.advanceTimersByTime(10_000);
   assert.equal(evidence().length, 1, 'unchanged background state must not flood the journal');
   snapshot = h.snapshot;
-  t.mock.timers.tick(10_000);
+  vi.advanceTimersByTime(10_000);
   assert.equal(evidence().length, 2);
   assert.equal(evidence()[1]?.diagnostic?.snapshotAvailable, true);
   await app.inject({ method: 'GET', url: '/local/v1/rivalhub-connection' });
@@ -156,7 +154,10 @@ test('retries a lost claim with the same UUID and renews and releases only the r
     if (operation === 'claim') return Response.json({ claimed: true, authorityRevision: 7 });
     return new Response(null, { status: 204 });
   });
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  t.onTestFinished(() => {
+    vi.useRealTimers();
+  });
   await assert.rejects(h.connection.claim(h.snapshot, 'rev', false));
   assert.equal(h.connection.reliableExactSource(), undefined);
   await h.connection.claim(h.snapshot, 'rev', false);
@@ -165,13 +166,13 @@ test('retries a lost claim with the same UUID and renews and releases only the r
   assert.deepEqual(requests[1]?.input, requests[0]?.input);
   assert.equal(h.connection.reliableExactSource()?.authorityRevision, 7);
 
-  t.mock.timers.tick(14_999);
+  vi.advanceTimersByTime(14_999);
   assert.equal(requests.length, 2);
-  t.mock.timers.tick(1);
+  vi.advanceTimersByTime(1);
   await new Promise<void>((resolve) => setImmediate(resolve));
   await h.connection.release();
   await h.connection.release();
-  t.mock.timers.tick(60_000);
+  vi.advanceTimersByTime(60_000);
   const identity = {
     matchId: h.snapshot.matchId,
     producerInstanceId: h.snapshot.cursor.producerInstanceId,
@@ -190,9 +191,12 @@ test('renewal rejection removes live authority while preserving the exact late r
       return Response.json({ claimed: true, authorityRevision: 12 });
     return new Response(null, { status: 403 });
   });
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  t.onTestFinished(() => {
+    vi.useRealTimers();
+  });
   await h.connection.claim(h.snapshot, 'rev', true);
-  t.mock.timers.tick(15_000);
+  vi.advanceTimersByTime(15_000);
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(h.connection.view().activeSourceMatchId, null);
   assert.equal(h.connection.reliableExactSource(), undefined);

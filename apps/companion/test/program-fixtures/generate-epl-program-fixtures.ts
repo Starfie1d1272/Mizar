@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { format } from 'prettier';
-import { localDocumentBindingManifest } from '../../src/match-context/local-document-adapter.js';
+import { localDocumentBindingManifest } from '../../src/local-tournament/local-document-adapter.js';
 import { sameReplayCursor } from '../../src/replay/production-replay-composition.js';
 import { replayRealProgram, REPOSITORY_ROOT } from '../support/real-program-replay.js';
 
@@ -86,7 +86,7 @@ export async function runEplGenerator(mode: '--write' | '--check') {
   const bytes = await format(JSON.stringify(artifact), { parser: 'json', printWidth: 100 });
   const output = resolve(
     REPOSITORY_ROOT,
-    'apps/web/src/program/fixtures/generated/epl-program-fixtures.generated.json',
+    'apps/web/src/features/program/fixtures/generated/epl-program-fixtures.generated.json',
   );
   if (mode === '--write') await writeFile(output, bytes);
   else if ((await readFile(output, 'utf8')) !== bytes) throw new Error('EPL fixture drift');

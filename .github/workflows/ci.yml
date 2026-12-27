@@ -109,7 +109,11 @@ jobs:
             /.cargo/
             /rust-toolchain
             /rust-toolchain.toml
-            /scripts/qualification/
+            /scripts/build/
+            /scripts/release/
+            /scripts/installer/
+            /scripts/smoke/
+            /scripts/ci/
             /scripts/architecture/windows-ipc-acl.mjs
             /scripts/web-installer/
             /config/distribution.json
@@ -132,9 +136,6 @@ jobs:
         if: needs.plan.outputs.run_native_rust == 'true'
         with:
           node-version: 26.14.0
-      - name: Verify GSI recovery and discovery regressions
-        if: needs.plan.outputs.run_native_rust == 'true'
-        run: node --test scripts/qualification/gsi-recovery-and-discovery.test.mjs
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: needs.plan.outputs.run_native_rust == 'true'
         with:
@@ -152,6 +153,9 @@ jobs:
           $hostBuild = @($messages | ConvertFrom-Json | Where-Object { $_.reason -eq 'build-script-executed' -and $_.package_id -match '#mizar-desktop@' })
           if ($hostBuild.Count -ne 1) { throw 'Desktop build did not report its capability output directory' }
           node scripts/architecture/windows-ipc-acl.mjs (Join-Path $hostBuild[0].out_dir 'capabilities.json')
+      - name: Exercise native recovery and lifecycle contracts
+        if: needs.plan.outputs.run_native_rust == 'true'
+        run: cargo test --locked --profile ci --manifest-path apps/desktop/src-tauri/Cargo.toml -- gsi_installation::tests cs2_session::tests cs2_session_record::tests cs2_spectator::restores_other_number_keys_when_a_user_binding_has_changed cs2_console::existing_disabled_capture_stays_disabled_without_obsolete_marker preparation_gate::tests companion_http::tests production_exit::tests
       - if: needs.plan.outputs.run_native_rust == 'true'
         run: cargo clippy --locked --profile ci --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D clippy::correctness -D clippy::suspicious
       - if: needs.plan.outputs.run_native_rust == 'true'
@@ -197,7 +201,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path .agent-tmp -Force | Out-Null
-          node scripts/qualification/verify-update-recovery.mjs 2>&1 | Tee-Object .agent-tmp/update-recovery.log
+          node scripts/smoke/verify-update-recovery.mjs 2>&1 | Tee-Object .agent-tmp/update-recovery.log
           if ($LASTEXITCODE -ne 0) { throw 'Native update recovery verification failed' }
       - name: Preserve native verification evidence
         if: always()

@@ -1,6 +1,4 @@
-import { crc32, inflateRaw } from 'node:zlib';
-import { promisify } from 'node:util';
-const inflate = promisify(inflateRaw);
+import { readBoundedZip } from '@mizar/resource-pack-contract/zip32';
 import { z } from 'zod';
 import {
   musicGroupSchema,
@@ -74,86 +72,17 @@ const manifestSchema = z
 
 /** Bounded ZIP32 reader. No filesystem extraction. Official resource authorization is separate. */
 export async function readMusicPack(zip: Buffer) {
-  requireZip(zip.length >= 22 && zip.length <= MUSIC_MAX_BYTES);
-  let end = zip.length - 22;
-  while (end >= Math.max(0, zip.length - 65557) && zip.readUInt32LE(end) !== 0x06054b50) end--;
-  requireZip(end >= 0 && zip.readUInt32LE(end) === 0x06054b50);
-  requireZip(
-    end + 22 + zip.readUInt16LE(end + 20) === zip.length && zip.readUInt32LE(end + 4) === 0,
-  );
-  const count = zip.readUInt16LE(end + 10);
-  let cursor = zip.readUInt32LE(end + 16),
-    total = 0;
-  requireZip(
-    count > 0 &&
-      count <= 129 &&
-      count === zip.readUInt16LE(end + 8) &&
-      cursor + zip.readUInt32LE(end + 12) === end,
-  );
-  const directoryStart = cursor,
-    entries = new Map<string, Buffer>(),
-    folded = new Set<string>();
-  const ranges: [number, number][] = [];
-  for (let i = 0; i < count; i++) {
-    requireZip(cursor + 46 <= end && zip.readUInt32LE(cursor) === 0x02014b50);
-    const flags = zip.readUInt16LE(cursor + 8),
-      method = zip.readUInt16LE(cursor + 10);
-    const compressed = zip.readUInt32LE(cursor + 20),
-      size = zip.readUInt32LE(cursor + 24);
-    const nameSize = zip.readUInt16LE(cursor + 28),
-      extra = zip.readUInt16LE(cursor + 30),
-      comment = zip.readUInt16LE(cursor + 32);
-    const attr = zip.readUInt32LE(cursor + 38),
-      offset = zip.readUInt32LE(cursor + 42);
-    requireZip(
-      !(flags & ~0x808) &&
-        [0, 8].includes(method) &&
-        zip.readUInt16LE(cursor + 34) === 0 &&
-        ((attr >>> 16) & 0xf000) !== 0xa000 &&
-        [0, 0x4000, 0x8000].includes((attr >>> 16) & 0xf000),
-    );
-    requireZip(cursor + 46 + nameSize + extra + comment <= end && offset + 30 <= directoryStart);
-    const rawName = zip.subarray(cursor + 46, cursor + 46 + nameSize),
-      name = rawName.toString('utf8');
-    const isDirectory = name.endsWith('/');
-    requireZip(
-      relativePath(isDirectory ? name.slice(0, -1) : name) &&
-        Buffer.from(name).equals(rawName) &&
-        !folded.has(name.toLowerCase()) &&
-        (isDirectory || name === 'music.json' || AUDIO_EXTENSION.test(name)),
-    );
-    folded.add(name.toLowerCase());
-    requireZip(
-      zip.readUInt32LE(offset) === 0x04034b50 &&
-        zip.readUInt16LE(offset + 6) === flags &&
-        zip.readUInt16LE(offset + 8) === method &&
-        zip.readUInt16LE(offset + 26) === nameSize,
-    );
-    const start = offset + 30 + nameSize + zip.readUInt16LE(offset + 28);
-    requireZip(
-      start + compressed <= directoryStart &&
-        zip.subarray(offset + 30, offset + 30 + nameSize).equals(rawName),
-    );
-    total += size;
-    requireZip(
-      (isDirectory ? size === 0 : size > 0) &&
-        size <= (name === 'music.json' ? 128 * 1024 : MUSIC_TRACK_MAX_BYTES) &&
-        total <= MUSIC_MAX_BYTES &&
-        size <= Math.max(1024 * 1024, compressed * 100),
-    );
-    ranges.push([offset, start + compressed]);
-    const packed = zip.subarray(start, start + compressed);
-    const bytes =
-      method === 8 ? await inflate(packed, { maxOutputLength: Math.max(1, size) }) : packed;
-    requireZip(bytes.length === size && crc32(bytes) === zip.readUInt32LE(cursor + 16));
-    if (!isDirectory) {
-      if (name !== 'music.json') requireZip(audioBytes(name, bytes));
-      entries.set(name, bytes);
-    }
-    cursor += 46 + nameSize + extra + comment;
-  }
-  ranges.sort((a, b) => a[0] - b[0]);
-  requireZip(cursor === end && ranges.every((r, i) => i === 0 || r[0] >= ranges[i - 1]![1]));
+  const entries = readBoundedZip(zip, {
+    archiveBytes: MUSIC_MAX_BYTES,
+    files: 129,
+    totalBytes: MUSIC_MAX_BYTES,
+    entryBytes: (name) => (name === 'music.json' ? 128 * 1024 : MUSIC_TRACK_MAX_BYTES),
+    path: (name) => requireZip(relativePath(name)),
+    allowDirectory: true,
+    error: 'music_archive_invalid',
+  });
+  for (const [name, bytes] of entries)
+    if (name !== 'music.json') requireZip(AUDIO_EXTENSION.test(name) && audioBytes(name, bytes));
   const manifest = manifestSchema.parse(
     JSON.parse(entries.get('music.json')?.toString('utf8') ?? 'null'),
   );

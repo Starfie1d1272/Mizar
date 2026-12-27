@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import worker from '../../apps/diagnostics-worker/src/index.js';
 
 test('feedback validates, limits by forwarded IP and stores the private record', async () => {

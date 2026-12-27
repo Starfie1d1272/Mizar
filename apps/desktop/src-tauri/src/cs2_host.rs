@@ -125,26 +125,6 @@ pub(crate) async fn begin_camera(
     .map_err(|_| "运镜连接没有准备好。请重试。".to_string())?
 }
 
-pub(crate) async fn cancel_camera(app: tauri::AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<Mutex<managed_cs2::ManagedCs2>>();
-        let cs2 = state.lock().map_err(|_| "CS2 状态不可用。")?;
-        if let Some((lease, _)) = cs2.managed_camera_lease() {
-            cs2.invalidate_managed_camera();
-            crate::cs2_camera::camera_session(
-                &app.state::<DesktopLog>(),
-                "invalidate",
-                Some(&lease),
-                None,
-            )?;
-            cs2.clear_managed_camera();
-        }
-        Ok(())
-    })
-    .await
-    .map_err(|_| "运镜连接没有取消。请重试。".to_string())?
-}
-
 pub(crate) async fn launch_mulnx(
     app: tauri::AppHandle,
     automatic: Option<bool>,

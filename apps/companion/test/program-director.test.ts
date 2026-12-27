@@ -26,7 +26,7 @@ function loadBaseFixtures() {
   const realFixtures = JSON.parse(
     readFileSync(
       new URL(
-        '../../web/src/program/fixtures/generated/real-program-fixtures.generated.json',
+        '../../web/src/features/program/fixtures/generated/real-program-fixtures.generated.json',
         import.meta.url,
       ),
       'utf8',

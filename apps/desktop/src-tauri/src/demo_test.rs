@@ -3,7 +3,6 @@ use serde_json::{json, Value};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    net::{SocketAddr, TcpStream},
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, Instant},
@@ -64,22 +63,6 @@ fn io_failure(
         stage,
         json!({"errorKind":format!("{:?}",error.kind()),"osCode":error.raw_os_error(),"cause":cause}),
         retry,
-    );
-    summary.into()
-}
-
-fn json_failure(
-    log: &DesktopLog,
-    stage: &str,
-    error: &serde_json::Error,
-    summary: &str,
-    status: Option<u16>,
-) -> String {
-    failure(
-        log,
-        stage,
-        json!({"category":format!("{:?}",error.classify()),"line":error.line(),"column":error.column(),"status":status}),
-        true,
     );
     summary.into()
 }
@@ -549,147 +532,44 @@ pub fn request(
 }
 
 fn rpc(log: &DesktopLog, body: Option<Value>) -> Result<Value, String> {
-    (|| {
-        let state_file = File::open(log.state_root.join("data/runtime.json")).map_err(|error| {
-            io_failure(
-                log,
-                "runtime_open",
-                &error,
-                "无法读取本地服务身份，请重新打开 Mizar。",
-                true,
-            )
-        })?;
-        let mut state = Vec::new();
-        state_file
-            .take(65537)
-            .read_to_end(&mut state)
-            .map_err(|error| {
-                io_failure(
-                    log,
-                    "runtime_read",
-                    &error,
-                    "无法读取本地服务身份，请重新打开 Mizar。",
-                    true,
-                )
-            })?;
-        if state.len() > 65536 {
-            return Err(invalid(
-                log,
-                "runtime_size",
-                "size_limit_exceeded",
-                "本地服务身份超出限制，请重新打开 Mizar。",
-                true,
-            ));
-        }
-        let state: Value = serde_json::from_slice(&state).map_err(|error| {
-            json_failure(
-                log,
-                "runtime_json",
-                &error,
-                "本地服务身份无效，请重新打开 Mizar。",
-                None,
-            )
-        })?;
-        let token = state["controlToken"]
+    let token = crate::companion_http::runtime_token(log)?;
+    let (method, route, payload) = match body {
+        Some(value) => ("POST", "/operator/runtime/demo-test", value.to_string()),
+        None => ("GET", "/local/v1/demo-test", String::new()),
+    };
+    let (code, value) = crate::companion_http::request_with_identity(
+        log,
+        method,
+        route,
+        &payload,
+        Instant::now() + Duration::from_secs(15),
+        Some(&token),
+    )
+    .map_err(|_| {
+        invalid(
+            log,
+            "transport",
+            "companion_unavailable",
+            "Demo 测试服务未响应，请检查后重试。",
+            true,
+        )
+    })?;
+    if code != 200 {
+        failure(log, "response_http", rejection_evidence(&value, code), true);
+        return Err(value["message"]
             .as_str()
-            .filter(|v| v.len() == 64 && v.bytes().all(|c| c.is_ascii_hexdigit()))
-            .ok_or_else(|| {
-                invalid(
-                    log,
-                    "runtime_identity",
-                    "invalid_private_capability",
-                    "本地服务身份无效，请重新打开 Mizar。",
-                    true,
-                )
-            })?;
-        let address: SocketAddr = "127.0.0.1:3000".parse().unwrap();
-        let mut stream =
-            TcpStream::connect_timeout(&address, Duration::from_secs(2)).map_err(|error| {
-                io_failure(
-                    log,
-                    "tcp_connect",
-                    &error,
-                    "无法连接本地 Demo 测试服务，请重新打开 Mizar 后重试。",
-                    true,
-                )
-            })?;
-        stream
-            .set_write_timeout(Some(Duration::from_secs(5)))
-            .map_err(|error| {
-                io_failure(
-                    log,
-                    "tcp_write_timeout",
-                    &error,
-                    "Demo 测试连接不可用，请重试。",
-                    true,
-                )
-            })?;
-        let (method, route, body) = match body {
-            Some(value) => ("POST", "/operator/runtime/demo-test", value.to_string()),
-            None => ("GET", "/local/v1/demo-test", String::new()),
-        };
-        stream.write_all(format!("{method} {route} HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nx-runtime-token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes())
-            .map_err(|error| io_failure(log, "tcp_write", &error, "Demo 测试请求未完成，请重试。", true))?;
-        let deadline = Instant::now() + Duration::from_secs(15);
-        let mut response = Vec::new();
-        loop {
-            stream
-                .set_read_timeout(Some(
-                    deadline
-                        .checked_duration_since(Instant::now())
-                        .ok_or_else(|| {
-                            invalid(
-                                log,
-                                "response_deadline",
-                                "deadline_exceeded",
-                                "Demo 测试响应超时，请重试。",
-                                true,
-                            )
-                        })?,
-                ))
-                .map_err(|error| {
-                    io_failure(
-                        log,
-                        "tcp_read_timeout",
-                        &error,
-                        "Demo 测试连接不可用，请重试。",
-                        true,
-                    )
-                })?;
-            let mut chunk = [0; 4096];
-            let count = stream.read(&mut chunk).map_err(|error| {
-                io_failure(
-                    log,
-                    "tcp_read",
-                    &error,
-                    "Demo 测试响应未完成，请重试。",
-                    true,
-                )
-            })?;
-            if count == 0 {
-                break;
-            }
-            response.extend_from_slice(&chunk[..count]);
-            if response.len() > 65536 {
-                return Err(invalid(
-                    log,
-                    "response_size",
-                    "size_limit_exceeded",
-                    "Demo 测试响应超出限制，请重新打开 Mizar 后重试。",
-                    true,
-                ));
-            }
-        }
-        validate_state(parse_response(&response, log)?).map_err(|summary| {
-            invalid(
-                log,
-                "response_state",
-                "invalid_lifecycle_state",
-                &summary,
-                true,
-            )
-        })
-    })()
+            .unwrap_or("Demo 测试操作未完成，请重试。")
+            .into());
+    }
+    validate_state(value).map_err(|summary| {
+        invalid(
+            log,
+            "response_state",
+            "invalid_lifecycle_state",
+            &summary,
+            true,
+        )
+    })
 }
 
 fn validate_state(value: Value) -> Result<Value, String> {
@@ -715,103 +595,6 @@ fn validate_state(value: Value) -> Result<Value, String> {
         || value["dataReady"].as_bool().is_none()
     {
         return Err("Demo 试播状态无效。".into());
-    }
-    Ok(value)
-}
-
-fn parse_response(bytes: &[u8], log: &DesktopLog) -> Result<Value, String> {
-    let text = std::str::from_utf8(bytes).map_err(|error| {
-        failure(
-            log,
-            "response_utf8",
-            json!({"validUpTo":error.valid_up_to(),"errorLength":error.error_len()}),
-            true,
-        );
-        "Demo 测试响应无效，请重新打开 Mizar 后重试。".to_string()
-    })?;
-    let (headers, body) = text.split_once("\r\n\r\n").ok_or_else(|| {
-        invalid(
-            log,
-            "response_headers",
-            "missing_header_separator",
-            "Demo 测试响应格式无效，请重试。",
-            true,
-        )
-    })?;
-    if headers.to_ascii_lowercase().contains("transfer-encoding:") {
-        return Err(invalid(
-            log,
-            "response_encoding",
-            "unsupported_transfer_encoding",
-            "Demo 测试响应格式不支持，请重新打开 Mizar 后重试。",
-            true,
-        ));
-    }
-    let mut status = headers
-        .lines()
-        .next()
-        .ok_or_else(|| {
-            invalid(
-                log,
-                "response_status",
-                "missing_status_line",
-                "Demo 测试响应格式无效，请重试。",
-                true,
-            )
-        })?
-        .split_whitespace();
-    if status.next() != Some("HTTP/1.1") {
-        return Err(invalid(
-            log,
-            "response_status",
-            "unsupported_http_version",
-            "Demo 测试响应格式无效，请重试。",
-            true,
-        ));
-    }
-    let code = status
-        .next()
-        .and_then(|value| value.parse::<u16>().ok())
-        .filter(|code| (100..=599).contains(code))
-        .ok_or_else(|| {
-            invalid(
-                log,
-                "response_status",
-                "invalid_http_status",
-                "Demo 测试响应格式无效，请重试。",
-                true,
-            )
-        })?;
-    for line in headers.lines().skip(1) {
-        if let Some((name, value)) = line.split_once(':') {
-            if name.eq_ignore_ascii_case("content-length")
-                && value.trim().parse::<usize>().ok() != Some(body.len())
-            {
-                return Err(invalid(
-                    log,
-                    "response_length",
-                    "content_length_mismatch",
-                    "Demo 测试响应不完整，请重试。",
-                    true,
-                ));
-            }
-        }
-    }
-    let value: Value = serde_json::from_str(body).map_err(|error| {
-        json_failure(
-            log,
-            "response_json",
-            &error,
-            "Demo 测试响应无效，请重试。",
-            Some(code),
-        )
-    })?;
-    if code != 200 {
-        failure(log, "response_http", rejection_evidence(&value, code), true);
-        return Err(value["message"]
-            .as_str()
-            .unwrap_or("Demo 测试操作未完成，请重试。")
-            .into());
     }
     Ok(value)
 }

@@ -5,7 +5,7 @@
 ## 版本与兼容性
 
 - 应用版本遵循 `MAJOR.MINOR.PATCH`，正式标签为 `v<版本>`，预发布可使用 `-alpha.N`、`-beta.N`、`-rc.N`（从 `.1` 开始）。
-- 单一权威版本在 [Cargo.toml](../../apps/desktop/src-tauri/Cargo.toml) 的 `package.version`，[tauri.conf.json](../../apps/desktop/src-tauri/tauri.conf.json)、[installer/Cargo.toml](../../apps/desktop/installer/Cargo.toml)、[update-release.json](../../scripts/qualification/update-release.json) 与 [CHANGELOG.md](../../CHANGELOG.md) 须保持一致。
+- 单一权威版本在 [Cargo.toml](../../apps/desktop/src-tauri/Cargo.toml) 的 `package.version`，[tauri.conf.json](../../apps/desktop/src-tauri/tauri.conf.json)、[installer/Cargo.toml](../../apps/desktop/installer/Cargo.toml)、[update-release.json](../../scripts/release/update-release.json) 与 [CHANGELOG.md](../../CHANGELOG.md) 须保持一致。
 
 | 变化  | 版本选择原则                                         |
 | ----- | ---------------------------------------------------- |
@@ -21,7 +21,7 @@
 
 ## 精简 Windows 制播实测矩阵
 
-需要实测时，使用目标 Windows 版本的正常制播入口。桌面冒烟使用 [desktop-smoke.mjs](../../scripts/qualification/desktop-smoke.mjs)，更新恢复通过[受控 Windows 工作流](development-validation.md#ci-检查)验证。按受影响范围核对：
+需要实测时，使用目标 Windows 版本的正常制播入口。桌面冒烟使用 [desktop-smoke.mjs](../../scripts/smoke/desktop-smoke.mjs)，更新恢复通过[受控 Windows 工作流](development-validation.md#ci-检查)验证。按受影响范围核对：
 
 | 场景             | 核对要点                                                                    |
 | ---------------- | --------------------------------------------------------------------------- |
@@ -45,4 +45,4 @@
 [CHANGELOG.md](../../CHANGELOG.md) 是更新说明的唯一来源，版本按新到旧排列（标题格式 `## [1.12.0]`）。
 
 - 当前版本与非空 `## [Unreleased]` 按「新增功能、体验改进、问题修复、升级提醒」顺序分组，空分组省略；`pnpm release-notes:check` 会校验标题与分组格式。
-- 正文仅使用 `###` 标题、段落、列表与行内基础格式（不用图片、HTML、表格或代码块），由 `scripts/qualification/release-notes.mjs` 提取为 GitHub Release 正文与客户端纯文本更新说明。
+- 正文仅使用 `###` 标题、段落、列表与行内基础格式（不用图片、HTML、表格或代码块），由 `scripts/release/release-notes.mjs` 提取为 GitHub Release 正文与客户端纯文本更新说明。

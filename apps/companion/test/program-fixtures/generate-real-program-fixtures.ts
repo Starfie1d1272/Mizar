@@ -30,7 +30,7 @@ export const REAL_PROGRAM_MATRIX = [
 
 export const REAL_PROGRAM_ARTIFACT_PATH = resolve(
   REPOSITORY_ROOT,
-  'apps/web/src/program/fixtures/generated/real-program-fixtures.generated.json',
+  'apps/web/src/features/program/fixtures/generated/real-program-fixtures.generated.json',
 );
 
 async function generateFixture(

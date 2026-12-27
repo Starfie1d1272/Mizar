@@ -20,6 +20,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit --tsBuildInfoFile ./tsconfig.typecheck.tsbuildinfo --pretty false"
   },
   "dependencies": {
+    "@mizar/protocol": "workspace:*",
     "@mizar/replay": "workspace:*",
     "@mizar/telemetry-gsi": "workspace:*"
   },

@@ -10,7 +10,7 @@ pub(crate) struct HostState {
     pub(crate) visible: Arc<AtomicBool>,
     pub(crate) panels_only: AtomicBool,
     pub(crate) entry_ticket: Mutex<Option<(String, u64)>>,
-    pub(crate) entry_message: Mutex<String>,
+    pub(crate) entry_panel: Mutex<Option<(String, u64)>>,
     pub(crate) layout_dirty: Arc<AtomicBool>,
     pub(crate) layout_request: AtomicU64,
     pub(crate) layout_request_generation: AtomicU64,

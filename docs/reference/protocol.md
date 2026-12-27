@@ -11,8 +11,8 @@
 | 本地通道版本与消息 | [version.ts](../../packages/protocol/src/version.ts)、[协议包](../../packages/protocol/src/)                                                                         |
 | 制作、场景与展示   | [program-scenes.ts](../../packages/protocol/src/program-scenes.ts)、[跨语言生命周期](../../apps/companion/src/match-context/lifecycle-contract.json)                 |
 | 桌面 IPC           | [命令、窗口权限和参数与回执](../../apps/desktop/src-tauri/ipc_contract.rs)、[前端校验入口](../../packages/protocol/src/desktop-ipc.ts)                               |
-| RivalHub 输入      | [来源适配器](../../packages/rivalhub/src/)                                                                                                                           |
-| HUD 与播出模块     | [hud-config](../../packages/hud-config/src/index.ts)、[broadcast-config](../../packages/broadcast-config/README.md)                                                  |
+| RivalHub 输入      | [来源适配器](../../apps/companion/src/rivalhub/contract/)                                                                                                                           |
+| HUD 与播出方案     | [hud-config](../../packages/hud-config/src/index.ts)、[broadcast-config](../../packages/broadcast-config/README.md)                                                  |
 | 音乐、混音与运镜   | [music.ts](../../packages/protocol/src/music.ts)、[mixer.ts](../../packages/protocol/src/mixer.ts)、[orchestration.ts](../../packages/protocol/src/orchestration.ts) |
 | 诊断事件           | [diagnostics.ts](../../packages/protocol/src/diagnostics.ts)                                                                                                         |
 
@@ -51,7 +51,7 @@ WebSocket 校验 Origin、子协议和消息大小，只允许服务端发送业
 | `POST /operator/local-asset`                                          | 有界 PNG/JPEG/WebP 资源。按字节摘要原子写入，同内容重传可修复残缺文件，读取核对摘要 |
 | `POST /operator/local-tournament/reload`                              | 故障修复后显式重读资料库，不激活比赛                                                |
 
-队伍复用按明确 `teamId`，不按同名猜测。模板更新不追改其他比赛快照；`create` 的可选 `eventName` 仅在无 `eventId` 时创建赛事。比赛删除/恢复、当前引用和退出资格由[资料库路由](../../apps/companion/src/match-context/local-tournament-routes.ts)与[架构](architecture.md#比赛与赛事上下文)维护。
+队伍复用按明确 `teamId`，不按同名猜测。模板更新不追改其他比赛快照；`create` 的可选 `eventName` 仅在无 `eventId` 时创建赛事。比赛删除/恢复、当前引用和退出资格由[资料库路由](../../apps/companion/src/local-tournament/local-tournament-routes.ts)与[架构](architecture.md#比赛与赛事上下文)维护。
 
 资料库不可读/解析失败返回 `503 local_tournament_unavailable`，保留文件与草稿，拒绝基于空库或旧内存写回；其他已核实来源继续。重载失败后文件缺失不当作空库恢复。合法旧格式迁移须先完整保全原件，再严格校验和原子提交，不放宽新输入。
 
@@ -123,7 +123,7 @@ RivalHub 另有业务确认：
 - 可靠拒收只接纳约定的原因/恢复动作/合法请求 ID，未知正文不回显。`context_stale` 仅在原范围和名单仍匹配时合并刷新，兼容激活后等待新遥测；`reconcile` 不授权抬升游标或重放事件。
 - 超时传递取消，迟到或已被新操作取代的回执不得修改新授权。网络重试有界、按原因退避，日志保留安全阶段与原因码，不逐帧保存网址、凭据或远端正文。
 
-速率、超时、拒收分类和容量以[连接适配器](../../apps/companion/src/match-context/rivalhub-connection.ts)及[输出实现](../../apps/companion/src/output/)为准。`GET /local/v1/reliable-output-status` 返回本机诊断、worker 失败阶段和存储容量（达到九成时标记接近上限），不返回事件正文。worker 无回执或退出后暂停网站投递，正常退出并重启后从原账本和提交回执恢复。
+速率、超时、拒收分类和容量以[连接适配器](../../apps/companion/src/rivalhub/rivalhub-connection.ts)及[输出实现](../../apps/companion/src/output/)为准。`GET /local/v1/reliable-output-status` 返回本机诊断、worker 失败阶段和存储容量（达到九成时标记接近上限），不返回事件正文。worker 无回执或退出后暂停网站投递，正常退出并重启后从原账本和提交回执恢复。
 
 ### 仅名单差异的在线展示例外
 
@@ -168,6 +168,8 @@ Companion 认领时发送 `lease: true` 启用短租约，每 15 秒向 RivalHub
 | `GET /local/v1/series-binding`、`POST /operator/series/bind`            | 派生可绑定位置及复核令牌；只接受已核验同名未完成图，不直接改比分或新增图                                                                             |
 | `GET/POST /local/v1/desktop-overlay` / `/operator/desktop-overlay`      | 本机覆盖显隐，不改 OBS                                                                                                                               |
 
+工作台结束制作时由 Companion 统一持有同一退出事务：可选输出意图带制作修订及推流、录像两项的当前修订，按明确选择依次停止，状态变化或停止未确认即要求重新核对，禁止继续静默退出。桌面私有 `/runtime/desktop-finish` 使用本次运行的令牌；Companion 通过随机回环端口的私有 `/workspace/finish` 同步调用 Host。Host 的原生退出门在整个事务期间防止新的游戏启动或窗口进入；原生回调只领取一次。服务不可用时仍可独立恢复受管游戏配置，不推断或停止未知 OBS 输出。
+
 `begin-exit` 冻结新的制作进入并请求释放网站来源。`cancel-exit` 解除本次退出意图。OBS 恢复和本机可靠队列关闭仍由原生命周期处理。精确响应见[合同](../../apps/companion/src/match-context/lifecycle-contract.json)。
 
 导演 `phase` 表示当前节目阶段，`intent` 表示自动或手动意图，`temporaryTakeover` 表示当前阶段的临时人工接管。`next/nextStatus/nextReason` 表示下一场景与条件，`readyToTake` 只在自动切换可执行时有值。`preparing` 供渲染准备，OBS 确认后才提交 `active`。`introRevision` 标识实际开场 Take，恢复自动或场景重对齐不生成新开场；状态中断暂停展示，恢复同步服务端锚点，不建立浏览器游戏时钟。
@@ -176,9 +178,9 @@ Companion 认领时发送 `lease: true` 启用短租约，每 15 秒向 RivalHub
 
 人工 Gameplay 选择不要求新鲜遥测，人工对阵可使用现有比赛资料；它们只切画面，不建立赛事绑定或放宽自动资格。导演可选 `gg={mapEpoch,remainingMs}` 仅表示可信终局过渡，客户端核对当前场景/执行后展示，不自行判胜或另起倒计时。
 
-Host 私有 `POST /operator/runtime/local-match-exit` 使用 `prepare/settle/confirm/invalidate` 管理一次性退出票据。Host 实际完成受管收尾并确认全机无 CS2 后才能确认，绑定比赛、制作会话和接收游标；新输入/启动/选择使资格失效。票据不持久化、不进普通视图，恢复的当前选择须重新核实；回收最终写盘仍检查引用与退出资格。
+Host 私有 `POST /operator/runtime/local-match-exit` 使用 `prepare/settle/confirm/invalidate` 管理一次性退出票据。Host 实际完成受管收尾并确认全机无 CS2 后才能确认，绑定比赛、制作会话和接收游标；同场受管来源退订时冻结最终已接收游标；任何之后的新输入、启动或选择变化使资格失效。票据不持久化、不进普通视图，恢复的当前选择须重新核实；回收最终写盘仍检查引用与退出资格。
 
-Host 私有 `POST /operator/runtime/managed-source` 使用 `prepare/commit/resume/cancel` 管理本次受管来源，并以 retire 的 `prepare/settle/confirm/abort` 收尾。退休票据只在制作会话与当前来源仍一致时复用。退休期间暂停来源提交，确认退休时清除尚未提交的来源，本地收尾失败时撤销该次票据。重启恢复按本机记录中的 `expectedSourceId` 请求退休，经过确认才清除恢复记录。
+Host 私有 `POST /operator/runtime/managed-source` 只接受稳定 `session`（来源 UUID、原生进程身份、当前比赛及制作资格）和 `forget-session`（已验证退出的来源 UUID）。重复提交同一身份或退订同一来源不推进代际；不同活动来源、过期准备资格及已退休 UUID 不得重新认领。退出退订一次性阻隔迟到来源帧、推进代际并移交同场最终接收游标；独立的本地比赛退出资格仍校验比赛、会话与游标。原生恢复清单记录待确认的同一来源，旧格式仅供升级恢复，不再创建旧票据或旁路账本。
 
 ## OBS 控制
 
@@ -243,7 +245,7 @@ Host 私有 `POST /operator/runtime/managed-source` 使用 `prepare/commit/resum
 
 ### 统一播出资源
 
-`/local/v1/broadcast-modules`、`broadcast-presets` 与 `broadcast-display-config` 分别提供模块、方案和活动展示。保存/克隆只改草稿，显式 apply 才让各消费者应用；失败模块与未确认回执独立表达。完整命令、引用和逐项导入由[播出配置路由](../../apps/companion/src/broadcast-config/routes.ts)及[交换包](../../packages/broadcast-pack/README.md)维护，不在各编辑器另建活动状态。
+私有 `GET /local/v1/broadcast-profiles` 一次返回方案、当前运行态和可写状态。保存、应用、删除与导入导出命令由[播出方案路由](../../apps/companion/src/broadcast-config/profile-routes.ts)和[ZIP 入口](../../apps/companion/src/broadcast-config/profile-asset-routes.ts)维护。保存使用方案修订，应用同时检查方案与当前播出修订。失败领域直接在应用结果中说明，其他领域保留可操作性。`/local/v1/broadcast-display-config` 只提供公开 HUD 和场景配置。
 
 `GET /local/v1/resource-library` 汇总官方示例与 MulNX 已选/随包/准备状态；不可用返回 null，不猜安装结果，不回路径或顺带写入。恢复与启用接口见[资源 Store](../../apps/companion/src/resource-store/README.md#升级后的恢复)。
 

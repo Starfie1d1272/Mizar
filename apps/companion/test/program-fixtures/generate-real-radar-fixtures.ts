@@ -7,7 +7,7 @@ import { replayRealProgram, REPOSITORY_ROOT } from '../support/real-program-repl
 
 export const RADAR_FIXTURE_PATH = resolve(
   REPOSITORY_ROOT,
-  'apps/web/src/program/fixtures/generated/real-radar-fixtures.generated.json',
+  'apps/web/src/features/program/fixtures/generated/real-radar-fixtures.generated.json',
 );
 export const RADAR_CAPTURE_MATRIX = [
   ['dense-utility', 'observer/rich-live-state'],

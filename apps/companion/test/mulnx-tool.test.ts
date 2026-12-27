@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { MulnxTool } from '../src/orchestration/tool.js';
 import { MULNX_COMPATIBLE_TAG, MULNX_REPOSITORY } from '../src/orchestration/tool-release.js';
 

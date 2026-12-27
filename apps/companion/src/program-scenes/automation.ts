@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from 'fastify';
-import { RepeatedDiagnostic } from '../support/repeated-diagnostic.js';
+import { RepeatedDiagnostic } from '../infrastructure/logging/repeated-diagnostic.js';
 import { obsErrorEvidence, obsFailureKind } from '../obs/adapter.js';
 import type { GameAudioController } from '../obs/audio-policy-controller.js';
 import type { ObsConfigStore } from '../obs/config.js';
