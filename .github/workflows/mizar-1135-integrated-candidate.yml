@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: e1bd87a998f8ceb8683d4ba7bbde2a172a686894
+          ref: fb2e22456521bd6e93a70813ada15484329ba700
           persist-credentials: false
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
         with:
@@ -35,7 +35,7 @@ jobs:
         run: |
           $out = '.agent-tmp/candidate-1135'
           $m = Get-Content -Raw "$out/release-manifest.json" | ConvertFrom-Json
-          if ($m.gitSha -ne 'e1bd87a998f8ceb8683d4ba7bbde2a172a686894') { throw 'Product SHA mismatch' }
+          if ($m.gitSha -ne 'fb2e22456521bd6e93a70813ada15484329ba700') { throw 'Product SHA mismatch' }
           $root = Join-Path $out ([IO.Path]::GetFileNameWithoutExtension($m.archive))
           choco install nsis --version=3.11 -y --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
