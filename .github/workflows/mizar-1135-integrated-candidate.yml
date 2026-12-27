@@ -1,0 +1,68 @@
+name: Mizar 1135 offline candidate
+on:
+  push:
+    branches: [test/mizar-1135-integrated-package]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e1bd87a998f8ceb8683d4ba7bbde2a172a686894
+          persist-credentials: false
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          runtime: node@26.14.0
+          install: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: |
+            apps/desktop/src-tauri
+            apps/desktop/installer
+          key: ci
+          save-if: false
+      - run: pnpm install --frozen-lockfile
+      - name: Build isolated Full candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm qualification:build --resource-mode full --desktop-profile ci --label PR1135 --output .agent-tmp/candidate-1135
+      - id: installer
+        name: Build and verify native installer
+        shell: pwsh
+        run: |
+          $out = '.agent-tmp/candidate-1135'
+          $m = Get-Content -Raw "$out/release-manifest.json" | ConvertFrom-Json
+          if ($m.gitSha -ne 'e1bd87a998f8ceb8683d4ba7bbde2a172a686894') { throw 'Product SHA mismatch' }
+          $root = Join-Path $out ([IO.Path]::GetFileNameWithoutExtension($m.archive))
+          choco install nsis --version=3.11 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -File scripts/installer/create-windows-setup.ps1 -BundleRoot $root -OutputRoot $out -ExtractRoot "$env:RUNNER_TEMP/setup-1135"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $d = Get-Content -Raw "$out/distribution-manifest.json" | ConvertFrom-Json
+          if ($d.gitSha -ne $m.gitSha -or $d.verifiedFiles -lt 1) { throw 'Installer evidence invalid' }
+          $hash = (Get-FileHash -Algorithm SHA256 "$out/$($d.archive)").Hash.ToLowerInvariant()
+          if ($hash -ne $d.archiveSha256) { throw 'Installer hash mismatch' }
+      - name: Verify normal desktop startup
+        shell: pwsh
+        run: |
+          $out = '.agent-tmp/candidate-1135'
+          $m = Get-Content -Raw "$out/release-manifest.json" | ConvertFrom-Json
+          $root = Resolve-Path (Join-Path $out ([IO.Path]::GetFileNameWithoutExtension($m.archive)))
+          node scripts/smoke/desktop-smoke.mjs "$root" "$out/desktop-smoke.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - if: ${{ always() && steps.installer.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mizar-1135-offline-native-candidate
+          path: |
+            .agent-tmp/candidate-1135/*-Setup.exe
+            .agent-tmp/candidate-1135/*.sha256
+            .agent-tmp/candidate-1135/*manifest.json
+            .agent-tmp/candidate-1135/*timings.json
+            .agent-tmp/candidate-1135/desktop-smoke.json
+            .agent-tmp/candidate-1135/**/state/**/desktop*.ndjson
+          retention-days: 7
+          if-no-files-found: error
