@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 494de5fdf04c4afb2c90aba3e2e60eb2f433f4aa
+          ref: 3b32107b9fd751d39f853780daca90f9d0d4c296
           persist-credentials: false
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
         with:
@@ -35,7 +35,9 @@ jobs:
         run: |
           $out = '.agent-tmp/candidate-1135'
           $m = Get-Content -Raw "$out/release-manifest.json" | ConvertFrom-Json
-          if ($m.gitSha -ne '494de5fdf04c4afb2c90aba3e2e60eb2f433f4aa') { throw 'Product SHA mismatch' }
+          if ($m.gitSha -ne '3b32107b9fd751d39f853780daca90f9d0d4c296') { throw 'Product SHA mismatch' }
+          $portableHash = (Get-FileHash -Algorithm SHA256 "$out/$($m.archive)").Hash.ToLowerInvariant()
+          if ($portableHash -ne $m.archiveSha256) { throw 'Portable candidate hash mismatch' }
           $root = Join-Path $out ([IO.Path]::GetFileNameWithoutExtension($m.archive))
           choco install nsis --version=3.11 -y --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -59,6 +61,7 @@ jobs:
           name: mizar-1135-offline-native-candidate
           path: |
             .agent-tmp/candidate-1135/*-Setup.exe
+            .agent-tmp/candidate-1135/*-Windows-x64.zip
             .agent-tmp/candidate-1135/*.sha256
             .agent-tmp/candidate-1135/*manifest.json
             .agent-tmp/candidate-1135/*timings.json
