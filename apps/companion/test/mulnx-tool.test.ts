@@ -28,6 +28,15 @@ async function createFakeExtractedMulnx(destination: string) {
     join(macroDir, 'A SIDE.yaml'),
     'name: A SIDE\nduration: 8.796875\nKCP: { usable: true, ctrl: false, shift: false, alt: true, vkCode: 49, comboClick: 2 }\n',
   );
+  for (const [file, duration] of [
+    ['duplicate-valid', 4],
+    ['duplicate-invalid', 0],
+  ] as const) {
+    await writeFile(
+      join(macroDir, file + '.yaml'),
+      `name: Ambiguous\nduration: ${duration}\nKCP: { usable: false, ctrl: false, shift: false, alt: false, vkCode: 0, comboClick: 1 }\n`,
+    );
+  }
   await writeFile(
     join(root, 'Config/CS2Injector_Refl.yaml'),
     'CS2HelperController.injectReshade: true\nCS2BootLoader.gamePath: C:\\Steam\\cs2.exe\nCS2BootLoader.launchOptions: -novid\nSomeOther.value: 42\n',

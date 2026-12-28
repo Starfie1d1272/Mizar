@@ -365,18 +365,17 @@ export class MulnxTool {
           !value ||
           typeof value.name !== 'string' ||
           value.name.trim() !== value.name ||
-          typeof value.duration !== 'number' ||
-          !Number.isFinite(value.duration)
+          !cameraShotSchema.shape.macro.safeParse(value.name).success
         )
           continue;
+        // Invalid duration does not remove a legal identifier from the upstream namespace.
+        counts.set(value.name, (counts.get(value.name) ?? 0) + 1);
+        if (typeof value.duration !== 'number' || !Number.isFinite(value.duration)) continue;
         const shot = cameraShotSchema.safeParse({
           macro: value.name,
           maxMs: Math.ceil(value.duration * 1000),
         });
-        if (shot.success) {
-          shots.push(shot.data);
-          counts.set(shot.data.macro, (counts.get(shot.data.macro) ?? 0) + 1);
-        }
+        if (shot.success) shots.push(shot.data);
       }
       // Avoid selecting one of two macros with the same upstream identifier.
       const rounds = shots.filter((shot) => counts.get(shot.macro) === 1);
