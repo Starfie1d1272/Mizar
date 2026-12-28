@@ -21,6 +21,13 @@ import { prepareIsolatedPack } from './prepare-pack.js';
 import { cameraSourceTreeSha256, verifyCameraConversion } from './camera-source.js';
 import { verifyIsolatedPack } from './isolated-pack.js';
 import type { CameraSourceRef, MulnxToolRef } from '@mizar/broadcast-config';
+import {
+  cameraMapSchema,
+  cameraShotSchema,
+  orchestrationPresetSchema,
+  type CameraMap,
+  type CameraShot,
+} from '@mizar/protocol/orchestration';
 import { downloadVerifiedAsset } from '../distribution/transfer.js';
 import {
   extractMulnx,
@@ -276,7 +283,10 @@ export class MulnxTool {
   /** Return a portable source only after checking the selected instance's original bytes. */
   async cameraSource(name: string) {
     const installed = this.installed;
-    const pack = installed?.packs.find((item) => item.name === name);
+    const matches = installed?.packs.filter(
+      (item) => item.name === name || item.sourceName === name,
+    );
+    const pack = matches?.length === 1 ? matches[0] : undefined;
     if (!installed || !pack) throw new Error('mulnx_source_unverified');
     const root = await safePath(
       join(this.directory, installed.directory, mulnxReleaseRoot(installed.release), MULNX_PACKS),
@@ -318,6 +328,73 @@ export class MulnxTool {
       },
     };
   }
+  /** Explicitly create an uncurated draft from known map packs in the selected official release.
+   * Unknown or ambiguous map names are not guessed; each pack must pass the same source check
+   * used for portable profiles. No automatic preference or active preset is changed here. */
+  async resourcePreset() {
+    const installed = this.installed;
+    if (!installed) throw new Error('mulnx_source_unavailable');
+    const root = await safePath(
+      join(this.directory, installed.directory, mulnxReleaseRoot(installed.release), MULNX_PACKS),
+    );
+    const maps: CameraMap[] = [];
+    const names = installed.packs.map((pack) => ({
+      pack,
+      map: /^xinghuo_(ancient|anubis|cache|dust2|inferno|mirage|nuke|overpass)$/i
+        .exec(pack.sourceName)?.[1]
+        ?.toLowerCase(),
+    }));
+    for (const { pack, map } of names) {
+      if (!map || names.filter((entry) => entry.map === map).length !== 1) continue;
+      await this.cameraSource(pack.name);
+      const macros = await safePath(root, `${pack.name}/CamMacros`);
+      const shots: CameraShot[] = [];
+      const counts = new Map<string, number>();
+      for (const name of (await readdir(macros)).sort()) {
+        const path = join(macros, name);
+        const file = await lstat(path);
+        if (!file.isFile() || file.isSymbolicLink() || file.nlink !== 1 || file.size > 1024 * 1024)
+          throw new Error('pack_macro_invalid');
+        const doc = parseDocument(await readFile(path, 'utf8'), { uniqueKeys: true });
+        if (doc.errors.length || doc.warnings.length) throw new Error('pack_macro_invalid');
+        const value = doc.toJS({ maxAliasCount: 0 }) as {
+          name?: unknown;
+          duration?: unknown;
+        } | null;
+        if (
+          !value ||
+          typeof value.name !== 'string' ||
+          value.name.trim() !== value.name ||
+          typeof value.duration !== 'number' ||
+          !Number.isFinite(value.duration)
+        )
+          continue;
+        const shot = cameraShotSchema.safeParse({
+          macro: value.name,
+          maxMs: Math.ceil(value.duration * 1000),
+        });
+        if (shot.success) {
+          shots.push(shot.data);
+          counts.set(shot.data.macro, (counts.get(shot.data.macro) ?? 0) + 1);
+        }
+      }
+      // Avoid selecting one of two macros with the same upstream identifier.
+      const rounds = shots.filter((shot) => counts.get(shot.macro) === 1);
+      if (!rounds.length) continue;
+      if (rounds.length > 64) throw new Error('camera_resource_preset_limit');
+      await this.cameraSource(pack.name);
+      if (this.installed !== installed) throw new Error('mulnx_source_unavailable');
+      maps.push(cameraMapSchema.parse({ map: `de_${map}`, pack: pack.name, rounds }));
+    }
+    if (!maps.length) throw new Error('camera_resource_preset_empty');
+    return orchestrationPresetSchema.parse({
+      format: 'mizar.orchestration',
+      version: 1,
+      name: 'TakeSense 镜头候选',
+      maps,
+    });
+  }
+
   /** Revalidate old installations against locally available original bytes, without changing selection. */
   private async legacySourceSha256(release: MulnxRelease, sourceName: string): Promise<string> {
     const sameRelease = (candidate: MulnxRelease) =>
@@ -378,9 +455,19 @@ export class MulnxTool {
       throw new Error('mulnx_source_invalid');
     const installed = this.installed;
     if (!installed) throw new Error('mulnx_source_unavailable');
+    const sameTree = installed.packs.filter((item) => item.treeSha256 === source.treeSha256);
+    const named = sameTree.filter((item) => item.sourceName === source.sourceName);
+    const legacy = installed.packs.filter(
+      (item) => !item.treeSha256 && item.sourceName === source.sourceName,
+    );
     const pack =
-      installed.packs.find((item) => item.treeSha256 === source.treeSha256) ??
-      installed.packs.find((item) => !item.treeSha256 && item.sourceName === source.sourceName);
+      named.length === 1
+        ? named[0]
+        : named.length === 0 && sameTree.length === 1
+          ? sameTree[0]
+          : sameTree.length === 0 && legacy.length === 1
+            ? legacy[0]
+            : undefined;
     if (!pack) throw new Error('mulnx_source_unavailable');
     const actual = await this.cameraSource(pack.name);
     const root = this.camPacksRoot;
@@ -663,8 +750,9 @@ export class MulnxTool {
   private async configureReflection(
     root: string,
     relative: string,
-    key: string,
+    keys: readonly string[],
     verify: () => void,
+    requireExisting = false,
   ) {
     const path = await safePath(root, relative);
     const stat = await lstat(path);
@@ -676,7 +764,11 @@ export class MulnxTool {
     const value: unknown = document.toJS({ maxAliasCount: 0 });
     if (!value || typeof value !== 'object' || Array.isArray(value))
       throw new Error('mulnx_config_invalid');
-    document.set(key, false);
+    for (const key of keys) {
+      if (requireExisting && typeof document.get(key) !== 'boolean')
+        throw new Error('mulnx_config_invalid');
+      document.set(key, false);
+    }
     await this.replaceManaged(path, original, document.toString(), verify);
   }
   private async configureFirstDemo(root: string, verify: () => void) {
@@ -785,14 +877,23 @@ export class MulnxTool {
     await this.configureReflection(
       root,
       'Config/CS2OBTool_Refl.yaml',
-      'UISystem.ifDrawMid',
+      rootName === 'TakeSense'
+        ? [
+            'UISystem.ifDrawMid',
+            'CamPlayScheduler.drawCam',
+            'CampathManager.drawTargetCam',
+            'CamPackManager.shortcutEnable',
+            'CamMacroManager.shortcutEnable',
+          ]
+        : ['UISystem.ifDrawMid'],
       verify,
+      rootName === 'TakeSense',
     );
     if (rootName === 'MulNX')
       await this.configureReflection(
         root,
         'Config/CS2Injector_Refl.yaml',
-        'CS2HelperController.injectReshade',
+        ['CS2HelperController.injectReshade'],
         verify,
       );
     await this.configureFirstDemo(root, verify);

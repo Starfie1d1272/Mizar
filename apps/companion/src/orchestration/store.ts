@@ -243,14 +243,17 @@ export class OrchestrationStore {
       true,
     );
   }
-  async createPreset(sourceId?: string) {
+  async createPreset(sourceId?: string, initial?: OrchestrationPreset) {
     const id = randomUUID();
     await this.writeCatalog((catalog) => {
       const source = sourceId ? catalog.presets.find((item) => item.id === sourceId) : undefined;
       if (sourceId && !source) throw new Error('camera_preset_missing');
       return {
         ...catalog,
-        presets: [...catalog.presets, { id, preset: source?.preset ?? emptyOrchestrationPreset() }],
+        presets: [
+          ...catalog.presets,
+          { id, preset: initial ?? source?.preset ?? emptyOrchestrationPreset() },
+        ],
       };
     });
     return id;

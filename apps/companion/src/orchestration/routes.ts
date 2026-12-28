@@ -33,6 +33,8 @@ const commandSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('configure'), preset: orchestrationPresetSchema }).strict(),
   z.strictObject({ action: z.literal('create-preset'), sourceId: z.uuid().optional() }),
+  z.strictObject({ action: z.literal('import-preset'), preset: orchestrationPresetSchema }),
+  z.strictObject({ action: z.literal('resource-preset') }),
   z.strictObject({
     action: z.literal('save-preset'),
     id: z.uuid(),
@@ -337,6 +339,11 @@ export function registerOrchestrationRoutes(
       let createdPresetId: string | undefined;
       if (body.action === 'create-preset') {
         createdPresetId = await director.store.createPreset(body.sourceId);
+      } else if (body.action === 'import-preset') {
+        createdPresetId = await director.store.createPreset(undefined, body.preset);
+      } else if (body.action === 'resource-preset') {
+        if (!tool) throw new Error('mulnx_bundle_unavailable');
+        createdPresetId = await director.store.createPreset(undefined, await tool.resourcePreset());
       } else if (body.action === 'save-preset') {
         await director.store.savePreset(body.id, body.preset);
       } else if (body.action === 'activate-preset') {
@@ -387,25 +394,31 @@ export function registerOrchestrationRoutes(
           ? error instanceof Error && /^mulnx_metadata_http_(403|429)$/.test(error.message)
             ? '无法检查 MulNX 更新：GitHub 拒绝了请求，可能已达到请求次数限制。请稍后重试。'
             : '无法检查 MulNX 更新，请检查网络后重试。'
-          : error instanceof Error && error.message === 'camera_busy'
-            ? '当前镜头操作尚未结束，请稍后重试。'
-            : error instanceof Error && error.message === 'camera_source_changed'
-              ? '镜头资源已变化，请重新选择或使用方案。'
-              : error instanceof Error && error.message === 'camera_audition_unavailable'
-                ? '镜头暂不能播放，请先停止当前镜头并检查连接。'
-                : error instanceof Error && error.message === 'camera_stop_unconfirmed'
-                  ? '停止未确认，请检查游戏连接后重试。'
-                  : error instanceof Error && error.message === 'camera_status_unsupported'
-                    ? '当前运镜工具版本不支持此功能，请更新至支持的版本。'
-                    : error instanceof Error && error.message === 'camera_status_unconfirmed'
-                      ? '无法确认运镜状态，请检查游戏连接和工具版本。'
-                      : error instanceof Error && error.message === 'camera_pack_apply_unconfirmed'
-                        ? '运镜准备失败，请检查游戏连接后重试。'
-                        : error instanceof Error && error.message === 'camera_pack_unconfirmed'
-                          ? '运镜准备未完成，请检查当前地图和预设后重试。'
-                          : error instanceof Error && error.message === 'camera_prepare_unavailable'
-                            ? '暂不能准备运镜，请检查游戏连接和当前地图。'
-                            : '操作未完成，请检查当前地图、连接、预设与本机音频。',
+          : error instanceof Error && error.message === 'camera_resource_preset_empty'
+            ? '当前已准备的镜头包中没有可直接导入的已识别地图候选。'
+            : error instanceof Error && error.message === 'camera_resource_preset_limit'
+              ? '当前镜头包超过单图候选上限，请在预设管理中单独选择。'
+              : error instanceof Error && error.message === 'camera_busy'
+                ? '当前镜头操作尚未结束，请稍后重试。'
+                : error instanceof Error && error.message === 'camera_source_changed'
+                  ? '镜头资源已变化，请重新选择或使用方案。'
+                  : error instanceof Error && error.message === 'camera_audition_unavailable'
+                    ? '镜头暂不能播放，请先停止当前镜头并检查连接。'
+                    : error instanceof Error && error.message === 'camera_stop_unconfirmed'
+                      ? '停止未确认，请检查游戏连接后重试。'
+                      : error instanceof Error && error.message === 'camera_status_unsupported'
+                        ? '当前运镜工具版本不支持此功能，请更新至支持的版本。'
+                        : error instanceof Error && error.message === 'camera_status_unconfirmed'
+                          ? '无法确认运镜状态，请检查游戏连接和工具版本。'
+                          : error instanceof Error &&
+                              error.message === 'camera_pack_apply_unconfirmed'
+                            ? '运镜准备失败，请检查游戏连接后重试。'
+                            : error instanceof Error && error.message === 'camera_pack_unconfirmed'
+                              ? '运镜准备未完成，请检查当前地图和预设后重试。'
+                              : error instanceof Error &&
+                                  error.message === 'camera_prepare_unavailable'
+                                ? '暂不能准备运镜，请检查游戏连接和当前地图。'
+                                : '操作未完成，请检查当前地图、连接、预设与本机音频。',
         requestId: request.id,
       });
     }

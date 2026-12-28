@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'vitest';
 import { MulnxTool } from '../src/orchestration/tool.js';
+import { OrchestrationStore } from '../src/orchestration/store.js';
 import { MULNX_REPOSITORY } from '../src/orchestration/tool-release.js';
 
 const tag = 'Beta3.1.0';
@@ -17,7 +18,16 @@ async function createFakeExtractedMulnx(destination: string) {
   await mkdir(join(root, 'CS2Injector/WebSocketManager/Config'), { recursive: true });
   await mkdir(join(root, 'CS2OBTool/AutoCfgLoad/FirstPlayDemo'), { recursive: true });
   await mkdir(join(root, 'CS2OBTool/CameraSystem/CamPacks/DefaultPack'), { recursive: true });
-  await writeFile(join(root, 'Config/CS2OBTool_Refl.yaml'), 'UISystem.ifDrawMid: true\n');
+  await writeFile(
+    join(root, 'Config/CS2OBTool_Refl.yaml'),
+    'UISystem.ifDrawMid: true\nCamPlayScheduler.drawCam: true\nCampathManager.drawTargetCam: true\nCamPackManager.shortcutEnable: true\nCamMacroManager.shortcutEnable: true\nCamPlayScheduler.camOverride: true\n',
+  );
+  const macroDir = join(root, 'CS2OBTool/CameraSystem/CamPacks/xinghuo_Inferno/CamMacros');
+  await mkdir(macroDir, { recursive: true });
+  await writeFile(
+    join(macroDir, 'A SIDE.yaml'),
+    'name: A SIDE\nduration: 8.796875\nKCP: { usable: true, ctrl: false, shift: false, alt: true, vkCode: 49, comboClick: 2 }\n',
+  );
   await writeFile(
     join(root, 'Config/CS2Injector_Refl.yaml'),
     'CS2HelperController.injectReshade: true\nCS2BootLoader.gamePath: C:\\Steam\\cs2.exe\nCS2BootLoader.launchOptions: -novid\nSomeOther.value: 42\n',
@@ -128,6 +138,55 @@ test('MulnxTool downloads on demand from upstream when bundle has no release.jso
     assert.equal(prepared.version, tag);
     assert.equal(prepared.launcherPersistsOptions, true);
     assert.equal(tool.view().installed, tag);
+    const reflection = await readFile(
+      join(toolDir, tool.selectionId!, 'TakeSense/Config/CS2OBTool_Refl.yaml'),
+      'utf8',
+    );
+    for (const key of [
+      'UISystem.ifDrawMid',
+      'CamPlayScheduler.drawCam',
+      'CampathManager.drawTargetCam',
+      'CamPackManager.shortcutEnable',
+      'CamMacroManager.shortcutEnable',
+    ])
+      assert.ok(reflection.includes(`${key}: false`));
+    assert.ok(reflection.includes('CamPlayScheduler.camOverride: true'));
+    // Imported original names use precisely the same verified isolated source.
+    const pack = tool.view().packs.find((p) => p.sourceName === 'xinghuo_Inferno')!;
+    const source = await tool.cameraSource(pack.sourceName);
+    assert.deepEqual(source, await tool.cameraSource(pack.name));
+    assert.equal(await tool.localPack(source), pack.name);
+    const resourcePreset = await tool.resourcePreset();
+    assert.deepEqual(
+      resourcePreset.maps.map(({ map, pack, opening, rounds }) => ({ map, pack, opening, rounds })),
+      [
+        {
+          map: 'de_inferno',
+          pack: pack.name,
+          opening: null,
+          rounds: [{ macro: 'A SIDE', maxMs: 8797 }],
+        },
+      ],
+    );
+    const store = new OrchestrationStore(join(root, 'camera-presets'));
+    await store.load();
+    const active = store.activePresetId;
+    await store.saveAutomaticEnabled(true);
+    const draftId = await store.createPreset(undefined, resourcePreset);
+    const reopened = new OrchestrationStore(join(root, 'camera-presets'));
+    await reopened.load();
+    assert.equal(reopened.activePresetId, active);
+    assert.equal(reopened.preset.maps.length, 0);
+    assert.equal(reopened.automaticEnabled, true);
+    assert.deepEqual(reopened.presets.find((item) => item.id === draftId)?.preset, resourcePreset);
+    assert.equal(reopened.presets.length, 2);
+    // A changed source must never produce a draft or be accepted by name.
+    const path = join(tool.camPacksRoot!, 'xinghuo_Inferno/CamMacros/A SIDE.yaml');
+    const original = await readFile(path, 'utf8');
+    await writeFile(path, original.replace('8.796875', '9'));
+    await assert.rejects(tool.cameraSource(pack.sourceName), /mulnx_source_changed/);
+    await assert.rejects(tool.resourcePreset(), /mulnx_source_changed/);
+    await writeFile(path, original);
     assert.ok(seenUrls.some((u) => u.startsWith('https://api.github.com/')));
     assert.ok(!seenUrls.some((u) => u.includes('/https://api.github.com/')));
 
