@@ -49,7 +49,7 @@ tasks:
 
 overrides:
   # Storybook 10 still selects glob 13 through its React docgen plugin.
-  'glob@>=13.0.5 <=14.0.5': 14.0.7
+  'glob@>=13.0.5 <=14.0.5': 14.0.9
   # GHSA-37g9-w4hg-h9qr: fix ws < 8.23.0 memory exhaustion DoS.
   'ws@>=8.0.0 <8.23.0': 8.23.1
   # Miniflare 4 pins vulnerable versions (GHSA-2m5v-pch6-74hx, GHSA-wq5f-xc86-pv6w).
