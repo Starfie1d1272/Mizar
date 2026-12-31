@@ -48,6 +48,7 @@ export function buildGitHubReleaseSources(
   origin: string,
   extraSources: readonly DistributionSource[] = [],
   fetcher?: FetchLike | undefined,
+  allowCompressedText = false,
 ): DistributionSource[] {
   const canonical = validateHttpsUrl(origin).href;
   const config = getDistributionConfig();
@@ -59,6 +60,7 @@ export function buildGitHubReleaseSources(
         fetchHttps(canonical, {
           signal,
           fetcher,
+          allowCompressedText,
           ...(rangeEnd === undefined ? {} : { range: { end: rangeEnd } }),
         }),
     },
@@ -73,6 +75,7 @@ export function buildGitHubReleaseSources(
         fetchHttps(`${prefix}/${canonical}`, {
           signal,
           fetcher,
+          allowCompressedText,
           ...(rangeEnd === undefined ? {} : { range: { end: rangeEnd } }),
         }),
     });

@@ -93,7 +93,7 @@ export function Cs2LaunchSettings({
                 }}
               >
                 <option value="steam">标准启动</option>
-                <option value="mulnx">MulNX 官方启动器</option>
+                <option value="mulnx">TakeSense 官方启动器（原 MulNX）</option>
               </Select>
             ) : null}
             {showGraphics ? (
@@ -141,7 +141,7 @@ export function Cs2LaunchSettings({
           </div>
           {showLauncher && preferences?.preferMulnx ? (
             <p>
-              MulNX
+              TakeSense
               为实验性启动方式，首次进入工作台时需联网自动下载准备；如遇平台冲突请先退出冲突程序。仅用于离线
               Demo 或已授权观战。
             </p>

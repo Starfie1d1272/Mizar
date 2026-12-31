@@ -147,28 +147,32 @@ export function CameraSettings() {
       setAdvanced(true);
       setMessage(copy ? '已复制预设，可继续编辑。' : '已新建预设，可继续编辑。');
     });
+  const importDraft = async (body: object, message: string) => {
+    const version = editVersion.current;
+    const result = await updateCatalog(body);
+    if (!result.createdPresetId) throw new Error('新预设未确认，请重新打开管理页。');
+    if (editVersion.current !== version) {
+      setMessage('已保存导入草稿，当前更改尚未保存。');
+      return;
+    }
+    setSelectedId(result.createdPresetId);
+    setDraft(null);
+    setAdvanced(true);
+    setMessage(message);
+  };
   const importFile = (file: File) =>
     void action(async () => {
       if (file.size > 256 * 1024) throw new Error('预设文件过大，请选择较小的文件。');
       const preset = orchestrationPresetSchema.parse(JSON.parse(await file.text()));
-      const initialVersion = editVersion.current;
-      const result = await updateCatalog({ action: 'create-preset' });
-      if (!result.createdPresetId) throw new Error('新预设未确认，请重新打开管理页。');
-      if (editVersion.current !== initialVersion) {
-        await updateCatalog({ action: 'save-preset', id: result.createdPresetId, preset });
-        setMessage('已导入草稿，当前更改尚未保存。');
-        return;
-      }
-      setSelectedId(result.createdPresetId);
-      setDraft(preset);
-      const version = ++editVersion.current;
-      setAdvanced(true);
-      await updateCatalog({ action: 'save-preset', id: result.createdPresetId, preset });
-      if (editVersion.current === version) {
-        setDraft(null);
-        setMessage('已导入并保存草稿，请在启用前确认镜头和音频资源。');
-      } else setMessage('已保存导入内容，后续更改尚未保存。');
+      await importDraft(
+        { action: 'import-preset', preset },
+        '已导入并保存草稿，请在启用前确认镜头和音频资源。',
+      );
     });
+  const importResources = () =>
+    void action(() =>
+      importDraft({ action: 'resource-preset' }, '已导入未精选的回合镜头候选，请检查后启用。'),
+    );
   const edit = (next: OrchestrationPreset) => {
     editVersion.current++;
     setDraft(next);
@@ -254,6 +258,14 @@ export function CameraSettings() {
             disabled={busy || Boolean(draft) || catalogFull || !catalog?.ready}
             onFile={importFile}
           />
+          {current?.tool?.packs.length ? (
+            <Button
+              disabled={busy || Boolean(draft) || catalogFull || !catalog?.ready}
+              onClick={importResources}
+            >
+              导入已准备镜头
+            </Button>
+          ) : null}
           <p>导入后会保存为草稿，确认资源后可启用。</p>
           {catalogFull ? <p>预设已达到上限，请使用已有预设。</p> : null}
           {draft ? <p>有未保存的预设更改，可返回管理页继续编辑。</p> : null}

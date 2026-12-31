@@ -39,15 +39,21 @@ impl Drop for Handle {
 pub struct UnloadProof(Handle);
 impl UnloadProof {
     pub fn open(pid: u32) -> Result<Self, String> {
-        let name: Vec<u16> = format!("Local\\MulNX_CS2_UnloadReady_{pid}")
-            .encode_utf16()
-            .chain(Some(0))
-            .collect();
-        let handle = unsafe { OpenEventW(0x00100000, 0, name.as_ptr()) };
-        if handle == 0 {
-            return Err("无法打开 MulNX 卸载确认事件，未发送停止命令。".into());
+        let mut proof = None;
+        // Both event names represent the same proof protocol, across the upstream rename.
+        // An ambiguous pair is not evidence for this injection.
+        for prefix in ["TakeSense", "MulNX_CS2"] {
+            let name: Vec<u16> = format!("Local\\{prefix}_UnloadReady_{pid}")
+                .encode_utf16()
+                .chain(Some(0))
+                .collect();
+            let handle = unsafe { OpenEventW(0x00100000, 0, name.as_ptr()) };
+            if handle != 0 && proof.replace(Self(Handle(handle))).is_some() {
+                return Err("运镜工具的卸载事件归属不明确，未发送停止命令。".into());
+            }
         }
-        let proof = Self(Handle(handle));
+        let proof = proof.ok_or("无法打开运镜工具的卸载确认事件，未发送停止命令。")?;
+        let handle = proof.0 .0;
         if unsafe { WaitForSingleObject(handle, 0) } != 258 {
             return Err("MulNX 卸载事件状态不可用，未发送停止命令。".into());
         }

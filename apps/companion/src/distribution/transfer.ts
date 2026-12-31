@@ -180,6 +180,7 @@ export async function downloadVerifiedAsset(
 }
 
 export interface FetchVerifiedMetadataOptions<T> {
+  allowCompressedText?: boolean;
   origin: string;
   maxBytes: number;
   signal: AbortSignal;
@@ -203,6 +204,7 @@ export async function fetchVerifiedMetadata<T>(
     options.origin,
     options.extraSources ?? [],
     options.fetcher,
+    options.allowCompressedText,
   );
   const { metadataMs } = getDistributionConfig().timeouts;
   const failures: unknown[] = [];

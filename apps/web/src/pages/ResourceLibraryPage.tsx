@@ -72,7 +72,7 @@ export function ResourceLibraryPage() {
     matches(resource.packId === 'official:epl-default' ? 'EPL 官方示例 素材' : resource.packId),
   );
   const showMedia = section === 'dependencies';
-  const showTool = section === 'dependencies' && matches('MulNX 运镜 工具');
+  const showTool = section === 'dependencies' && matches('TakeSense MulNX 运镜 工具');
   return (
     <OperatorShell active="/packages">
       <main className="resource-library">
@@ -210,7 +210,7 @@ export function ResourceLibraryPage() {
           <Panel className="resource-library__item">
             <div>
               <span className="resource-library__kind">工具</span>
-              <h2>MulNX</h2>
+              <h2>TakeSense（原 MulNX）</h2>
               <p>运镜工具与随发行版提供的镜头内容</p>
             </div>
             <dl>

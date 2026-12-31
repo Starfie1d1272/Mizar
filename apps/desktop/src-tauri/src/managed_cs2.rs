@@ -186,6 +186,14 @@ impl ManagedCs2 {
             _ => Ok(false),
         }
     }
+    pub(crate) fn settle_mulnx_options_writer(&self, pid: u32) -> Result<(), String> {
+        let launcher = self
+            .mulnx_launcher
+            .as_ref()
+            .filter(|launcher| launcher.pid() == pid)
+            .ok_or("运镜启动器身份未确认，启动参数和恢复记录仍保留。")?;
+        launcher.settle_options_writer()
+    }
     fn recovery_identity(&self) -> Result<(PathBuf, PathBuf, u32), String> {
         let (executable, video, steam) = discover(&self.log)?;
         steam.validate(&self.log)?;
@@ -486,6 +494,14 @@ impl ManagedCs2 {
         } else {
             false
         };
+        let camera_lease_ready = self.camera.ready(&self.log);
+        let demo_hud_owned = running
+            && camera_lease_ready
+            && pending.as_ref().is_some_and(|session| {
+                session.mulnx_launch
+                    && session.demo_test_request_id.is_some()
+                    && session.hud_recovery_warning.is_none()
+            });
         Ok(Cs2ConfigStatus {
             busy: Ready,
             phase: if mulnx_uncertain
@@ -522,7 +538,7 @@ impl ManagedCs2 {
                 .filter(|v| v.mulnx_launch)
                 .and_then(|v| v.demo_test_request_id.as_deref())
                 .map(str::to_owned),
-            observer_hud_pending: crate::observer_hud::pending(&self.log),
+            observer_hud_pending: crate::observer_hud::pending(&self.log) && !demo_hud_owned,
             spectator_warning: self.store.spectator_warning().or_else(|| {
                 pending
                     .as_ref()
@@ -533,7 +549,7 @@ impl ManagedCs2 {
             preserve_settings: pending.as_ref().is_some_and(|v| v.preserve_settings),
             pending: pending.is_some(),
             mulnx_launch_resumable,
-            camera_lease_ready: self.camera.ready(&self.log),
+            camera_lease_ready,
             running,
             message: self.message.clone(),
         })
@@ -757,6 +773,7 @@ impl ManagedCs2 {
         if any_cs2_running(&self.log)? {
             return Err("等待 CS2 退出后恢复原配置。".into());
         }
+        self.restore_demo_hud(&value);
         if confirm_steam_cancelled && SessionRecord::unconfirmed_launch(&value) {
             value.cancel()?;
             self.store.save(&value)?;
@@ -1821,6 +1838,16 @@ impl ManagedCs2 {
         Ok(self.store.load()?.is_none() && !any_cs2_running(&self.log)?)
     }
 
+    fn restore_demo_hud(&self, session: &SessionRecord) {
+        if session.mulnx_launch && session.demo_test_request_id.is_some() {
+            if let Some(identity) = session.process_identity() {
+                if let Err(error) = crate::observer_hud::restore_for_game(&self.log, &identity) {
+                    self.log.event("observer_hud", "degraded", Some(&error));
+                }
+            }
+        }
+    }
+
     pub fn finish(&mut self) -> Result<(), String> {
         self.finish_with_service_stopped(false)
     }
@@ -1896,6 +1923,8 @@ impl ManagedCs2 {
         self.poll();
         if let Some(value) = self.store.load()? {
             if let Some(process) = self.owned_process_cached(&value)? {
+                // Restore while the verified Demo game's MulNX command queue is still alive.
+                self.restore_demo_hud(&value);
                 // Every owned-game exit, including application shutdown and a
                 // failed workbench entry, must pass the same MulNX unload fence.
                 // External sessions have already returned through detach above.

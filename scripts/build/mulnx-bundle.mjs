@@ -45,7 +45,7 @@ export async function buildMetadata(url, run = execute) {
   return JSON.parse(stdout);
 }
 
-/** Stage 7zr.exe and license notices; MulNX.7z itself is downloaded on demand from upstream Releases. */
+/** Stage 7zr.exe and license notices; TakeSense.7z is downloaded on demand from upstream Releases. */
 export async function stageMulnxBundle(root, destination) {
   const [{ MULNX_MAX_ARCHIVE, SEVEN_ZIP }, { downloadVerifiedAsset }] = await Promise.all([
     import(pathToFileURL(join(root, 'apps/companion/dist/orchestration/tool-release.js')).href),
@@ -69,7 +69,7 @@ export async function stageMulnxBundle(root, destination) {
   await writeFile(
     join(destination, 'SOURCES.txt'),
     [
-      'MulNX is downloaded on demand from upstream GitHub Releases (Co1Swet/MulNX_CS2).',
+      'TakeSense (formerly MulNX) is downloaded on demand from upstream GitHub Releases (Co1Swet/takesense).',
       '7-Zip 26.04 source: https://github.com/ip7z/7zip/tree/26.04',
       '7-Zip source archive: https://github.com/ip7z/7zip/archive/refs/tags/26.04.zip',
       '',
