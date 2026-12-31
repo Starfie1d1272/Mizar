@@ -100,11 +100,12 @@ pub(crate) async fn enter(
                                         {
                                             let hud = crate::observer_hud::preflight(&log, true)
                                                 .and_then(|hide| {
-                                                    if hide && (new_camera
-                                                        || mulnx_launch::observer_gateway_available(
+                                                    if hide {
+                                                        if !mulnx_launch::observer_gateway_available(
                                                             game, &log,
-                                                        ))
-                                                    {
+                                                        ) {
+                                                            return Err("试播游戏的 MulNX 网关归属未确认。".into());
+                                                        }
                                                         log.step(
                                                             "demo_camera_hud_initialize",
                                                             || {

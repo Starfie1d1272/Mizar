@@ -494,6 +494,14 @@ impl ManagedCs2 {
         } else {
             false
         };
+        let camera_lease_ready = self.camera.ready(&self.log);
+        let demo_hud_owned = running
+            && camera_lease_ready
+            && pending.as_ref().is_some_and(|session| {
+                session.mulnx_launch
+                    && session.demo_test_request_id.is_some()
+                    && session.hud_recovery_warning.is_none()
+            });
         Ok(Cs2ConfigStatus {
             busy: Ready,
             phase: if mulnx_uncertain
@@ -530,7 +538,7 @@ impl ManagedCs2 {
                 .filter(|v| v.mulnx_launch)
                 .and_then(|v| v.demo_test_request_id.as_deref())
                 .map(str::to_owned),
-            observer_hud_pending: crate::observer_hud::pending(&self.log),
+            observer_hud_pending: crate::observer_hud::pending(&self.log) && !demo_hud_owned,
             spectator_warning: self.store.spectator_warning().or_else(|| {
                 pending
                     .as_ref()
@@ -541,7 +549,7 @@ impl ManagedCs2 {
             preserve_settings: pending.as_ref().is_some_and(|v| v.preserve_settings),
             pending: pending.is_some(),
             mulnx_launch_resumable,
-            camera_lease_ready: self.camera.ready(&self.log),
+            camera_lease_ready,
             running,
             message: self.message.clone(),
         })
