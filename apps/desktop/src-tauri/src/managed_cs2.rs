@@ -765,6 +765,7 @@ impl ManagedCs2 {
         if any_cs2_running(&self.log)? {
             return Err("等待 CS2 退出后恢复原配置。".into());
         }
+        self.restore_demo_hud(&value);
         if confirm_steam_cancelled && SessionRecord::unconfirmed_launch(&value) {
             value.cancel()?;
             self.store.save(&value)?;
@@ -1829,6 +1830,16 @@ impl ManagedCs2 {
         Ok(self.store.load()?.is_none() && !any_cs2_running(&self.log)?)
     }
 
+    fn restore_demo_hud(&self, session: &SessionRecord) {
+        if session.mulnx_launch && session.demo_test_request_id.is_some() {
+            if let Some(identity) = session.process_identity() {
+                if let Err(error) = crate::observer_hud::restore_for_game(&self.log, &identity) {
+                    self.log.event("observer_hud", "degraded", Some(&error));
+                }
+            }
+        }
+    }
+
     pub fn finish(&mut self) -> Result<(), String> {
         self.finish_with_service_stopped(false)
     }
@@ -1904,6 +1915,8 @@ impl ManagedCs2 {
         self.poll();
         if let Some(value) = self.store.load()? {
             if let Some(process) = self.owned_process_cached(&value)? {
+                // Restore while the verified Demo game's MulNX command queue is still alive.
+                self.restore_demo_hud(&value);
                 // Every owned-game exit, including application shutdown and a
                 // failed workbench entry, must pass the same MulNX unload fence.
                 // External sessions have already returned through detach above.

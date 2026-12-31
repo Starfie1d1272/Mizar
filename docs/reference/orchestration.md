@@ -11,7 +11,7 @@
 三层画面职责：
 
 - Mizar HUD 是节目覆盖层；其显隐与游戏原生 HUD 独立。
-- CS2 原生 HUD：受管 TakeSense 正式连接阶段根据 hideGameHud 偏好（默认 true）保存原值、一次性初始化 cl_draw_only_deathnotices=1 并读回，保留死亡通知；H 临时切换不被重试覆盖，退出恢复。标准启动仍可使用 H，控制失败不阻断开播。
+- CS2 原生 HUD：受管 TakeSense 正式连接和独立 Demo 运镜试播进入时，根据 hideGameHud 偏好（默认 true）保存原值、一次性初始化 cl_draw_only_deathnotices=1 并读回，保留死亡通知；H 临时切换不被重试覆盖，退出恢复。标准启动仍可使用 H，控制失败不阻断开播。
 - TakeSense 工具：正式画面无编辑器、调试轨道和视锥。3.2.0 的实际反射配置 CS2OBTool_Refl.yaml 控制 CamPlayScheduler.drawCam、CampathManager.drawTargetCam、UISystem.ifDrawMid 与 CamPackManager/CamMacroManager 全局快捷键；旧 CameraSystem/Config/Config.yaml 的 PreviewDraw/PlayingDraw 不控制现行播放绘制。运行时 UISystem/Hide 只隐中层 UI，CamPlay/Draw/Disable 只关播放绘制而不停止镜头；每路径绘制独立。受管副本应按实际版本配置，并核对实际画面，无需操作员手调上游设置。额外功能按明确需要启用；模块注册不等于功能已启动。
 
 游戏昵称：[#577](https://github.com/Starfie1d1272/Mizar/pull/577) 与 [#579](https://github.com/Starfie1d1272/Mizar/pull/579) 已接入 game/website 选择（默认 game）。website 模式下可信当场名单以 Steam64 唯一匹配网站登记昵称，标准启动可用于 Mizar HUD/Radar；受管 TakeSense 持有本机租约时同时通过 Name/Player/Set 同步游戏内部名称，支持名单变化、重连和退出清理；独立 Demo 不发送。此能力目标是原生击杀提示显示网站昵称，不是 OBS 网页重绘；无需由 GSI 重建击杀事件。真实原生击杀条尚待实机确认。
