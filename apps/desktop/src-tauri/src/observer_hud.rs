@@ -275,16 +275,41 @@ pub fn prepare_launch(log: &DesktopLog) -> Result<Option<String>, String> {
 }
 
 pub fn restore(log: &DesktopLog) -> Result<(), String> {
+    restore_matching(log, None)
+}
+
+pub fn restore_for_game(
+    log: &DesktopLog,
+    expected: &crate::cs2_process_identity::ProcessIdentity,
+) -> Result<(), String> {
+    restore_matching(log, Some(expected))
+}
+
+fn restore_matching(
+    log: &DesktopLog,
+    expected: Option<&crate::cs2_process_identity::ProcessIdentity>,
+) -> Result<(), String> {
     let _guard = JOURNAL.lock().map_err(|_| "HUD 恢复记录正忙。")?;
     let Some(record) = load(log)? else {
         return Ok(());
     };
-    if crate::cs2_process::verified_process(
-        crate::cs2_process_identity::ProcessIdentity::read(&record)?.as_ref(),
-        log,
-    )?
-    .is_some()
-    {
+    let identity = crate::cs2_process_identity::ProcessIdentity::read(&record)?
+        .ok_or("HUD 恢复记录缺少进程身份。")?;
+    if let Some(expected) = expected {
+        if expected.pid != identity.pid
+            || expected.created != identity.created
+            || !crate::cs2_process::same_executable(
+                Path::new(&expected.executable),
+                &identity.executable,
+            )
+        {
+            return Ok(());
+        }
+    }
+    if let Some(game) = crate::cs2_process::verified_process(Some(&identity), log)? {
+        if expected.is_some() && !crate::mulnx_launch::observer_gateway_available(&game, log) {
+            return Err("MulNX 网关归属未确认，HUD 恢复记录已保留。".into());
+        }
         let original = record["original"].as_u64().unwrap() as u8;
         let executable = Path::new(
             record["executable"]

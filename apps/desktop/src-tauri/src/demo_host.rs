@@ -54,11 +54,12 @@ pub(crate) async fn enter(
                                     host.state::<production_exit::ExitGate>().check()?;
                                     host.state::<updates::PendingUpdate>().check()?;
                                     cs2.validate_demo_running(&request_id)?;
-                                    let log = host.state::<DesktopLog>();
-                                    let camera_trial = cs2
+                                    let camera_game = cs2
                                         .console_source()?
-                                        .is_some_and(|(context, _)| context.mulnx_launch);
-                                    if camera_trial && cs2.managed_camera_lease().is_none() {
+                                        .filter(|(context, _)| context.mulnx_launch);
+                                    let new_camera = camera_game.is_some()
+                                        && cs2.managed_camera_lease().is_none();
+                                    if new_camera {
                                         if !mulnx_launch::observer_control_available(&cs2, &log) {
                                             return Err(
                                                 "运镜工具尚未就绪，请检查试播游戏状态。".into()
@@ -91,8 +92,39 @@ pub(crate) async fn enter(
                                         }
                                     }
                                     demo_test::request(&log, "playing", &request_id, None)?;
-                                    drop(cs2);
-                                    Ok(camera_trial)
+                                    if let Some((context, game)) = camera_game.as_ref() {
+                                        if context.native_hud_toggle
+                                            && context.spectator_cfg
+                                            && context.console_diagnostics_warning.is_null()
+                                            && context.hud_recovery_warning.is_none()
+                                        {
+                                            let hud = crate::observer_hud::preflight(&log, true)
+                                                .and_then(|hide| {
+                                                    if hide {
+                                                        if !mulnx_launch::observer_gateway_available(
+                                                            game, &log,
+                                                        ) {
+                                                            return Err("试播游戏的 MulNX 网关归属未确认。".into());
+                                                        }
+                                                        log.step(
+                                                            "demo_camera_hud_initialize",
+                                                            || {
+                                                                crate::observer_hud::initialize(
+                                                                    &log,
+                                                                    &game.executable,
+                                                                    game,
+                                                                )
+                                                            },
+                                                        )?;
+                                                    }
+                                                    Ok(())
+                                                });
+                                            if let Err(error) = hud {
+                                                log.event("observer_hud", "degraded", Some(&error));
+                                            }
+                                        }
+                                    }
+                                    Ok(camera_game.is_some())
                                 },
                             )
                         })
